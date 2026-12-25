@@ -1,12 +1,14 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod actions;
+mod canvas;
 mod desktop;
 #[cfg(debug_assertions)]
 mod devctl;
 mod gateway;
 mod instant;
 mod native;
+mod placement;
 mod poller;
 mod sketch;
 mod state;
@@ -356,7 +358,13 @@ fn main() {
                             let now = now_ms();
                             let should = {
                                 let core = state.core.lock().unwrap();
-                                core.shell == "panel" && !core.focused && now >= core.switching_until
+                                core.shell == "panel"
+                                    && !core.focused
+                                    && now >= core.switching_until
+                                    && core.local_turn.is_none()
+                                    && !core.instant_busy
+                                    && !core.desktop.delivering
+                                    && !core.voice.active
                             };
                             if should {
                                 windows::collapse_panel(&app, &state);

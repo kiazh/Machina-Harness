@@ -200,7 +200,7 @@ pub fn show_inactive(app: &AppHandle, window: &tauri::WebviewWindow) {
     });
 }
 
-fn release_key(app: &AppHandle, window: &tauri::WebviewWindow) {
+pub fn release_key(app: &AppHandle, window: &tauri::WebviewWindow) {
     #[cfg(target_os = "macos")]
     {
         let window = window.clone();
@@ -480,10 +480,16 @@ pub fn poll_pointer_hover(app: &AppHandle, state: &Arc<AppState>, local_x: f64, 
         _ => false,
     };
 
+    // While an instant paint job is driving the system cursor, the presence
+    // window must be fully click-through even if its open bar overlaps the
+    // paint window; otherwise it would swallow strokes in the middle of the
+    // board. The bar stays visible and returns to normal capture afterwards.
+    let instant_busy = state.core.lock().unwrap().instant_busy;
+    let want_capture = inside && !instant_busy;
     let toggle_capture = {
         let mut core = state.core.lock().unwrap();
-        if core.accepts_pointer != inside {
-            core.accepts_pointer = inside;
+        if core.accepts_pointer != want_capture {
+            core.accepts_pointer = want_capture;
             true
         } else {
             false
@@ -491,8 +497,11 @@ pub fn poll_pointer_hover(app: &AppHandle, state: &Arc<AppState>, local_x: f64, 
     };
     if toggle_capture {
         if let Some(window) = app.get_webview_window("presence") {
-            let _ = window.set_ignore_cursor_events(!inside);
+            let _ = window.set_ignore_cursor_events(!want_capture);
         }
+    }
+    if instant_busy {
+        return;
     }
 
     let (go_true, go_false) = {
@@ -521,6 +530,9 @@ pub fn poll_pointer_hover(app: &AppHandle, state: &Arc<AppState>, local_x: f64, 
         }
     };
     if go_true {
+        // Warm the layout grid as soon as the user reaches for the notch so
+        // the next reply already knows the current screen.
+        crate::placement::prefetch(state);
         handle_notch_hover(app, state, true);
     }
     if go_false {

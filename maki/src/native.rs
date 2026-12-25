@@ -408,6 +408,26 @@ pub fn frontmost_app_name() -> Option<String> {
     text.split('"').nth(3).map(|value| value.to_string()).filter(|value| !value.is_empty())
 }
 
+#[cfg(target_os = "macos")]
+pub fn frontmost_app_bundle() -> Option<String> {
+    let front = Command::new("/usr/bin/lsappinfo").arg("front").output().ok()?;
+    let asn = String::from_utf8_lossy(&front.stdout).trim().trim_end_matches(':').to_string();
+    if asn.is_empty() {
+        return None;
+    }
+    let info = Command::new("/usr/bin/lsappinfo")
+        .args(["info", "-only", "bundleID", &asn])
+        .output()
+        .ok()?;
+    let text = String::from_utf8_lossy(&info.stdout);
+    text.split('"').nth(3).map(|value| value.to_string()).filter(|value| !value.is_empty())
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn frontmost_app_bundle() -> Option<String> {
+    None
+}
+
 #[cfg(not(target_os = "macos"))]
 pub fn frontmost_app_name() -> Option<String> {
     None

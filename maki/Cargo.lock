@@ -1680,9 +1680,11 @@ checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 name = "maki"
 version = "2.10.20"
 dependencies = [
+ "image",
  "objc2",
  "objc2-app-kit",
  "objc2-foundation",
+ "plist",
  "serde",
  "serde_json",
  "tauri",

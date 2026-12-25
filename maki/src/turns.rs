@@ -172,6 +172,7 @@ pub fn start_turn(app: &AppHandle, state: &Arc<AppState>, text: String) {
     }
     emit_snapshot(app, state);
     crate::poller::nudge();
+    crate::placement::prefetch(state);
     let app = app.clone();
     let state = state.clone();
     thread::spawn(move || run_turn(app, state, text, started_ms));
@@ -196,7 +197,8 @@ fn finish_turn_failure(app: &AppHandle, state: &Arc<AppState>, message: Option<&
         }
     }
     if let Some(message) = message {
-        send_overlay_command(app, state, json!({"type": "response:draw", "text": message, "failed": true}), true);
+        let command = crate::placement::response_command(app, state, message, true);
+        send_overlay_command(app, state, command, true);
     }
     emit_snapshot(app, state);
     schedule_settle(app.clone(), state.clone(), 460);
@@ -350,7 +352,8 @@ fn run_turn(app: AppHandle, state: Arc<AppState>, text: String, started_ms: u64)
         core.last_reply = Some(LastReply { text: content.clone(), at: now, failed });
     }
     if !sketch_happened {
-        send_overlay_command(&app, &state, json!({"type": "response:draw", "text": content, "failed": failed}), true);
+        let command = crate::placement::response_command(&app, &state, &content, failed);
+        send_overlay_command(&app, &state, command, true);
     }
     {
         let should_notify = {
@@ -540,7 +543,8 @@ pub fn poll_followups(app: &AppHandle, state: &Arc<AppState>, now: u64) {
             now_ms().saturating_sub(core.last_sketch_at) < 120_000
         };
         if !suppress_draw {
-            send_overlay_command(app, state, json!({"type": "response:draw", "text": content, "failed": failed}), true);
+            let command = crate::placement::response_command(app, state, &content, failed);
+            send_overlay_command(app, state, command, true);
         }
         {
             let should_notify = {

@@ -787,6 +787,24 @@
     };
   }
 
+  // 3D perspective chessboard: the geometry lives in chess-art.js so the
+  // overlay and the Maki Canvas window draw the exact same scene.
+  function buildChess3DArtwork(step, delay = 0) {
+    const art = window.MakiChessArt;
+    const duration = art ? art.duration3D(step) : 1200;
+    return {
+      type: 'chess3d',
+      delay,
+      duration,
+      pointAt() {
+        return { x: W / 2, y: H * 0.47 };
+      },
+      draw(context, t) {
+        if (art) art.draw3D(context, W, H, t, step);
+      },
+    };
+  }
+
   function buildTicTacToeArtwork(step, delay) {
     const centerX = clamp(Number(step.x ?? 0.5), 0, 1) * W;
     const centerY = clamp(Number(step.y ?? 0.5), 0, 1) * H;
@@ -967,16 +985,20 @@
       const text = String(response.text || '').trim();
       if (!text) return;
       const fontSize = text.length > 480 ? 20 : text.length > 260 ? 23 : text.length > 120 ? 27 : 32;
+      const placement = response.placement && typeof response.placement === 'object' ? response.placement : null;
+      const maxWidth = clamp(Number(placement?.maxWidth) || Math.min(640, W - 200), 200, Math.max(220, Math.min(680, W - 120)));
+      const anchorX = clamp(Number(placement?.anchorX) || W / 2, maxWidth / 2 + 24, W - maxWidth / 2 - 24);
+      const anchorY = clamp(Number(placement?.anchorY) || H * 0.42, 64, H - 60);
       const item = createTextArtwork(text, {
-        maxWidth: Math.min(640, W - 200),
+        maxWidth,
         fontSize,
         weight: 600,
         font: `600 ${fontSize}px ${SANS}`,
         lineHeight: 1.3,
         align: 'center',
-        anchorX: W / 2,
-        anchorY: H * 0.42,
-        maxHeight: H * 0.56,
+        anchorX,
+        anchorY,
+        maxHeight: Math.max(160, H - 180),
         color: response.failed ? C.alert : C.paper,
         duration: clamp(180 + text.length * 6, 240, 780),
       }, 0);
@@ -1010,6 +1032,10 @@
           cursor += artwork.duration + 110;
         } else if (op === 'chess') {
           const artwork = buildChessArtwork(step, cursor);
+          items.push(artwork);
+          cursor += artwork.duration + 160;
+        } else if (op === 'chess3d') {
+          const artwork = buildChess3DArtwork(step, cursor);
           items.push(artwork);
           cursor += artwork.duration + 160;
         } else if (op === 'tictactoe') {

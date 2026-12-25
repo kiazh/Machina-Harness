@@ -181,6 +181,7 @@ pub fn voice_start(app: &AppHandle, state: &Arc<AppState>) {
         core.voice.session = None;
     }
     register_escape(app, state);
+    crate::placement::prefetch(state);
     show_glance(app, state);
     emit_snapshot(app, state);
     let app = app.clone();

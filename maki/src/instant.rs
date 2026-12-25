@@ -11,6 +11,7 @@ use tauri::AppHandle;
 #[derive(Clone, Debug, PartialEq)]
 enum Instant {
     Open { target: String },
+    ChessBoard { variant: &'static str },
     Click { button: &'static str, count: u32, x: Option<f64>, y: Option<f64> },
     Type { text: String },
     Press { chord: String },
@@ -29,6 +30,29 @@ fn has_tasky(text: &str) -> bool {
         let clean: String = word.chars().filter(|c| c.is_alphanumeric()).collect::<String>().to_lowercase();
         is_tasky(&clean)
     }) || text.chars().any(|c| matches!(c, ',' | ';' | ':' | '!' | '?'))
+}
+
+/// Recognise drawing requests for a chess board in any phrasing, e.g.
+/// "open Google Drawings and draw a realistic chess board", "sketch a 3D
+/// chessboard", "draw a flat chess board" or typo variants like "goggle
+/// drawing ... realistuic chess baord". Returns "3d" by default and "2d" for
+/// explicit flat/2D/non-3D wording. None means let the model handle it.
+fn chess_board_request(low: &str) -> Option<&'static str> {
+    let tokens: Vec<&str> = low.split(|c: char| !c.is_alphanumeric()).filter(|t| !t.is_empty()).collect();
+    let verb = tokens.iter().any(|t| {
+        (t.starts_with("draw") && !t.starts_with("drawing")) || matches!(*t, "make" | "create" | "sketch" | "paint" | "put")
+    });
+    let chess = tokens.iter().any(|t| t.starts_with("chess") || t.starts_with("ches") || t.contains("chess"));
+    let board = tokens.iter().any(|t| {
+        t.starts_with("board") || t.contains("board") || t.starts_with("baord") || t.starts_with("bord")
+    });
+    if !(verb && chess && board) {
+        return None;
+    }
+    let flat_word = tokens.iter().any(|t| matches!(*t, "2d" | "flat" | "planar" | "orthographic" | "topdown" | "overhead"));
+    let top_down = tokens.windows(2).any(|pair| pair[0] == "top" && pair[1] == "down");
+    let non_3d = tokens.windows(2).any(|pair| (pair[0] == "non" || pair[0] == "no") && pair[1] == "3d");
+    Some(if flat_word || top_down || non_3d { "2d" } else { "3d" })
 }
 
 fn strip_polite(text: &str) -> String {
@@ -85,6 +109,86 @@ fn looks_like_url(name: &str) -> bool {
             && tld.chars().all(|c| c.is_ascii_alphabetic());
     }
     false
+}
+
+fn site_entry(value: &str) -> Option<(&'static str, &'static str)> {
+    let lower = value.trim().trim_end_matches('/').to_lowercase();
+    let cleaned = lower
+        .strip_prefix("https://")
+        .or_else(|| lower.strip_prefix("http://"))
+        .unwrap_or(&lower)
+        .trim_start_matches("www.");
+    let sites: &[(&str, &str, &str)] = &[
+        ("youtube", "YouTube", "https://www.youtube.com"),
+        ("you tube", "YouTube", "https://www.youtube.com"),
+        ("youtube.com", "YouTube", "https://www.youtube.com"),
+        ("youtu.be", "YouTube", "https://www.youtube.com"),
+        ("google", "Google", "https://www.google.com"),
+        ("google.com", "Google", "https://www.google.com"),
+        ("gmail", "Gmail", "https://mail.google.com"),
+        ("gmail.com", "Gmail", "https://mail.google.com"),
+        ("mail.google.com", "Gmail", "https://mail.google.com"),
+        ("github", "GitHub", "https://github.com"),
+        ("github.com", "GitHub", "https://github.com"),
+        ("reddit", "Reddit", "https://www.reddit.com"),
+        ("reddit.com", "Reddit", "https://www.reddit.com"),
+        ("twitter", "X", "https://x.com"),
+        ("x", "X", "https://x.com"),
+        ("x.com", "X", "https://x.com"),
+        ("twitter.com", "X", "https://x.com"),
+        ("netflix", "Netflix", "https://www.netflix.com"),
+        ("netflix.com", "Netflix", "https://www.netflix.com"),
+        ("spotify", "Spotify", "https://open.spotify.com"),
+        ("open.spotify.com", "Spotify", "https://open.spotify.com"),
+        ("amazon", "Amazon", "https://www.amazon.com"),
+        ("amazon.com", "Amazon", "https://www.amazon.com"),
+        ("wikipedia", "Wikipedia", "https://www.wikipedia.org"),
+        ("wikipedia.org", "Wikipedia", "https://www.wikipedia.org"),
+        ("chatgpt", "ChatGPT", "https://chatgpt.com"),
+        ("chatgpt.com", "ChatGPT", "https://chatgpt.com"),
+        ("claude", "Claude", "https://claude.ai"),
+        ("claude.ai", "Claude", "https://claude.ai"),
+        ("linkedin", "LinkedIn", "https://www.linkedin.com"),
+        ("linkedin.com", "LinkedIn", "https://www.linkedin.com"),
+        ("instagram", "Instagram", "https://www.instagram.com"),
+        ("instagram.com", "Instagram", "https://www.instagram.com"),
+        ("facebook", "Facebook", "https://www.facebook.com"),
+        ("facebook.com", "Facebook", "https://www.facebook.com"),
+        ("twitch", "Twitch", "https://www.twitch.tv"),
+        ("twitch.tv", "Twitch", "https://www.twitch.tv"),
+        ("maps", "Google Maps", "https://maps.google.com"),
+        ("google maps", "Google Maps", "https://maps.google.com"),
+        ("maps.google.com", "Google Maps", "https://maps.google.com"),
+        ("drive", "Google Drive", "https://drive.google.com"),
+        ("google drive", "Google Drive", "https://drive.google.com"),
+        ("docs", "Google Docs", "https://docs.google.com"),
+        ("google docs", "Google Docs", "https://docs.google.com"),
+        ("google drawings", "Google Drawings", "https://docs.google.com/drawings/"),
+        ("google drawing", "Google Drawings", "https://docs.google.com/drawings/"),
+        ("drawings", "Google Drawings", "https://docs.google.com/drawings/"),
+        ("docs.google.com/drawings", "Google Drawings", "https://docs.google.com/drawings/"),
+        ("drawings.google.com", "Google Drawings", "https://docs.google.com/drawings/"),
+        ("google sheets", "Google Sheets", "https://docs.google.com/spreadsheets/"),
+        ("sheets", "Google Sheets", "https://docs.google.com/spreadsheets/"),
+        ("google slides", "Google Slides", "https://docs.google.com/presentation/"),
+        ("slides", "Google Slides", "https://docs.google.com/presentation/"),
+        ("calendar", "Google Calendar", "https://calendar.google.com"),
+        ("translate", "Google Translate", "https://translate.google.com"),
+        ("news", "Google News", "https://news.google.com"),
+        ("stackoverflow", "Stack Overflow", "https://stackoverflow.com"),
+        ("stack overflow", "Stack Overflow", "https://stackoverflow.com"),
+        ("notion", "Notion", "https://www.notion.so"),
+        ("figma", "Figma", "https://www.figma.com"),
+        ("vercel", "Vercel", "https://vercel.com"),
+        ("discord", "Discord", "https://discord.com/app"),
+        ("whatsapp", "WhatsApp", "https://web.whatsapp.com"),
+    ];
+    for (key, label, url) in sites {
+        if lower == *key || cleaned == *key {
+            return Some((label, url));
+        }
+    }
+    None
 }
 
 fn page_lines(count: f64) -> i32 {
@@ -239,11 +343,28 @@ fn parse(raw: &str, platform: &str) -> Option<Instant> {
     let low = trimmed.to_lowercase();
     let lower_chars = low.to_lowercase();
 
-    if let Some(rest) = low.strip_prefix("open ") {
-        let _ = rest;
-        let mut name = trimmed[5..].trim().to_string();
+    if let Some(variant) = chess_board_request(&low) {
+        return Some(Instant::ChessBoard { variant });
+    }
+
+    let open_rest: Option<&str> = if low.starts_with("open up ") {
+        Some(trimmed[8..].trim())
+    } else if low.starts_with("open ") {
+        Some(trimmed[5..].trim())
+    } else if low.starts_with("launch ") {
+        Some(trimmed[7..].trim())
+    } else if low.starts_with("go to ") {
+        Some(trimmed[6..].trim())
+    } else {
+        None
+    };
+    if let Some(rest) = open_rest {
+        let mut name = rest.to_string();
         if let Some(quoted) = unquote(&name) {
             name = quoted;
+        }
+        if let Some((_, url)) = site_entry(&name) {
+            return Some(Instant::Open { target: url.to_string() });
         }
         let lower_name = name.to_lowercase();
         if lower_name.starts_with("the ") || lower_name.starts_with("my ") {
@@ -260,6 +381,9 @@ fn parse(raw: &str, platform: &str) -> Option<Instant> {
         }
         if name.is_empty() || name.chars().count() > 120 || name.chars().any(|c| c.is_control()) {
             return None;
+        }
+        if let Some((_, url)) = site_entry(&name) {
+            return Some(Instant::Open { target: url.to_string() });
         }
         if looks_like_url(&name) || name.contains('/') || name.starts_with('~') {
             return Some(Instant::Open { target: name });
@@ -408,6 +532,46 @@ fn resolve_mac_app(name: &str) -> Option<PathBuf> {
     None
 }
 
+#[cfg(target_os = "macos")]
+fn default_browser_bundle() -> Option<String> {
+    let output = Command::new("/usr/bin/defaults")
+        .args(["export", "com.apple.LaunchServices/com.apple.launchservices.secure", "-"])
+        .output()
+        .ok()?;
+    let value = plist::from_bytes::<plist::Value>(&output.stdout).ok()?;
+    let handlers = value.as_dictionary()?.get("LSHandlers")?.as_array()?;
+    let mut fallback: Option<String> = None;
+    for handler in handlers {
+        let Some(dict) = handler.as_dictionary() else { continue };
+        let Some(role) = dict.get("LSHandlerRoleAll").and_then(|v| v.as_string()) else { continue };
+        let content_type = dict.get("LSHandlerContentType").and_then(|v| v.as_string()).unwrap_or("");
+        let scheme = dict.get("LSHandlerURLScheme").and_then(|v| v.as_string()).unwrap_or("");
+        if content_type == "com.apple.default-app.web-browser" {
+            return Some(role.to_string());
+        }
+        if content_type == "public.html" {
+            fallback = Some(role.to_string());
+        } else if scheme == "https" && fallback.is_none() {
+            fallback = Some(role.to_string());
+        }
+    }
+    fallback
+}
+
+#[cfg(target_os = "macos")]
+fn is_chromium_bundle(bundle: &str) -> bool {
+    matches!(
+        bundle.to_lowercase().as_str(),
+        "com.google.chrome"
+            | "org.chromium.chromium"
+            | "com.microsoft.edgemac"
+            | "com.brave.browser"
+            | "company.thebrowser.browser"
+            | "com.vivaldi.vivaldi"
+            | "com.operasoftware.opera"
+    )
+}
+
 fn run_open(target: &str) -> Result<String, String> {
     let mut url = target.to_string();
     let is_url = looks_like_url(target);
@@ -427,10 +591,38 @@ fn run_open(target: &str) -> Result<String, String> {
                 .unwrap_or(false)
         };
         if is_url {
-            if try_open(&[&url]) {
-                return Ok(target.to_string());
+            let label = site_entry(target).map(|(label, _)| label.to_string()).unwrap_or_else(|| target.to_string());
+            let browser = default_browser_bundle().map(|bundle| bundle.to_lowercase());
+            let mut opened = false;
+            if let Some(bundle) = browser.as_deref() {
+                if is_chromium_bundle(bundle) {
+                    opened = try_open(&["-n", "-b", bundle, "--args", "--new-tab", &url]);
+                }
             }
-            return Err(format!("Couldn't open {target}."));
+            if !opened {
+                opened = try_open(&[&url]);
+            }
+            if !opened {
+                if let Some(bundle) = browser.as_deref() {
+                    opened = try_open(&["-b", bundle, &url]);
+                }
+            }
+            if !opened {
+                return Err(format!("Couldn't open {target}."));
+            }
+            // Wait briefly for the browser to come forward so the confirmation
+            // is drawn after the page has actually been handed off.
+            let deadline = std::time::Instant::now() + std::time::Duration::from_millis(900);
+            while std::time::Instant::now() < deadline {
+                if let Some(current) = crate::native::frontmost_app_bundle() {
+                    let current = current.to_lowercase();
+                    if browser.as_deref().map(|b| b == current).unwrap_or(true) {
+                        break;
+                    }
+                }
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            return Ok(label);
         }
         let mut opened_names: Vec<String> = vec![target.trim_end_matches(".app").to_lowercase()];
         let mut opened = try_open(&["-a", target]);
@@ -455,7 +647,7 @@ fn run_open(target: &str) -> Result<String, String> {
                 }
                 std::thread::sleep(std::time::Duration::from_millis(70));
             }
-            return Ok(target.to_string());
+            return Ok(site_entry(target).map(|(label, _)| label.to_string()).unwrap_or_else(|| target.to_string()));
         }
         // Folders or documents by path/name
         let home = std::env::var("HOME").unwrap_or_default();
@@ -481,7 +673,7 @@ fn run_open(target: &str) -> Result<String, String> {
             .stderr(Stdio::null())
             .status();
         return if status.map(|s| s.success()).unwrap_or(false) {
-            Ok(target.to_string())
+            Ok(site_entry(target).map(|(label, _)| label.to_string()).unwrap_or_else(|| target.to_string()))
         } else {
             Err(format!("Couldn't open {target}."))
         };
@@ -496,6 +688,7 @@ fn run_open(target: &str) -> Result<String, String> {
 fn execute(state: &AppState, command: &Instant) -> Result<String, String> {
     match command {
         Instant::Open { target } => run_open(target).map(|name| format!("Opened {}.", name)),
+        Instant::ChessBoard { .. } => Ok("Drew the chess board.".into()),
         Instant::Click { button, count, x, y } => {
             let mut request = json!({"action": "global_click", "button": button, "count": count});
             if let (Some(x), Some(y)) = (x, y) {
@@ -558,8 +751,67 @@ pub fn try_run(app: &AppHandle, state: &Arc<AppState>, raw: &str) -> bool {
     let Some(command) = parse(raw, &state.platform) else { return false };
     let app = app.clone();
     let state = state.clone();
+    let is_chess = matches!(command, Instant::ChessBoard { .. });
+    let is_open = matches!(command, Instant::Open { .. });
+    let trace = std::env::var("MAKI_TRACE").ok().as_deref() == Some("1");
+    {
+        let now = now_ms();
+        let mut core = state.core.lock().unwrap();
+        core.instant_busy = true;
+        core.mark_hot(now, 2500);
+    }
+    emit_snapshot(&app, &state);
     thread::spawn(move || {
+        let t0 = std::time::Instant::now();
+        if is_chess {
+            // Maki Paint is the surface: the real cursor clicks its tools,
+            // colors, fills and stamps while the bar stays open. The paint job
+            // finishes the turn and collapses the bar itself.
+            let Instant::ChessBoard { variant } = &command else { unreachable!() };
+            let result = crate::canvas::show_and_draw(&app, &state, variant);
+            if trace {
+                eprintln!("[instant] paint start variant={variant} result={:?} at {:?}", result.as_ref().map(|_| "ok"), t0.elapsed());
+            }
+            if let Err(error) = result {
+                let now = now_ms();
+                {
+                    let mut core = state.core.lock().unwrap();
+                    core.last_reply = Some(LastReply { text: error.clone(), at: now, failed: true });
+                    core.notice = None;
+                    core.instant_busy = false;
+                    core.mark_hot(now, 2500);
+                }
+                let command = crate::placement::response_command(&app, &state, &error, true);
+                send_overlay_command(&app, &state, command, true);
+                emit_snapshot(&app, &state);
+                thread::sleep(Duration::from_millis(180));
+                let should_collapse = {
+                    let core = state.core.lock().unwrap();
+                    (core.shell == "glance" || core.shell == "panel")
+                        && core.presence_view == "bar"
+                        && core.local_turn.is_none()
+                        && !core.desktop.delivering
+                };
+                if should_collapse {
+                    collapse_panel(&app, &state);
+                }
+            }
+            return;
+        }
+        if !is_open {
+            crate::placement::prefetch(&state);
+        }
         let result = execute(&state, &command);
+        if trace { eprintln!("[instant] execute took {:?} open={is_open}", t0.elapsed()); }
+        let grid = if is_open {
+            // The screen changed (new app, new tab): prefer a fresh snapshot
+            // for placement, but never hold the reply for a slow capture.
+            let grid = crate::placement::snapshot_for_open(&state, 280);
+            if trace { eprintln!("[instant] grid snapshot ready at {:?}", t0.elapsed()); }
+            Some(grid)
+        } else {
+            None
+        };
         let (text, failed) = match result {
             Ok(text) => (text, false),
             Err(text) => (text, true),
@@ -569,21 +821,20 @@ pub fn try_run(app: &AppHandle, state: &Arc<AppState>, raw: &str) -> bool {
             let mut core = state.core.lock().unwrap();
             core.last_reply = Some(LastReply { text: text.clone(), at: now, failed });
             core.notice = None;
+            core.instant_busy = false;
             core.mark_hot(now, 2500);
         }
-        send_overlay_command(
-            &app,
-            &state,
-            json!({"type": "response:draw", "text": text, "failed": failed}),
-            true,
-        );
+        let command = crate::placement::response_command_with_grid(&app, &state, &text, failed, grid);
+        if trace { eprintln!("[instant] command ready at {:?}: {command:?}", t0.elapsed()); }
+        send_overlay_command(&app, &state, command, true);
         emit_snapshot(&app, &state);
-        thread::sleep(Duration::from_millis(300));
+        thread::sleep(Duration::from_millis(260));
         let should_collapse = {
             let core = state.core.lock().unwrap();
             (core.shell == "glance" || core.shell == "panel")
                 && core.presence_view == "bar"
                 && core.local_turn.is_none()
+                && !core.desktop.delivering
         };
         if should_collapse {
             collapse_panel(&app, &state);
@@ -603,6 +854,26 @@ mod tests {
         assert_eq!(parse("open https://example.com", "darwin"), Some(Instant::Open { target: "https://example.com".into() }));
         assert_eq!(parse("open Chrome.app", "darwin"), Some(Instant::Open { target: "Chrome".into() }));
         assert_eq!(parse("open example.com", "darwin"), Some(Instant::Open { target: "example.com".into() }));
+        assert_eq!(parse("open YouTube", "darwin"), Some(Instant::Open { target: "https://www.youtube.com".into() }));
+        assert_eq!(parse("go to youtube", "darwin"), Some(Instant::Open { target: "https://www.youtube.com".into() }));
+        assert_eq!(parse("launch GitHub", "darwin"), Some(Instant::Open { target: "https://github.com".into() }));
+        assert_eq!(parse("open Google Drawings", "darwin"), Some(Instant::Open { target: "https://docs.google.com/drawings/".into() }));
+        // Drawing a chessboard is a deterministic local workflow on Maki
+        // Canvas, not a browser-use worker task or a pasted image.
+        assert_eq!(parse("open Google Drawings and draw a realistic chess board", "darwin"), Some(Instant::ChessBoard { variant: "3d" }));
+        assert_eq!(parse("open google drawing and draw a realistic chessboard", "darwin"), Some(Instant::ChessBoard { variant: "3d" }));
+        assert_eq!(parse("please open goggle drawing and draw a realistuic chess baord", "darwin"), Some(Instant::ChessBoard { variant: "3d" }));
+        assert_eq!(parse("draw a realistic chess board in Google Drawings", "darwin"), Some(Instant::ChessBoard { variant: "3d" }));
+        assert_eq!(parse("draw a realistic chess board", "darwin"), Some(Instant::ChessBoard { variant: "3d" }));
+        assert_eq!(parse("sketch a chessboard", "darwin"), Some(Instant::ChessBoard { variant: "3d" }));
+        assert_eq!(parse("draw a 3d chess board", "darwin"), Some(Instant::ChessBoard { variant: "3d" }));
+        assert_eq!(parse("draw a 2d chess board", "darwin"), Some(Instant::ChessBoard { variant: "2d" }));
+        assert_eq!(parse("paint a flat chess board", "darwin"), Some(Instant::ChessBoard { variant: "2d" }));
+        assert_eq!(parse("draw a non-3d chess board", "darwin"), Some(Instant::ChessBoard { variant: "2d" }));
+        assert_eq!(parse("draw a top-down chess board", "darwin"), Some(Instant::ChessBoard { variant: "2d" }));
+        // Other multi-step requests must still reach the model rather than
+        // being mistaken for a single app open.
+        assert_eq!(parse("open Google Drawings and write a poem", "darwin"), None);
         assert_eq!(parse("open the settings and turn on dark mode", "darwin"), None);
         assert_eq!(parse("open a new tab", "darwin"), None);
     }

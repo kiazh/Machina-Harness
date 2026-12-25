@@ -150,7 +150,8 @@ fn handle_new_questions(app: &AppHandle, state: &Arc<AppState>, status: &Value) 
         if notify_enabled {
             crate::native::notify(app, "Maki has a question", &label);
         }
-        send_overlay_command(app, state, json!({"type": "response:draw", "text": label, "failed": false}), true);
+        let command = crate::placement::response_command(app, state, &label, false);
+        send_overlay_command(app, state, command, true);
     }
 }
 
@@ -343,8 +344,18 @@ pub fn spawn(app: AppHandle, state: Arc<AppState>) {
         let mut next_pointer: u64 = 0;
         let mut next_voice: u64 = 0;
         let mut last_pointer = (f64::MIN, f64::MIN);
+        let started_at = now_ms();
+        let mut warmed = false;
         loop {
             let now = now_ms();
+            if !warmed && now.saturating_sub(started_at) >= 1200 {
+                warmed = true;
+                // One background layout capture after launch so the first
+                // reply already has a current screen grid to work with.
+                if state.core.lock().unwrap().screen_grid.is_none() {
+                    crate::placement::prefetch(&state);
+                }
+            }
             if now >= next_voice {
                 next_voice = now + 80;
                 crate::voice::voice_tick(&app, &state);
@@ -404,6 +415,9 @@ pub fn spawn(app: AppHandle, state: Arc<AppState>) {
             if live(&state) {
                 crate::turns::process_queue(&app, &state);
                 if hot(&state) {
+                    if state.core.lock().unwrap().local_turn.is_some() {
+                        crate::placement::prefetch(&state);
+                    }
                     crate::turns::poll_followups(&app, &state, now);
                     crate::desktop::poll_pending(&app, &state, now);
                 }

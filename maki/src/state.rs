@@ -215,6 +215,10 @@ pub struct Core {
     pub overlay_ready: bool,
     pub presence_active_height: f64,
     pub accepts_pointer: bool,
+    pub instant_busy: bool,
+    pub canvas_ready: bool,
+    pub canvas_pending: Option<Value>,
+    pub screen_grid: Option<crate::placement::ScreenGrid>,
 }
 
 impl Core {
@@ -258,6 +262,10 @@ impl Core {
             overlay_ready: false,
             presence_active_height: 0.0,
             accepts_pointer: false,
+            instant_busy: false,
+            canvas_ready: false,
+            canvas_pending: None,
+            screen_grid: None,
         }
     }
 
@@ -371,7 +379,7 @@ pub fn snapshot_json(state: &AppState, core: &Core) -> Value {
     } else {
         status.clone().unwrap_or(Value::Null)
     };
-    let busy = core.local_turn.is_some() || core.desktop.delivering;
+    let busy = core.local_turn.is_some() || core.desktop.delivering || core.instant_busy;
     let last_reply = match &core.last_reply {
         Some(r) => json!({"text": r.text, "at": r.at, "failed": r.failed}),
         None => Value::Null,

@@ -131,6 +131,20 @@ func smoothMove(to target: CGPoint, steps: Int = 14) {
     }
 }
 
+func batchMove(to target: CGPoint, maxSteps: Int = 5) {
+    let start = CGEvent(source: nil)?.location ?? target
+    let distance = hypot(target.x - start.x, target.y - start.y)
+    if distance < 0.75 { return }
+    let steps = max(1, min(maxSteps, Int(distance / 36.0) + 1))
+    for index in 1...steps {
+        let t = CGFloat(index) / CGFloat(steps)
+        let eased = 1 - pow(1 - t, 2)
+        let point = CGPoint(x: start.x + (target.x - start.x) * eased, y: start.y + (target.y - start.y) * eased)
+        postButton(.mouseMoved, at: point, button: .left)
+        usleep(1700)
+    }
+}
+
 func postButton(_ type: CGEventType, at point: CGPoint, button: CGMouseButton, clicks: Int64 = 1) {
     guard let event = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: point, mouseButton: button) else { return }
     event.setIntegerValueField(.mouseEventClickState, value: clicks)
@@ -396,6 +410,51 @@ case "global_type":
     guard AXIsProcessTrusted() else { fail("permission", "Accessibility permission is required") }
     guard let text = object["text"] as? String, !text.isEmpty, sendText(text) else { fail("unavailable", "bad text") }
     reply(["outcome": "ok"])
+case "paint_batch":
+    guard AXIsProcessTrusted() else { fail("permission", "Accessibility permission is required") }
+    guard let actions = object["actions"] as? [[String: Any]], !actions.isEmpty, actions.count <= 1500 else { fail("unavailable", "bad paint batch") }
+    let started = Date()
+    func pointFrom(_ raw: Any) -> CGPoint? {
+        guard let pair = raw as? [Any], pair.count >= 2, let x = number(pair[0]), let y = number(pair[1]) else { return nil }
+        return CGPoint(x: x, y: y)
+    }
+    for action in actions {
+        let kind = (action["kind"] as? String) ?? "click"
+        let pause = max(0, min(80, (action["pauseMs"] as? Int) ?? 8))
+        if kind == "click" {
+            guard let x = number(action["x"]), let y = number(action["y"]) else { continue }
+            let target = CGPoint(x: x, y: y)
+            batchMove(to: target)
+            postButton(.leftMouseDown, at: target, button: .left)
+            usleep(3600)
+            postButton(.leftMouseUp, at: target, button: .left)
+            usleep(UInt32(pause) * 1000 + 1200)
+        } else if kind == "drag" {
+            guard let rawPoints = action["points"] as? [Any] else { continue }
+            let points = rawPoints.compactMap { pointFrom($0) }
+            guard let first = points.first, points.count >= 2 else { continue }
+            batchMove(to: first, maxSteps: 5)
+            usleep(1300)
+            postButton(.leftMouseDown, at: first, button: .left)
+            usleep(2500)
+            var last = first
+            for point in points.dropFirst() {
+                let distance = hypot(point.x - last.x, point.y - last.y)
+                let steps = max(1, min(4, Int(distance / 28.0) + 1))
+                for index in 1...steps {
+                    let t = CGFloat(index) / CGFloat(steps)
+                    let current = CGPoint(x: last.x + (point.x - last.x) * t, y: last.y + (point.y - last.y) * t)
+                    postButton(.leftMouseDragged, at: current, button: .left)
+                    usleep(1500)
+                }
+                last = point
+            }
+            postButton(.leftMouseUp, at: last, button: .left)
+            usleep(UInt32(pause) * 1000 + 900)
+        }
+    }
+    let elapsed = Int(Date().timeIntervalSince(started) * 1000)
+    reply(["outcome": "ok", "count": actions.count, "elapsedMs": elapsed])
 case "screen":
     let screen = NSScreen.main ?? NSScreen.screens.first
     let frame = screen?.frame ?? .zero

@@ -88,6 +88,20 @@ fn handle(mut stream: TcpStream, app: &AppHandle, state: &Arc<AppState>) {
             let timeout = request.get("timeoutMs").and_then(|v| v.as_u64()).unwrap_or(8000);
             crate::native::run_input(state, payload, timeout)
         }
+        "place" => {
+            let text = payload.get("text").and_then(|v| v.as_str()).unwrap_or("");
+            json!({"placement": crate::placement::place(app, state, text)})
+        }
+        "grid" => match crate::placement::capture_grid(state) {
+            Some(grid) => {
+                let luma_min = grid.luma.iter().cloned().fold(f32::INFINITY, f32::min);
+                let luma_max = grid.luma.iter().cloned().fold(f32::NEG_INFINITY, f32::max);
+                let luma_mean = grid.luma.iter().sum::<f32>() / grid.luma.len().max(1) as f32;
+                let detail_sum = grid.detail.iter().sum::<f32>() / grid.detail.len().max(1) as f32;
+                json!({"ok": true, "luma_min": luma_min, "luma_max": luma_max, "luma_mean": luma_mean, "detail_mean": detail_sum})
+            }
+            None => json!({"ok": false})
+        }
         "hover" => {
             let value = request.get("value").and_then(|v| v.as_bool()).unwrap_or(false);
             crate::windows::handle_notch_hover(app, state, value);

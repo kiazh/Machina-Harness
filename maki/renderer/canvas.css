@@ -1,0 +1,210 @@
+:root {
+  --ink: #070c16;
+  --line: rgba(238, 244, 255, 0.12);
+  --paper: #eef4ff;
+  --muted: #9fb0cc;
+  --signal: #c8ff3a;
+  --stage: #f5f0e6;
+}
+
+* { box-sizing: border-box; }
+
+html, body {
+  margin: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: var(--ink);
+  color: var(--paper);
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+}
+
+body {
+  display: flex;
+  flex-direction: column;
+}
+
+.bar {
+  height: 50px;
+  flex: 0 0 50px;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 0 14px;
+  background: linear-gradient(180deg, #0d1526 0%, #090f1c 100%);
+  border-bottom: 1px solid var(--line);
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 118px;
+}
+
+.signal {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--signal);
+  box-shadow: 0 0 12px rgba(200, 255, 58, 0.55);
+}
+
+.name {
+  font-size: 13.5px;
+  font-weight: 650;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+}
+
+.tools, .palette, .sizes {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.sizes {
+  padding-left: 10px;
+  border-left: 1px solid var(--line);
+  gap: 4px;
+}
+
+.tools button {
+  appearance: none;
+  border: 1px solid var(--line);
+  background: rgba(238, 244, 255, 0.04);
+  color: var(--paper);
+  font: 600 11.5px/1 -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
+  padding: 7px 9px;
+  border-radius: 7px;
+  cursor: pointer;
+}
+
+.tools button:hover { background: rgba(238, 244, 255, 0.1); }
+
+.tools button.ghost { color: var(--muted); }
+
+.tools button.active {
+  background: var(--signal);
+  border-color: var(--signal);
+  color: #0a1020;
+}
+
+.palette {
+  gap: 6px;
+  padding-left: 12px;
+  margin-left: 2px;
+  border-left: 1px solid var(--line);
+}
+
+.swatch {
+  appearance: none;
+  width: 21px;
+  height: 21px;
+  border-radius: 50%;
+  border: 2px solid rgba(238, 244, 255, 0.26);
+  background: var(--c);
+  padding: 0;
+  cursor: pointer;
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.25);
+}
+
+.swatch.active {
+  border-color: var(--signal);
+  box-shadow: 0 0 0 2px rgba(200, 255, 58, 0.28);
+}
+
+.status {
+  margin-left: auto;
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 190px;
+}
+
+.subbar {
+  height: 42px;
+  flex: 0 0 42px;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 0 14px;
+  background: #0a1120;
+  border-bottom: 1px solid var(--line);
+}
+
+.label {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.size-label { margin-left: 10px; }
+
+.piece {
+  appearance: none;
+  width: 31px;
+  height: 29px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: rgba(238, 244, 255, 0.04);
+  cursor: pointer;
+  font-family: "Times New Roman", "Apple Symbols", "Segoe UI Symbol", serif;
+  font-size: 20px;
+  line-height: 1;
+  padding: 0;
+}
+
+.piece.dark { color: #5d729b; text-shadow: 0 0 0.6px #e0e8fa; }
+.piece.light { color: #f4f0e6; }
+.piece:hover { background: rgba(238, 244, 255, 0.1); }
+
+.piece.active {
+  border-color: var(--signal);
+  background: rgba(200, 255, 58, 0.16);
+}
+
+.size {
+  appearance: none;
+  min-width: 27px;
+  height: 25px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: rgba(238, 244, 255, 0.04);
+  color: var(--paper);
+  font: 650 11px/1 -apple-system, system-ui, sans-serif;
+  cursor: pointer;
+}
+
+.size.active {
+  background: var(--signal);
+  border-color: var(--signal);
+  color: #0a1020;
+}
+
+#stage {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--stage);
+  cursor: crosshair;
+  touch-action: none;
+}
+
+#canvas, #draft {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+#draft { pointer-events: none; }

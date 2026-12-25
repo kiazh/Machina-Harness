@@ -236,12 +236,8 @@ pub fn handle_action(app: &AppHandle, state: &Arc<AppState>, payload: &Value) {
         "redraw-last" => {
             let reply = state.core.lock().unwrap().last_reply.clone();
             if let Some(reply) = reply {
-                windows::send_overlay_command(
-                    app,
-                    state,
-                    json!({"type": "response:draw", "text": reply.text, "failed": reply.failed}),
-                    true,
-                );
+                let command = crate::placement::response_command(app, state, &reply.text, reply.failed);
+                windows::send_overlay_command(app, state, command, true);
             }
         }
         "mcp-disconnect" => {
@@ -311,6 +307,13 @@ pub fn maki_invoke(
             }
             let height = payload.get("height").and_then(|v| v.as_f64()).unwrap_or(0.0);
             json!(windows::resize_presence(&app, &state, height))
+        }
+        "maki:canvas-ready" => {
+            if window.label() != "canvas" {
+                return json!(false);
+            }
+            crate::canvas::canvas_ready(&app, &state);
+            json!({"ok": true})
         }
         "maki:overlay-ack" => json!(true),
         "maki:overlay-idle" => {

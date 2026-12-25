@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Maki Paint</title>
+  <link rel="stylesheet" href="canvas.css">
+</head>
+<body>
+  <header class="bar">
+    <div class="brand">
+      <span class="signal" aria-hidden="true"></span>
+      <span class="name">Maki Paint</span>
+    </div>
+    <div class="tools" role="group" aria-label="Paint tools">
+      <button type="button" data-tool="brush">Brush</button>
+      <button type="button" data-tool="line">Line</button>
+      <button type="button" data-tool="rect">Rect</button>
+      <button type="button" data-tool="ellipse" class="active">Oval</button>
+      <button type="button" data-tool="bucket">Fill</button>
+      <button type="button" data-tool="eraser">Eraser</button>
+      <button type="button" data-action="clear" class="ghost">Clear</button>
+    </div>
+    <div class="palette" role="group" aria-label="Colors">
+      <button type="button" class="swatch" data-color="ink" style="--c:#1b120b" title="Ink"></button>
+      <button type="button" class="swatch" data-color="walnutFrame" style="--c:#5a3a20" title="Walnut frame"></button>
+      <button type="button" class="swatch" data-color="walnutSide" style="--c:#37210f" title="Dark walnut"></button>
+      <button type="button" class="swatch" data-color="cream" style="--c:#f2e0c4" title="Maple"></button>
+      <button type="button" class="swatch active" data-color="darkSquare" style="--c:#a9764f" title="Warm walnut"></button>
+      <button type="button" class="swatch" data-color="whitePiece" style="--c:#f7f3ea" title="Ivory"></button>
+      <button type="button" class="swatch" data-color="blackPiece" style="--c:#1d2740" title="Charcoal"></button>
+    </div>
+    <div class="sizes" role="group" aria-label="Brush and shape size">
+      <span class="label">Size</span>
+      <button type="button" class="size" data-size="s">S</button>
+      <button type="button" class="size active" data-size="m">M</button>
+      <button type="button" class="size" data-size="l">L</button>
+      <button type="button" class="size" data-size="xl">XL</button>
+    </div>
+    <div class="status" id="status">Ready</div>
+  </header>
+  <main id="stage">
+    <canvas id="canvas"></canvas>
+    <canvas id="draft"></canvas>
+  </main>
+  <script src="bridge.js"></script>
+  <script src="canvas.js"></script>
+</body>
+</html>
