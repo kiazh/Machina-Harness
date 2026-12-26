@@ -40,10 +40,10 @@
     <div class="head">
       <div>
         <h1 id="game-title">Snake Classic</h1>
-        <div class="sub">Use the <b>arrow keys</b> to steer. Eat 6 apples without hitting a wall or yourself.</div>
+        <div class="sub">Use the <b>arrow keys</b> to steer. Eat <b>20 apples</b> without hitting a wall or yourself.</div>
       </div>
       <div class="hud">
-        <div class="pill">Apples <b id="hud-score">0</b> / 6</div>
+        <div class="pill">Apples <b id="hud-score">0</b> / 20</div>
         <div class="pill">Moves <b id="hud-ticks">0</b></div>
       </div>
     </div>
@@ -51,16 +51,20 @@
       <canvas id="game"></canvas>
       <div class="overlay" id="overlay">
         <h2 id="overlay-title">Snake Classic</h2>
-        <p id="overlay-text">The board is a 24×16 grid. Arrow keys steer the snake; the benchmark starts the game with a real click, then sends arrow keys only when a shortest safe path turns.</p>
+        <p id="overlay-text">The board is a 24×16 grid. Arrow keys steer the snake; the benchmark starts the game with a real click, then sends arrow keys only when a shortest safe path turns. Reach 20 apples to clear the run.</p>
         <button type="button" id="start">Start game</button>
       </div>
     </div>
-    <div class="foot">6 apples total · deterministic board · state exposed by <code>window.__gameState()</code></div>
+    <div class="foot">20 apples total · deterministic board · state exposed by <code>window.__gameState()</code></div>
   </div>
 <script>
 (function () {
-  const CELL = 30, COLS = 24, ROWS = 16, W = COLS * CELL, H = ROWS * CELL, TARGET = 6, TICK_MS = 105;
-  const FOODS = [[17, 5], [6, 3], [3, 12], [19, 13], [9, 2], [15, 11], [21, 8], [4, 7], [20, 3], [12, 13]];
+  const CELL = 30, COLS = 24, ROWS = 16, W = COLS * CELL, H = ROWS * CELL, TARGET = 20, TICK_MS = 85;
+  const FOODS = [
+    [17, 5], [6, 3], [3, 12], [19, 13], [9, 2], [15, 11], [21, 8], [4, 7], [20, 3], [12, 13],
+    [1, 1], [22, 14], [10, 8], [7, 14], [18, 1], [2, 9], [14, 4], [21, 11], [5, 10], [16, 14],
+    [11, 1], [23, 6], [0, 14], [8, 6], [19, 7],
+  ];
   const DIRS = { ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0], w: [0, -1], s: [0, 1], a: [-1, 0], d: [1, 0] };
   const canvas = document.getElementById('game');
   const ctx = canvas.getContext('2d');

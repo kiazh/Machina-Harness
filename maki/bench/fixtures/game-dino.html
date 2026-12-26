@@ -40,10 +40,10 @@
     <div class="head">
       <div>
         <h1 id="game-title">Dino Runner</h1>
-        <div class="sub">Jump over every cactus with <b>Space</b> or <b>↑</b>. Clear 6 obstacles without crashing.</div>
+        <div class="sub">Jump over every cactus with <b>Space</b> or <b>↑</b>. Clear 12 obstacles without crashing.</div>
       </div>
       <div class="hud">
-        <div class="pill">Cleared <b id="hud-cleared">0</b> / 6</div>
+        <div class="pill">Cleared <b id="hud-cleared">0</b> / 12</div>
         <div class="pill">Jumps <b id="hud-jumps">0</b></div>
       </div>
     </div>
@@ -51,7 +51,7 @@
       <canvas id="game"></canvas>
       <div class="overlay" id="overlay">
         <h2 id="overlay-title">Dino Runner</h2>
-        <p id="overlay-text">The desert run is 6 cacti long. Press Space when a cactus gets close. The benchmark clicks Start, then jumps with real key events only.</p>
+        <p id="overlay-text">The desert run is 12 cacti long. Press Space when a cactus gets close. The benchmark clicks Start, then jumps with real key events only.</p>
         <button type="button" id="start">Start run</button>
       </div>
     </div>
@@ -61,7 +61,7 @@
 (function () {
   const W = 960, H = 420, GROUND = 340;
   const DINO_X = 120, DINO_W = 46, DINO_H = 44;
-  const SPEED = 420, GRAVITY = 1600, JUMP_V = 560, TARGET = 6, FIRST_X = 980, SPACING = 320;
+  const SPEED = 420, GRAVITY = 1600, JUMP_V = 560, TARGET = 12, FIRST_X = 980, SPACING = 320;
   const canvas = document.getElementById('game');
   const ctx = canvas.getContext('2d');
   const dpr = Math.min(2, window.devicePixelRatio || 1);

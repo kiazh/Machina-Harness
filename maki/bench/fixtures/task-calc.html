@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Calculator — Maki Task Benchmark</title>
+<style>
+  *{box-sizing:border-box} body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif;background:#eef3f9;color:#12263b;overflow:hidden}
+  .top{height:54px;background:#0c1b2e;color:#f3f8ff;display:flex;align-items:center;padding:0 28px;font-weight:800}.top span{margin-left:auto;font-size:11px;font-weight:500;color:#b9cbe3;border:1px solid rgba(255,255,255,.16);border-radius:99px;padding:5px 11px}
+  .wrap{width:360px;margin:34px auto 0}.h{display:flex;justify-content:space-between;align-items:baseline;margin-bottom:12px}.h h1{margin:0;font-size:20px}.h small{color:#61758a;font-size:12px}
+  .calc{background:#101f31;border-radius:20px;padding:18px;box-shadow:0 22px 55px rgba(10,25,45,.25)}
+  #display{height:82px;background:#0a1726;border-radius:12px;color:#f5f8ff;font-size:36px;font-weight:650;text-align:right;padding:16px 18px;letter-spacing:1px;margin-bottom:14px;font-variant-numeric:tabular-nums;overflow:hidden}
+  .keys{display:grid;grid-template-columns:repeat(4,1fr);gap:9px}
+  button{height:52px;border:0;border-radius:11px;font:inherit;font-size:19px;font-weight:650;background:#20344b;color:#eef5ff;cursor:pointer}
+  button:hover{background:#2a4561}button.fn{background:#314b66}button.op{background:#1456c8}button.eq{background:#18a36b;color:#041b12}
+  .foot{text-align:center;color:#61758a;font-size:11.5px;margin-top:12px}
+</style></head><body>
+<div class="top">Maki Tasks <span>Fixture task · real clicks only</span></div>
+<div class="wrap"><div class="h"><h1>Calculator</h1><small>Compute 47 × 19 + 126 =</small></div>
+<div class="calc"><div id="display">0</div><div class="keys" id="keys"></div></div>
+<div class="foot">Chained immediate-execution calculator · state in <code>window.__gameState()</code></div></div>
+<script>
+(function(){
+  const layout=['C','⌫','÷','×','7','8','9','-','4','5','6','+','1','2','3','=','0','.',''];
+  const keys=document.getElementById('keys'), display=document.getElementById('display');
+  let current='0', acc=null, op=null, resetNext=false, presses=0;
+  function fmt(n){ return String(Math.round(n*1e9)/1e9); }
+  function compute(){ if(op===null||acc===null) return; const b=Number(current); let r=acc; if(op==='+') r=acc+b; else if(op==='-') r=acc-b; else if(op==='×') r=acc*b; else if(op==='÷') r=b===0?0:acc/b; acc=r; current=fmt(r); display.textContent=current; }
+  function press(k){
+    if(!k) return; presses++;
+    if(/^[0-9]$/.test(k)){ if(resetNext||(current==='0'&&k!=='0')) { current=k; resetNext=false; } else current+=k; if(!resetNext && current==='00') current='0'; }
+    else if(k==='.'){ if(resetNext){current='0.';resetNext=false;} else if(!current.includes('.')) current+='.'; }
+    else if(k==='C'){ current='0'; acc=null; op=null; resetNext=false; }
+    else if(k==='⌫'){ if(resetNext){current='0';resetNext=false;} else { current=current.length>1?current.slice(0,-1):'0'; } }
+    else if(k==='+'||k==='-'||k==='×'||k==='÷'){ if(op!==null && !resetNext) compute(); else acc=Number(current); op=k; resetNext=true; }
+    else if(k==='='){ if(op!==null){ compute(); op=null; resetNext=true; } }
+    display.textContent=current;
+  }
+  for(const k of layout){ if(!k) continue; const b=document.createElement('button'); b.textContent=k; b.dataset.key=k; b.className=(k==='='?'eq':['+','-','×','÷'].includes(k)?'op':['C','⌫'].includes(k)?'fn':''); b.addEventListener('click',()=>press(k)); keys.appendChild(b); }
+  window.__calcPress=press;
+  window.__gameState=()=>({display:current, acc, op, resetNext, presses, status: display.textContent==='1019'&&op===null?'done':'active'});
+})();
+</script></body></html>

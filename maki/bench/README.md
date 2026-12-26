@@ -23,9 +23,10 @@ Maki's real input helper, the same helper Maki Paint's `paint_batch` uses.
 | `job` (`fixtures/job.html`) | Fill 6 contact fields on a realistic job application, open the resume picker and attach `Alex_Morgan_Resume_2027.pdf`, choose 3 radio answers, type a short answer, tick consent, submit. | Server-side submission matches `PROFILE` exactly and receipt (`NL-2027-0001`) matches the on-page confirmation. |
 | `inbox` (`fixtures/inbox.html`) | Open and read all 10 messages in a fixture inbox, classify each from the visible triage rules (Recruiting → label + star; Finance → label + archive; Newsletter/promo → archive; everything else → read and keep), and apply the actions with the real cursor. | Server-side mailbox state: every message read, exact labels, stars, and folder for all 10 messages. |
 | `search` (`fixtures/search.html`) | Type `dinosaur offline game` into a fixture search engine, scan 8 distractors (dino park, museum, Mario tribute, FAQ, …), click the actual Dino Runner result. | Landed on `/games/dino` with title `Dino Runner`. |
+| `calc` (`fixtures/task-calc.html`) | Click the on-screen keypad to compute `47 × 19 + 126 =` and press `=`. | Display `1019`, operator cleared, 11 real button presses. |
 | `aim` (`fixtures/game-aim.html`) | Click 20 glowing targets in a 4×3 grid as they jump between seeded cells, zero timeouts. | Game state: 20 hits, 0 misses, avg/min/max reaction time. |
-| `dino` (`fixtures/game-dino.html`) | Real Space presses timed from live gap state to jump 6 cacti in a row. | Game state: 6/6 cleared, 0 crashes. |
-| `snake` (`fixtures/game-snake.html`) | Arrow-key BFS steering around the body to eat 6 apples without wall/self collision. | Game state: 6 apples, 0 deaths. |
+| `dino` (`fixtures/game-dino.html`) | Real Space presses timed from live gap state to jump 12 cacti in a row. | Game state: 12/12 cleared, 0 crashes. |
+| `snake` (`fixtures/game-snake.html`) | Arrow-key BFS steering around the body to eat 20 apples without wall/self collision. | Game state: 20 apples, 0 deaths. |
 | `breakout` (`fixtures/game-breakout.html`) | Stream real pointer moves to track the ball with the paddle and clear 6 bricks with one life. | Game state: 6/6 bricks, 0 misses; moves/actions/s. |
 | `online-dino` | Type `dinosaur game online play` into real Bing, pick the `chromedino.com` result, focus the canvas, press Space to start and jump 8 cacti using live `Runner.instance_` obstacle positions. | Landed `https://chromedino.com/`; score digits reach **100** with `crashed=false`; live screenshots/JSON saved. |
 | `online-snake` | Type `google snake` into real Bing, pick the `www.google.com › fbx` result, open Google Snake, click Play, steer right and score. | Landed `https://www.google.com/fbx?fbx=snake_arcade`; live score element reaches 1 while not in menu. |
@@ -139,9 +140,10 @@ Local deterministic fixtures (all pass live with persistent helper, 0 model toke
 | Scenario | Result | Wall | Actions |
 | --- | --- | --- | --- |
 | `search` | PASS · 8 results scanned, picked Dino Runner → `/games/dino` | 1.75 s | 4 (3 clicks, 1 type) |
+| `calc` | PASS · `47 × 19 + 126 = 1019` | 0.97 s | 11 clicks (11.3/s) |
 | `aim` | PASS · 20/20 targets, 0 misses | 2.58 s | 21 clicks (8.14/s) |
-| `dino` | PASS · 6/6 cacti, 0 crashes, 6 jumps | 6.46 s | 7 (1 click, 6 keys) |
-| `snake` | PASS · 6/6 apples, 0 deaths, 13 turns | 9.54 s | 14 (1 click, 13 keys) |
+| `dino` | PASS · **12/12 cacti**, 0 crashes, 12 jumps | 10.95 s | 13 (1 click, 12 keys) |
+| `snake` | PASS · **20/20 apples**, 0 deaths, 346 ticks, 45 turns | 29.88 s | 46 (1 click, 45 keys) |
 | `breakout` | PASS · 6/6 bricks, 8 paddle hits, 0 misses | 17.72 s | 1537 (1 click, 1536 real moves; 86.7 actions/s) |
 
 Online live websites (real Bing results, real game sites, network-dependent):

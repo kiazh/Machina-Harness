@@ -47,6 +47,7 @@ PAGES = {
     "/inbox": "inbox.html",
     "/inbox.html": "inbox.html",
     "/search": "search.html",
+    "/calc": "task-calc.html",
     "/games/dino": "game-dino.html",
     "/games/snake": "game-snake.html",
     "/games/breakout": "game-breakout.html",
@@ -967,6 +968,36 @@ def run_search(page: Any, cursor: Cursor, base_url: str, out_dir: Path) -> dict[
     )
 
 
+def run_calc(page: Any, cursor: Cursor, base_url: str, out_dir: Path) -> dict[str, Any]:
+    page.goto(base_url + "/calc", wait_until="load")
+    page.bring_to_front()
+    page.wait_for_selector("#display", state="visible", timeout=5000)
+    settle(page, 1)
+    started = time.perf_counter()
+    sequence = ["C", "4", "7", "×", "1", "9", "+", "1", "2", "6", "="]
+    for key in sequence:
+        click_selector(page, cursor, f'[data-key="{key}"]', f"press {key}")
+    page.wait_for_function("() => window.__gameState().display === '1019'", timeout=1500)
+    state = page.evaluate("() => window.__gameState()")
+    page.screenshot(path=str(out_dir / "calc-result.png"))
+    full = out_dir / "calc-result-screen.png"
+    subprocess.run(["/usr/sbin/screencapture", "-x", str(full)], check=False)
+    passed = state["display"] == "1019" and state["op"] is None and state["presses"] == len(sequence)
+    return _finish_report(
+        "calc",
+        passed=passed,
+        started=started,
+        cursor=cursor,
+        out_dir=out_dir,
+        screenshot=out_dir / "calc-result.png",
+        full_screen=full,
+        expression="47 × 19 + 126",
+        expected="1019",
+        display=state["display"],
+        presses=state["presses"],
+    )
+
+
 def run_aim(page: Any, cursor: Cursor, base_url: str, out_dir: Path) -> dict[str, Any]:
     page.goto(base_url + "/games/aim", wait_until="load")
     page.bring_to_front()
@@ -1748,7 +1779,7 @@ def main(argv: list[str] | None = None) -> int:
         "scenario",
         nargs="?",
         default="all",
-        choices=["job", "inbox", "search", "aim", "dino", "snake", "breakout", "online-dino", "online-snake", "online-run3", "all"],
+        choices=["job", "inbox", "search", "calc", "aim", "dino", "snake", "breakout", "online-dino", "online-snake", "online-run3", "all"],
     )
     parser.add_argument("--helper", default=str(DEFAULT_HELPER), help="MakiInput helper binary")
     parser.add_argument("--out", default=str(Path.home() / ".machina" / "maki-bench"), help="output directory")
@@ -1774,11 +1805,12 @@ def main(argv: list[str] | None = None) -> int:
     thread = threading.Thread(target=server.serve_forever, name="maki-bench-server", daemon=True)
     thread.start()
     base_url = f"http://127.0.0.1:{server.server_address[1]}"
-    all_scenarios = ["job", "inbox", "search", "aim", "dino", "snake", "breakout", "online-dino", "online-snake", "online-run3"]
+    all_scenarios = ["job", "inbox", "search", "calc", "aim", "dino", "snake", "breakout", "online-dino", "online-snake", "online-run3"]
     runners = {
         "job": run_job,
         "inbox": run_inbox,
         "search": run_search,
+        "calc": run_calc,
         "aim": run_aim,
         "dino": run_dino,
         "snake": run_snake,

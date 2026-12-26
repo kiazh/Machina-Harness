@@ -552,13 +552,17 @@ New local scenarios (all use the same real `Cursor` helper, 0 model tokens,
   results (Dino Park, Dino Runner, Museum, Snake, Mario tribute, Breakout, Aim,
   FAQ), click the real Dino Runner link, verify landing on `/games/dino`.
   **PASS 1.75 s, 4 actions.**
+- `calc` (`fixtures/task-calc.html`): click on-screen keypad `C 4 7 × 1 9 + 1 2 6 =`.
+  **PASS 1019, 0.97 s, 11 clicks.**
 - `aim` (`fixtures/game-aim.html`): 20 targets in a 4×3 grid, real clicks only.
   **PASS 20/20, 0 misses, 2.58 s, 21 clicks (8.14/s).**
 - `dino` (`fixtures/game-dino.html`): Space jumps timed from live gap state,
-  6 cacti. **PASS 6/6, 0 crashes, 6.46 s, 1 click + 6 keys.** (Fixed a physics
-  sign bug in the fixture itself: gravity now subtracts from upward velocity.)
-- `snake` (`fixtures/game-snake.html`): BFS steering around body, 6 apples.
-  **PASS 6/6, 0 deaths, 9.54 s, 1 click + 13 arrow keys (86 ticks).**
+  **12 cacti**. **PASS 12/12, 0 crashes, 10.95 s, 1 click + 12 keys.** (Fixed a
+  physics sign bug in the fixture itself: gravity now subtracts from upward
+  velocity.)
+- `snake` (`fixtures/game-snake.html`): BFS steering around body, **20 apples**
+  at 85 ms/tick. **PASS 20/20, 0 deaths, 29.88 s, 346 ticks, 1 click + 45 arrow
+  keys.**
 - `breakout` (`fixtures/game-breakout.html`): cursor tracking paddle with
   real `global_move` stream. **PASS 6/6 bricks, 8 paddle hits, 0 misses,
   17.72 s, 1537 actions (1536 moves, 86.7 actions/s).**
