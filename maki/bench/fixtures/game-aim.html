@@ -1,0 +1,176 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Aim Grid — Maki Arcade Benchmark</title>
+<style>
+  :root { --ink:#12263b; --muted:#61758a; --line:#dce7f2; --paper:#fff; --bg:#eef3f9; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; height: 100%; }
+  body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif; color: var(--ink); background: var(--bg); overflow: hidden; }
+  .topbar { height: 54px; background: #0c1b2e; color: #f3f8ff; display: flex; align-items: center; padding: 0 28px; gap: 12px; }
+  .topbar .logo { font-weight: 800; font-size: 16px; }
+  .topbar .badge { margin-left: auto; font-size: 11px; color: #b9cbe3; border: 1px solid rgba(255,255,255,.16); border-radius: 999px; padding: 5px 11px; }
+  .wrap { width: 720px; margin: 18px auto 0; }
+  .head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
+  .head h1 { font-size: 20px; margin: 0; letter-spacing: -.2px; }
+  .head .sub { color: var(--muted); font-size: 12px; margin-top: 3px; }
+  .hud { display: flex; gap: 8px; }
+  .pill { border: 1px solid var(--line); background: #fff; border-radius: 999px; padding: 6px 12px; font-size: 12px; font-weight: 650; }
+  .pill b { color: #0b5fcc; }
+  .stage { position: relative; width: 720px; height: 450px; border-radius: 16px; overflow: hidden; border: 1px solid #cbd9e8; background: #0d2233; box-shadow: 0 18px 46px rgba(20,50,84,.12); }
+  .grid { position: absolute; inset: 0; display: grid; grid-template-columns: repeat(4, 1fr); grid-template-rows: repeat(3, 1fr); }
+  .cell { border-right: 1px solid rgba(148, 190, 230, .14); border-bottom: 1px solid rgba(148, 190, 230, .14); display: grid; place-items: center; }
+  .cell .mark { width: 7px; height: 7px; border-radius: 50%; background: rgba(148, 190, 230, .25); }
+  #target { position: absolute; width: 78px; height: 78px; border-radius: 50%; border: 0; padding: 0; cursor: pointer;
+    background: radial-gradient(circle at 36% 30%, #fff 0 6%, #ffd166 8% 24%, #ff8a3d 26% 52%, #d9482b 55% 70%, rgba(217,72,43,0) 72%);
+    filter: drop-shadow(0 0 14px rgba(255, 138, 61, .55)); }
+  #target::after { content: ''; position: absolute; inset: 23px; border-radius: 50%; border: 2px solid rgba(255,255,255,.85); }
+  #target.hidden { display: none; }
+  .overlay { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; background: rgba(5, 18, 30, .78); color: #fff; text-align: center; padding: 20px; z-index: 5; }
+  .overlay.hidden { display: none; }
+  .overlay h2 { margin: 0; font-size: 26px; letter-spacing: -.3px; }
+  .overlay p { margin: 0; color: #d3e1f0; font-size: 13px; max-width: 540px; line-height: 1.5; }
+  #start { margin-top: 6px; height: 42px; border: 0; border-radius: 10px; padding: 0 24px; font: inherit; font-weight: 750; font-size: 14px; background: #ffd166; color: #241a05; cursor: pointer; box-shadow: 0 8px 20px rgba(255,209,102,.3); }
+  #start:hover { background: #ffe08a; }
+  #start.hidden { display: none; }
+  .foot { text-align: center; color: var(--muted); font-size: 11.5px; margin-top: 10px; }
+</style>
+</head>
+<body>
+  <div class="topbar">
+    <div class="logo">Maki Arcade</div>
+    <div class="badge">Fixture game · 20 targets · real pointer clicks</div>
+  </div>
+  <div class="wrap">
+    <div class="head">
+      <div>
+        <h1 id="game-title">Aim Grid</h1>
+        <div class="sub">Click each glowing target as soon as it appears. 20 targets, <b>zero timeouts</b> allowed.</div>
+      </div>
+      <div class="hud">
+        <div class="pill">Hits <b id="hud-hits">0</b> / 20</div>
+        <div class="pill">Avg <b id="hud-avg">—</b></div>
+      </div>
+    </div>
+    <div class="stage" id="stage">
+      <div class="grid" id="grid"></div>
+      <button type="button" id="target" class="hidden" aria-label="Target"></button>
+      <div class="overlay" id="overlay">
+        <h2 id="overlay-title">Aim Grid</h2>
+        <p id="overlay-text">Targets jump between a 4×3 grid. The benchmark reads the new target, moves the real pointer to it and clicks — no synthetic DOM clicks.</p>
+        <button type="button" id="start">Start</button>
+      </div>
+    </div>
+    <div class="foot">Targets time out after 1.5 s · seeded sequence · state exposed by <code>window.__gameState()</code></div>
+  </div>
+<script>
+(function () {
+  const COLS = 4, ROWS = 3, CELL_W = 180, CELL_H = 150, SIZE = 78, TARGETS = 20, TIMEOUT_MS = 1500, GAP_MS = 25;
+  const stage = document.getElementById('stage');
+  const grid = document.getElementById('grid');
+  const el = document.getElementById('target');
+  const overlay = document.getElementById('overlay');
+  const overlayTitle = document.getElementById('overlay-title');
+  const overlayText = document.getElementById('overlay-text');
+  const startBtn = document.getElementById('start');
+  const hudHits = document.getElementById('hud-hits');
+  const hudAvg = document.getElementById('hud-avg');
+  for (let i = 0; i < COLS * ROWS; i += 1) {
+    const cell = document.createElement('div'); cell.className = 'cell';
+    cell.innerHTML = '<span class="mark"></span>'; grid.appendChild(cell);
+  }
+
+  let rng = 0x9e3779b9;
+  function rand() {
+    rng = (rng + 0x6D2B79F5) | 0;
+    let t = Math.imul(rng ^ (rng >>> 15), 1 | rng);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  }
+  let lastCell = -1;
+  let target = null, targetSeq = 0, timeoutId = null, gapId = null, showAt = 0;
+  const state = { status: 'ready', hits: 0, misses: 0, shown: 0, times: [], final: null };
+
+  function updateHud() {
+    hudHits.textContent = String(state.hits);
+    const avg = state.times.length ? state.times.reduce((a, b) => a + b, 0) / state.times.length : null;
+    hudAvg.textContent = avg === null ? '—' : `${Math.round(avg)} ms`;
+  }
+  function pickCell() {
+    let cell = Math.floor(rand() * COLS * ROWS);
+    if (cell === lastCell) cell = (cell + 1 + Math.floor(rand() * (COLS * ROWS - 1))) % (COLS * ROWS);
+    lastCell = cell;
+    return cell;
+  }
+  function hideTarget() { target = null; el.classList.add('hidden'); }
+  function finish() {
+    state.status = state.hits >= TARGETS && state.misses === 0 ? 'won' : 'done';
+    state.final = {
+      hits: state.hits, misses: state.misses, targets: TARGETS,
+      avgMs: state.times.length ? Math.round(state.times.reduce((a, b) => a + b, 0) / state.times.length) : null,
+      maxMs: state.times.length ? Math.round(Math.max(...state.times)) : null,
+      minMs: state.times.length ? Math.round(Math.min(...state.times)) : null,
+    };
+    hideTarget();
+    overlayTitle.textContent = state.status === 'won' ? 'Grid cleared' : 'Finished with misses';
+    overlayText.textContent = `${state.hits}/${TARGETS} targets hit · ${state.misses} missed · average ${state.final.avgMs ?? '—'} ms per target.`;
+    startBtn.classList.add('hidden');
+    overlay.classList.remove('hidden');
+    updateHud();
+  }
+  function showNext() {
+    if (state.status !== 'running') return;
+    if (state.shown >= TARGETS) { finish(); return; }
+    clearTimeout(timeoutId); clearTimeout(gapId);
+    const cell = pickCell();
+    const col = cell % COLS, row = Math.floor(cell / COLS);
+    const x = col * CELL_W + (CELL_W - SIZE) / 2;
+    const y = row * CELL_H + (CELL_H - SIZE) / 2;
+    target = { id: ++targetSeq, cell, col, row, x, y };
+    state.shown += 1;
+    el.style.left = `${x}px`; el.style.top = `${y}px`;
+    el.classList.remove('hidden');
+    showAt = performance.now();
+    timeoutId = setTimeout(() => {
+      if (!target || state.status !== 'running') return;
+      state.misses += 1;
+      hideTarget();
+      updateHud();
+      gapId = setTimeout(showNext, GAP_MS);
+    }, TIMEOUT_MS);
+  }
+  el.addEventListener('click', (e) => {
+    if (!target || state.status !== 'running') return;
+    e.preventDefault();
+    clearTimeout(timeoutId);
+    const reaction = performance.now() - showAt;
+    state.hits += 1;
+    state.times.push(reaction);
+    hideTarget();
+    updateHud();
+    gapId = setTimeout(showNext, GAP_MS);
+  });
+  startBtn.addEventListener('click', () => {
+    overlay.classList.add('hidden');
+    state.status = 'running';
+    showNext();
+  });
+
+  window.__gameState = () => ({
+    status: state.status,
+    hits: state.hits,
+    misses: state.misses,
+    shown: state.shown,
+    targetCount: TARGETS,
+    times: state.times.map((t) => Math.round(t)),
+    avgMs: state.times.length ? Math.round(state.times.reduce((a, b) => a + b, 0) / state.times.length) : null,
+    final: state.final,
+    target: target ? { id: target.id, cell: target.cell, col: target.col, row: target.row } : null,
+  });
+  updateHud();
+})();
+</script>
+</body>
+</html>

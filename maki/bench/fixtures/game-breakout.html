@@ -1,0 +1,224 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Breakout Arcade — Maki Arcade Benchmark</title>
+<style>
+  :root { --ink:#12263b; --muted:#61758a; --line:#dce7f2; --paper:#fff; --bg:#eef3f9; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; height: 100%; }
+  body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif; color: var(--ink); background: var(--bg); overflow: hidden; }
+  .topbar { height: 54px; background: #0c1b2e; color: #f3f8ff; display: flex; align-items: center; padding: 0 28px; gap: 12px; }
+  .topbar .logo { font-weight: 800; font-size: 16px; }
+  .topbar .badge { margin-left: auto; font-size: 11px; color: #b9cbe3; border: 1px solid rgba(255,255,255,.16); border-radius: 999px; padding: 5px 11px; }
+  .wrap { width: 880px; margin: 16px auto 0; }
+  .head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 9px; }
+  .head h1 { font-size: 20px; margin: 0; letter-spacing: -.2px; }
+  .head .sub { color: var(--muted); font-size: 12px; margin-top: 3px; }
+  .hud { display: flex; gap: 8px; }
+  .pill { border: 1px solid var(--line); background: #fff; border-radius: 999px; padding: 6px 12px; font-size: 12px; font-weight: 650; }
+  .pill b { color: #0b5fcc; }
+  .stage { position: relative; width: 880px; height: 520px; border-radius: 16px; overflow: hidden; border: 1px solid #cbd9e8; box-shadow: 0 18px 46px rgba(20,50,84,.12); }
+  canvas { display: block; width: 880px; height: 520px; }
+  .overlay { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; background: rgba(5, 16, 34, .72); color: #fff; text-align: center; padding: 20px; }
+  .overlay.hidden { display: none; }
+  .overlay h2 { margin: 0; font-size: 26px; letter-spacing: -.3px; }
+  .overlay p { margin: 0; color: #d3e1f0; font-size: 13px; max-width: 560px; line-height: 1.5; }
+  #start { margin-top: 6px; height: 42px; border: 0; border-radius: 10px; padding: 0 24px; font: inherit; font-weight: 750; font-size: 14px; background: #7dd3fc; color: #062033; cursor: pointer; box-shadow: 0 8px 20px rgba(125,211,252,.3); }
+  #start:hover { background: #a5e3fd; }
+  #start.hidden { display: none; }
+  .foot { text-align: center; color: var(--muted); font-size: 11.5px; margin-top: 8px; }
+</style>
+</head>
+<body>
+  <div class="topbar">
+    <div class="logo">Maki Arcade</div>
+    <div class="badge">Fixture game · real mouse tracking · no keyboard</div>
+  </div>
+  <div class="wrap">
+    <div class="head">
+      <div>
+        <h1 id="game-title">Breakout Arcade</h1>
+        <div class="sub">Move the real pointer to steer the paddle. Clear all <b>6 bricks</b> without dropping the ball.</div>
+      </div>
+      <div class="hud">
+        <div class="pill">Bricks <b id="hud-score">0</b> / 6</div>
+        <div class="pill">Hits <b id="hud-hits">0</b></div>
+      </div>
+    </div>
+    <div class="stage">
+      <canvas id="game"></canvas>
+      <div class="overlay" id="overlay">
+        <h2 id="overlay-title">Breakout Arcade</h2>
+        <p id="overlay-text">The paddle follows the real mouse pointer over the canvas. The benchmark streams real pointer moves to track the ball and must clear every brick with one life.</p>
+        <button type="button" id="start">Start game</button>
+      </div>
+    </div>
+    <div class="foot">Real mouse movement controls the paddle · deterministic physics · state exposed by <code>window.__gameState()</code></div>
+  </div>
+<script>
+(function () {
+  const W = 880, H = 520, ROWS = 2, COLS = 3, TARGET = ROWS * COLS;
+  const BRICK_W = 176, BRICK_H = 32, GAP_X = 16, GAP_Y = 14, OFFSET_X = 160, OFFSET_Y = 74;
+  const PADDLE_W = 112, PADDLE_H = 14, PADDLE_Y = 476, BALL_R = 8;
+  const canvas = document.getElementById('game');
+  const ctx = canvas.getContext('2d');
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  canvas.width = W * dpr; canvas.height = H * dpr; ctx.scale(dpr, dpr);
+
+  const overlay = document.getElementById('overlay');
+  const overlayTitle = document.getElementById('overlay-title');
+  const overlayText = document.getElementById('overlay-text');
+  const startBtn = document.getElementById('start');
+  const hudScore = document.getElementById('hud-score');
+  const hudHits = document.getElementById('hud-hits');
+  const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+
+  const BRICK_COLORS = ['#fb7185', '#fbbf24', '#34d399', '#60a5fa', '#c084fc', '#f97316'];
+  const state = { status: 'ready', score: 0, hits: 0, misses: 0, paddleX: W / 2 };
+  let bricks = [], ball = null, lastTs = 0, pointerX = W / 2;
+
+  function makeBricks() {
+    bricks = [];
+    let n = 0;
+    for (let row = 0; row < ROWS; row += 1) {
+      for (let col = 0; col < COLS; col += 1) {
+        bricks.push({
+          x: OFFSET_X + col * (BRICK_W + GAP_X), y: OFFSET_Y + row * (BRICK_H + GAP_Y),
+          w: BRICK_W, h: BRICK_H, active: true, color: BRICK_COLORS[n % BRICK_COLORS.length],
+        });
+        n += 1;
+      }
+    }
+  }
+  function reset() {
+    makeBricks();
+    state.status = 'ready'; state.score = 0; state.hits = 0; state.misses = 0;
+    state.paddleX = W / 2; pointerX = W / 2;
+    ball = { x: W / 2, y: 428, vx: 170, vy: -390 };
+    hudScore.textContent = '0'; hudHits.textContent = '0';
+  }
+  function finish(status, title, text) {
+    state.status = status;
+    overlayTitle.textContent = title;
+    overlayText.textContent = text;
+    startBtn.classList.add('hidden');
+    overlay.classList.remove('hidden');
+    draw();
+  }
+
+  function frame(ts) {
+    if (state.status !== 'running') { draw(); return; }
+    const dt = Math.min(0.032, Math.max(0.001, (ts - lastTs) / 1000));
+    lastTs = ts;
+    state.paddleX = clamp(pointerX, PADDLE_W / 2, W - PADDLE_W / 2);
+
+    const prevX = ball.x, prevY = ball.y;
+    ball.x += ball.vx * dt; ball.y += ball.vy * dt;
+
+    // walls
+    if (ball.x - BALL_R < 0) { ball.x = BALL_R; ball.vx = Math.abs(ball.vx); }
+    if (ball.x + BALL_R > W) { ball.x = W - BALL_R; ball.vx = -Math.abs(ball.vx); }
+    if (ball.y - BALL_R < 0) { ball.y = BALL_R; ball.vy = Math.abs(ball.vy); }
+
+    // paddle
+    const px = state.paddleX;
+    if (ball.vy > 0 && ball.y + BALL_R >= PADDLE_Y && ball.y - BALL_R <= PADDLE_Y + PADDLE_H && Math.abs(ball.x - px) <= PADDLE_W / 2 + BALL_R) {
+      ball.y = PADDLE_Y - BALL_R;
+      state.hits += 1;
+      const rel = clamp((ball.x - px) / (PADDLE_W / 2), -1, 1);
+      let vx = rel * 300;
+      if (Math.abs(vx) < 95) vx = (ball.vx >= 0 ? 1 : -1) * 95;
+      ball.vx = vx;
+      ball.vy = -Math.max(330, Math.abs(ball.vy));
+      hudHits.textContent = String(state.hits);
+    }
+
+    // bricks (one collision per step)
+    for (const brick of bricks) {
+      if (!brick.active) continue;
+      if (ball.x + BALL_R <= brick.x || ball.x - BALL_R >= brick.x + brick.w || ball.y + BALL_R <= brick.y || ball.y - BALL_R >= brick.y + brick.h) continue;
+      const cameVertical = prevY + BALL_R <= brick.y || prevY - BALL_R >= brick.y + brick.h;
+      if (cameVertical) { ball.vy = -ball.vy; ball.y = ball.vy < 0 ? brick.y - BALL_R : brick.y + brick.h + BALL_R; }
+      else { ball.vx = -ball.vx; ball.x = ball.vx < 0 ? brick.x - BALL_R : brick.x + brick.w + BALL_R; }
+      brick.active = false;
+      state.score += 1;
+      hudScore.textContent = String(state.score);
+      if (state.score >= TARGET) {
+        finish('won', 'Bricks cleared', `Cleared all ${TARGET} bricks with ${state.hits} paddle hits and zero misses.`);
+        return;
+      }
+      break;
+    }
+
+    // lost ball
+    if (ball.y - BALL_R > H) {
+      state.misses += 1;
+      finish('dead', 'Missed the ball', `Cleared ${state.score} of ${TARGET} bricks before the ball fell past the paddle.`);
+      return;
+    }
+    draw();
+    requestAnimationFrame(frame);
+  }
+
+  function draw() {
+    const bg = ctx.createLinearGradient(0, 0, 0, H);
+    bg.addColorStop(0, '#0a1828'); bg.addColorStop(0.7, '#0f2238'); bg.addColorStop(1, '#0a1626');
+    ctx.fillStyle = bg; ctx.fillRect(0, 0, W, H);
+    // subtle grid dots
+    ctx.fillStyle = 'rgba(125, 211, 252, .08)';
+    for (let x = 40; x < W; x += 40) for (let y = 40; y < H; y += 40) ctx.fillRect(x, y, 2, 2);
+    // bricks
+    for (const brick of bricks) {
+      if (!brick.active) {
+        ctx.strokeStyle = 'rgba(148, 190, 230, .10)'; ctx.lineWidth = 1.5;
+        ctx.beginPath(); ctx.roundRect(brick.x + 1, brick.y + 1, brick.w - 2, brick.h - 2, 7); ctx.stroke();
+        continue;
+      }
+      ctx.fillStyle = brick.color; ctx.beginPath(); ctx.roundRect(brick.x, brick.y, brick.w, brick.h, 7); ctx.fill();
+      ctx.fillStyle = 'rgba(255,255,255,.26)'; ctx.beginPath(); ctx.roundRect(brick.x + 5, brick.y + 4, brick.w - 10, 6, 3); ctx.fill();
+      ctx.fillStyle = 'rgba(0,0,0,.20)'; ctx.beginPath(); ctx.roundRect(brick.x + 5, brick.y + brick.h - 8, brick.w - 10, 4, 2); ctx.fill();
+    }
+    // paddle
+    ctx.fillStyle = '#7dd3fc';
+    ctx.beginPath(); ctx.roundRect(state.paddleX - PADDLE_W / 2, PADDLE_Y, PADDLE_W, PADDLE_H, 7); ctx.fill();
+    ctx.fillStyle = 'rgba(255,255,255,.35)';
+    ctx.beginPath(); ctx.roundRect(state.paddleX - PADDLE_W / 2 + 8, PADDLE_Y + 3, PADDLE_W - 16, 3, 1.5); ctx.fill();
+    // ball
+    if (ball) {
+      ctx.save();
+      ctx.shadowColor = 'rgba(255,255,255,.7)'; ctx.shadowBlur = 14;
+      ctx.fillStyle = '#ffffff'; ctx.beginPath(); ctx.arc(ball.x, ball.y, BALL_R, 0, Math.PI * 2); ctx.fill();
+      ctx.restore();
+    }
+  }
+
+  window.addEventListener('mousemove', (e) => {
+    const rect = canvas.getBoundingClientRect();
+    pointerX = clamp((e.clientX - rect.left) * (W / rect.width), PADDLE_W / 2, W - PADDLE_W / 2);
+    if (state.status === 'ready') { state.paddleX = pointerX; draw(); }
+  });
+  startBtn.addEventListener('click', () => {
+    overlay.classList.add('hidden');
+    state.status = 'running';
+    lastTs = performance.now();
+    requestAnimationFrame(frame);
+  });
+
+  window.__gameState = () => ({
+    status: state.status,
+    score: state.score,
+    target: TARGET,
+    hits: state.hits,
+    misses: state.misses,
+    paddle: { x: Math.round(state.paddleX * 10) / 10, y: PADDLE_Y, w: PADDLE_W },
+    ball: { x: Math.round(ball.x * 10) / 10, y: Math.round(ball.y * 10) / 10, vx: Math.round(ball.vx), vy: Math.round(ball.vy), r: BALL_R },
+    bricks: bricks.map((b) => ({ active: b.active, x: b.x, y: b.y })),
+  });
+
+  reset(); draw();
+})();
+</script>
+</body>
+</html>

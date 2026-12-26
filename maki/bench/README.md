@@ -22,6 +22,13 @@ Maki's real input helper, the same helper Maki Paint's `paint_batch` uses.
 | --- | --- | --- |
 | `job` (`fixtures/job.html`) | Fill 6 contact fields on a realistic job application, open the resume picker and attach `Alex_Morgan_Resume_2027.pdf`, choose 3 radio answers, type a short answer, tick consent, submit. | Server-side submission matches `PROFILE` exactly and receipt (`NL-2027-0001`) matches the on-page confirmation. |
 | `inbox` (`fixtures/inbox.html`) | Open and read all 10 messages in a fixture inbox, classify each from the visible triage rules (Recruiting → label + star; Finance → label + archive; Newsletter/promo → archive; everything else → read and keep), and apply the actions with the real cursor. | Server-side mailbox state: every message read, exact labels, stars, and folder for all 10 messages. |
+| `search` (`fixtures/search.html`) | Type `dinosaur offline game` into a fixture search engine, scan 8 distractors (dino park, museum, Mario tribute, FAQ, …), click the actual Dino Runner result. | Landed on `/games/dino` with title `Dino Runner`. |
+| `aim` (`fixtures/game-aim.html`) | Click 20 glowing targets in a 4×3 grid as they jump between seeded cells, zero timeouts. | Game state: 20 hits, 0 misses, avg/min/max reaction time. |
+| `dino` (`fixtures/game-dino.html`) | Real Space presses timed from live gap state to jump 6 cacti in a row. | Game state: 6/6 cleared, 0 crashes. |
+| `snake` (`fixtures/game-snake.html`) | Arrow-key BFS steering around the body to eat 6 apples without wall/self collision. | Game state: 6 apples, 0 deaths. |
+| `breakout` (`fixtures/game-breakout.html`) | Stream real pointer moves to track the ball with the paddle and clear 6 bricks with one life. | Game state: 6/6 bricks, 0 misses; moves/actions/s. |
+| `online-snake` | Type `google snake` into real Bing, pick the `www.google.com › fbx` result, open Google Snake, click Play, steer right and score. | Landed `https://www.google.com/fbx?fbx=snake_arcade`; live score element reaches 1 while not in menu. |
+| `online-run3` | Type `run 3 coolmath games` into real Bing, open the Coolmath Run 3 page, wait out the pre-roll ad overlay (noting/blocking ad frames), wait until the `iframe#html5game` is uncovered and the OpenFL canvas is ready, click Play in the iframe, send 12 real movement/jump keys. | Iframe rect + OpenFL canvas found; PNG hashes change after Play and again after keys; menu/playing screenshots saved. Network-dependent (slow, 60–100 s due ads). |
 | `dragon` / `castle` / `chess` (Maki Paint) | Paint the brush-only scenes in `maki/renderer/canvas.js` with real cursor drags/clicks; see `maki/README.md` and `HANDOFF.md` §4. | `[paint] finished variant=… actions=… helper_ms=…` trace + visual/canvas check (automated pixel verifier still open). |
 
 The `job` and `inbox` fixtures use synthetic data (`example.test` / `.test`
@@ -123,6 +130,33 @@ during this session):
   and full-screen captures from the passing run.
 - `job.json`, `inbox.json`, `results.jsonl`, `dexterity-<timestamp>.json` —
   full metrics, per-action logs, receipts, and verified state.
+
+## Games, search, and online live-play results (2026-12-25)
+
+Local deterministic fixtures (all pass live with persistent helper, 0 model tokens/retries):
+
+| Scenario | Result | Wall | Actions |
+| --- | --- | --- | --- |
+| `search` | PASS · 8 results scanned, picked Dino Runner → `/games/dino` | 1.75 s | 4 (3 clicks, 1 type) |
+| `aim` | PASS · 20/20 targets, 0 misses | 2.58 s | 21 clicks (8.14/s) |
+| `dino` | PASS · 6/6 cacti, 0 crashes, 6 jumps | 6.46 s | 7 (1 click, 6 keys) |
+| `snake` | PASS · 6/6 apples, 0 deaths, 13 turns | 9.54 s | 14 (1 click, 13 keys) |
+| `breakout` | PASS · 6/6 bricks, 8 paddle hits, 0 misses | 17.72 s | 1537 (1 click, 1536 real moves; 86.7 actions/s) |
+
+Online live websites (real Bing results, real game sites, network-dependent):
+
+| Scenario | Result | Wall | Notes |
+| --- | --- | --- | --- |
+| `online-snake` | **PASS** · Bing `google snake` → picked `Google (https://www.google.com › fbx)` → Google Snake at `https://www.google.com/fbx?fbx=snake_arcade` → clicked Play, steered right, **score 1** while still in-board | 22.7–23.5 s | Bing results vary per request; picker requires `www.google.com` + `fbx` in the cite and forces `target=_self` so real-cursor clicking navigates in-tab. Live recording: `~/.machina/maki-bench/online/google-snake/google-snake-live.mov` (30 s, cursor visible), `contact-sheet.jpg`, `online-snake-result.png`. |
+| `online-run3` | **PASS** · Bing `run 3 coolmath games` → picked Coolmath `Run 3 - Play Online at Coolmath Games` → waited out pre-roll ad overlay → clicked Play inside the game iframe → sent 12 real keys (Space/Left/Right/Down) | 65–99 s | Coolmath plays a 15–60 s ad before uncovering `iframe#html5game`; pass requires the OpenFL canvas frame (`#openfl-content canvas`) and `elementFromPoint` at iframe center returning the game iframe (ad iframe gone). Screenshots: `online-run3-menu.png` (Run 3 title/Play screen) and `online-run3-playing.png` (blue tunnel gameplay); results in `~/.machina/maki-bench/online/run3/`. |
+
+Online caveats:
+
+- **Bing, not Google Search:** Google search from automation hits `/sorry` CAPTCHA; Bing works. Queries can return varying result sets/empty skeleton anchors for a moment, so the runner waits for non-empty titles before matching.
+- **Ad/cookie handling:** `dismiss_blockers` finds visible leaf elements whose own text is `OK`, `Accept`, `Accept all`, `Close`, etc. and clicks them with the real cursor. Coolmath's pre-roll ad is a timed overlay (not dismissible without paying for Premium); the runner waits until it is uncovered rather than bypassing it, and skips the paid "Skip All Ads" button.
+- **Chrome Singleton lock incident (fixed):** killing the raw Chrome instance used for a Gmail test left `~/Library/Application Support/Google/Chrome/SingletonLock -> …-39400` pointing at a dead PID, and an old headless Playwright Chrome stayed alive. Normal Chrome then appeared not to open. Fix: `pkill -f '[G]oogle Chrome'`, delete `SingletonLock/SingletonSocket/SingletonCookie`, then launch Chrome normally. Also quit/close normal Chrome before running benchmarks so real cursor clicks/keys cannot land in the wrong Chrome window.
+- **Mac typing into Bing:** Bing's search input ignored synthetic unicode `global_type` events; the runner focuses `#sb_form_q` and uses real Cmd+V paste (clipboard saved/restored) and waits for the value to match.
+- `online-run3` and `online-snake` inspect only public pages; no credentials/sign-ins; the fixture search index remains for deterministic offline runs.
 
 Reliability bugs this benchmark caught and the fixes now in place:
 

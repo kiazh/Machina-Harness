@@ -19,6 +19,24 @@ func fail(_ outcome: String, _ detail: String = "") -> Never {
     reply(["outcome": outcome, "detail": detail])
 }
 
+let keyTable: [String: (CGKeyCode, CGEventFlags)] = [
+    "cmd+l": (37, .maskCommand),
+    "cmd+a": (0, .maskCommand),
+    "cmd+f": (3, .maskCommand),
+    "cmd+t": (17, .maskCommand),
+    "cmd+w": (13, .maskCommand),
+    "return": (36, []),
+    "escape": (53, []),
+    "tab": (48, []),
+    "shift+tab": (48, .maskShift),
+    "space": (49, []),
+    "backspace": (51, []),
+    "up": (126, []),
+    "down": (125, []),
+    "left": (123, []),
+    "right": (124, []),
+]
+
 // Persistent helper mode for latency-sensitive automation (one JSON request
 // per line on stdin, one JSON reply per line on stdout). This avoids paying
 // process spawn + helper cold start per cursor action. One-shot mode below is
@@ -69,7 +87,15 @@ func serverRequest(_ object: [String: Any]) -> [String: Any] {
         event.post(tap: .cghidEventTap)
         return ["outcome": "ok"]
     case "global_key":
-        guard let chord = object["chord"] as? String, !chord.isEmpty, pressChord(chord) else { return ["outcome": "unavailable", "detail": "unknown key"] }
+        guard let chord = object["chord"] as? String, !chord.isEmpty, pressChord(chord, holdMs: max(0, min(8000, (object["holdMs"] as? Int) ?? 0))) else { return ["outcome": "unavailable", "detail": "unknown key"] }
+        return ["outcome": "ok"]
+    case "global_key_down":
+        guard let chord = object["chord"] as? String, let (code, flags) = parseChord(chord), postKey(code, flags: flags, down: true) else { return ["outcome": "unavailable", "detail": "unknown key"] }
+        usleep(6000)
+        return ["outcome": "ok"]
+    case "global_key_up":
+        guard let chord = object["chord"] as? String, let (code, flags) = parseChord(chord), postKey(code, flags: flags, down: false) else { return ["outcome": "unavailable", "detail": "unknown key"] }
+        releaseModifiers(flags)
         return ["outcome": "ok"]
     case "global_type":
         guard let text = object["text"] as? String, !text.isEmpty, sendText(text) else { return ["outcome": "unavailable", "detail": "bad text"] }
@@ -153,24 +179,6 @@ func requireFront() {
     guard frontBundle == bundle, frontPid > 0 else { fail("changed", "target app is not frontmost") }
 }
 
-let keyTable: [String: (CGKeyCode, CGEventFlags)] = [
-    "cmd+l": (37, .maskCommand),
-    "cmd+a": (0, .maskCommand),
-    "cmd+f": (3, .maskCommand),
-    "cmd+t": (17, .maskCommand),
-    "cmd+w": (13, .maskCommand),
-    "return": (36, []),
-    "escape": (53, []),
-    "tab": (48, []),
-    "shift+tab": (48, .maskShift),
-    "space": (49, []),
-    "backspace": (51, []),
-    "up": (126, []),
-    "down": (125, []),
-    "left": (123, []),
-    "right": (124, []),
-]
-
 func releaseModifiers(_ flags: CGEventFlags) {
     let modifiers: [(CGEventFlags, CGKeyCode)] = [
         (.maskCommand, 55), (.maskShift, 56), (.maskAlternate, 58), (.maskControl, 59),
@@ -249,7 +257,7 @@ func keyCodeFor(_ token: String) -> CGKeyCode? {
     return letters[lower]
 }
 
-func pressChord(_ chord: String) -> Bool {
+func parseChord(_ chord: String) -> (CGKeyCode, CGEventFlags)? {
     var flags: CGEventFlags = []
     var keyToken = ""
     for raw in chord.lowercased().split(separator: "+") {
@@ -263,13 +271,22 @@ func pressChord(_ chord: String) -> Bool {
         default: keyToken = token
         }
     }
-    guard !keyToken.isEmpty, let code = keyCodeFor(keyToken) else { return false }
-    for down in [true, false] {
-        guard let event = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: down) else { return false }
-        event.flags = flags
-        event.post(tap: .cghidEventTap)
-        usleep(15000)
-    }
+    guard !keyToken.isEmpty, let code = keyCodeFor(keyToken) else { return nil }
+    return (code, flags)
+}
+
+func postKey(_ code: CGKeyCode, flags: CGEventFlags, down: Bool) -> Bool {
+    guard let event = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: down) else { return false }
+    event.flags = flags
+    event.post(tap: .cghidEventTap)
+    return true
+}
+
+func pressChord(_ chord: String, holdMs: Int = 0) -> Bool {
+    guard let (code, flags) = parseChord(chord) else { return false }
+    guard postKey(code, flags: flags, down: true) else { return false }
+    usleep(UInt32(max(15000, holdMs * 1000)))
+    guard postKey(code, flags: flags, down: false) else { return false }
     releaseModifiers(flags)
     return true
 }

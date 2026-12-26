@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MakiFind — Search Benchmark</title>
+<style>
+  :root { --ink:#10233a; --muted:#5e7187; --line:#e0e8f1; --bg:#f5f8fc; --paper:#fff; --accent:#1263d8; --chip:#eaf1ff; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; min-height: 100%; }
+  body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif; color: var(--ink); background: var(--bg); font-size: 14px; }
+  .topbar { height: 56px; background: #0d1d31; color: #f3f8ff; display: flex; align-items: center; gap: 14px; padding: 0 28px; }
+  .logo { font-weight: 800; font-size: 17px; letter-spacing: -.2px; display: flex; align-items: center; gap: 9px; }
+  .logo-mark { width: 26px; height: 26px; border-radius: 8px; background: linear-gradient(135deg,#5eead4,#38bdf8 55%,#818cf8); color: #082032; display: grid; place-items: center; font-size: 14px; font-weight: 800; }
+  .topbar .badge { margin-left: auto; font-size: 11px; color: #b8cbe3; border: 1px solid rgba(255,255,255,.16); border-radius: 999px; padding: 5px 11px; }
+  .wrap { max-width: 980px; margin: 0 auto; padding: 26px 28px 36px; }
+  .searchcard { background: var(--paper); border: 1px solid var(--line); border-radius: 16px; padding: 20px 24px; box-shadow: 0 16px 44px rgba(24,48,80,.08); }
+  .searchrow { display: flex; gap: 10px; align-items: center; }
+  #q { flex: 1; height: 46px; border: 1px solid #c7d5e6; border-radius: 12px; padding: 0 16px; font: inherit; font-size: 16px; outline: none; background: #fbfdff; }
+  #q:focus { border-color: var(--accent); box-shadow: 0 0 0 4px rgba(18,99,216,.12); background: #fff; }
+  #search-btn { height: 46px; border: 0; border-radius: 12px; padding: 0 24px; font: inherit; font-size: 14px; font-weight: 700; color: #fff; background: var(--accent); cursor: pointer; box-shadow: 0 6px 16px rgba(18,99,216,.24); }
+  #search-btn:hover { background: #0e51b8; }
+  .hint { color: var(--muted); font-size: 12px; margin-top: 10px; }
+  .result { display: block; background: var(--paper); border: 1px solid var(--line); border-radius: 12px; padding: 14px 18px; margin-top: 14px; text-decoration: none; color: inherit; }
+  .result:hover { border-color: #aac4e8; box-shadow: 0 8px 22px rgba(24,48,80,.08); }
+  .result .display { color: #2d6a4f; font-size: 12px; margin-bottom: 3px; }
+  .result .title { color: #1648a8; font-size: 17px; font-weight: 650; letter-spacing: -.1px; margin-bottom: 4px; }
+  .result .snippet { color: #40556c; font-size: 13px; line-height: 1.45; }
+  .empty { color: var(--muted); margin-top: 18px; }
+</style>
+</head>
+<body>
+  <div class="topbar">
+    <div class="logo"><span class="logo-mark">F</span> MakiFind</div>
+    <div class="badge">Fixture search index · local pages only</div>
+  </div>
+  <div class="wrap">
+    <div class="searchcard">
+      <div class="searchrow">
+        <input id="q" type="text" placeholder="Search the fixture web…" autocomplete="off" spellcheck="false">
+        <button type="button" id="search-btn">Search</button>
+      </div>
+      <div class="hint">Try: <b>dinosaur offline game</b> · <b>snake</b> · <b>mario</b></div>
+    </div>
+    <div id="results"></div>
+  </div>
+<script>
+(function () {
+  const RESULTS = [
+    { title: "Dino World Adventure Park — Tickets & Hours", url: "/dest/dino-park", display: "dinoworld.example/tickets",
+      snippet: "Book dinosaur park tickets for the outdoor trail, animatronic exhibits and family fossil dig. Offline game tokens are not required at the gate.",
+      keywords: "dinosaur offline game park tickets family dinos" },
+    { title: "Dino Runner — Play Offline Dinosaur Game", url: "/games/dino", display: "makigames.test/games/dino",
+      snippet: "Play the offline dinosaur runner right in your browser: jump over cacti with Space. No install, no internet, no account required.",
+      keywords: "dinosaur offline game dino runner play jump cacti browser" },
+    { title: "Dinosaur Museum — Hours, Tickets & Exhibits", url: "/dest/museum", display: "museum.example/visit",
+      snippet: "Plan your visit to the natural history museum: fossil halls, guided tours and weekend opening hours.",
+      keywords: "dinosaur museum fossils tickets hours" },
+    { title: "Snake Classic — Play the Browser Game", url: "/games/snake", display: "makigames.test/games/snake",
+      snippet: "Steer the snake with arrow keys, eat food and grow longer. A classic browser game and dexterity benchmark fixture.",
+      keywords: "snake game browser classic play" },
+    { title: "Super Mario Fan Tribute — Retro Platformer", url: "/dest/mario", display: "retrofan.example/mario-tribute",
+      snippet: "A fan-made retrospective of the classic platformer, level design notes and pixel-art history.",
+      keywords: "mario super mario platformer retro game" },
+    { title: "Breakout Arcade — Real Mouse Paddle Game", url: "/games/breakout", display: "makigames.test/games/breakout",
+      snippet: "Move the real pointer to control the paddle and clear every brick in this arcade dexterity benchmark.",
+      keywords: "breakout arcade bricks paddle mouse game" },
+    { title: "Aim Grid — 20-Target Click Trainer", url: "/games/aim", display: "makigames.test/games/aim",
+      snippet: "Click 20 targets as fast as possible and measure reaction time and accuracy with a real mouse pointer.",
+      keywords: "aim trainer click game reaction target" },
+    { title: "Offline Browser Games FAQ", url: "/dest/faq", display: "help.example/offline-games",
+      snippet: "Answers about playing browser games without internet: caching, offline mode and keyboard controls.",
+      keywords: "offline games faq browser internet dinosaur" }
+  ];
+  const q = document.getElementById('q');
+  const list = document.getElementById('results');
+  let lastQuery = '';
+  function render() {
+    const query = q.value.trim().toLowerCase();
+    lastQuery = query;
+    if (!query) { list.innerHTML = '<div class="empty">Search for something to find a result.</div>'; return; }
+    const tokens = query.split(/\s+/).filter(Boolean);
+    const matches = RESULTS.filter((r) => {
+      const hay = (r.title + ' ' + r.snippet + ' ' + r.keywords).toLowerCase();
+      return tokens.some((t) => hay.includes(t));
+    });
+    if (!matches.length) { list.innerHTML = '<div class="empty">No results for “' + query.replace(/[&<>]/g, '') + '”. Try a shorter query.</div>'; return; }
+    list.innerHTML = '';
+    for (const r of matches) {
+      const a = document.createElement('a');
+      a.className = 'result';
+      a.href = r.url;
+      a.dataset.url = r.url;
+      a.innerHTML = '<div class="display">' + r.display + '</div>' +
+        '<div class="title">' + r.title + '</div>' +
+        '<div class="snippet">' + r.snippet + '</div>';
+      list.appendChild(a);
+    }
+  }
+  document.getElementById('search-btn').addEventListener('click', render);
+  q.addEventListener('keydown', (e) => { if (e.key === 'Enter') render(); });
+  window.__searchState = () => ({ query: q.value, resultCount: list.querySelectorAll('.result').length });
+  render();
+  q.focus();
+})();
+</script>
+</body>
+</html>

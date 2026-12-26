@@ -1,0 +1,221 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Snake Classic — Maki Arcade Benchmark</title>
+<style>
+  :root { --ink:#12263b; --muted:#61758a; --line:#dce7f2; --paper:#fff; --bg:#eef3f9; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; height: 100%; }
+  body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif; color: var(--ink); background: var(--bg); overflow: hidden; }
+  .topbar { height: 54px; background: #0c1b2e; color: #f3f8ff; display: flex; align-items: center; padding: 0 28px; gap: 12px; }
+  .topbar .logo { font-weight: 800; font-size: 16px; }
+  .topbar .badge { margin-left: auto; font-size: 11px; color: #b9cbe3; border: 1px solid rgba(255,255,255,.16); border-radius: 999px; padding: 5px 11px; }
+  .wrap { width: 720px; margin: 18px auto 0; }
+  .head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
+  .head h1 { font-size: 20px; margin: 0; letter-spacing: -.2px; }
+  .head .sub { color: var(--muted); font-size: 12px; margin-top: 3px; }
+  .hud { display: flex; gap: 8px; }
+  .pill { border: 1px solid var(--line); background: #fff; border-radius: 999px; padding: 6px 12px; font-size: 12px; font-weight: 650; }
+  .pill b { color: #0b5fcc; }
+  .stage { position: relative; width: 720px; height: 480px; border-radius: 16px; overflow: hidden; border: 1px solid #cbd9e8; box-shadow: 0 18px 46px rgba(20,50,84,.12); }
+  canvas { display: block; width: 720px; height: 480px; }
+  .overlay { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; background: rgba(7, 28, 34, .72); color: #fff; text-align: center; padding: 20px; }
+  .overlay.hidden { display: none; }
+  .overlay h2 { margin: 0; font-size: 26px; letter-spacing: -.3px; }
+  .overlay p { margin: 0; color: #d6e8e6; font-size: 13px; max-width: 520px; line-height: 1.5; }
+  #start { margin-top: 6px; height: 42px; border: 0; border-radius: 10px; padding: 0 24px; font: inherit; font-weight: 750; font-size: 14px; background: #5eead4; color: #062a24; cursor: pointer; box-shadow: 0 8px 20px rgba(94,234,212,.28); }
+  #start:hover { background: #8af2e1; }
+  #start.hidden { display: none; }
+  .foot { text-align: center; color: var(--muted); font-size: 11.5px; margin-top: 10px; }
+</style>
+</head>
+<body>
+  <div class="topbar">
+    <div class="logo">Maki Arcade</div>
+    <div class="badge">Fixture game · arrow keys · real keyboard input</div>
+  </div>
+  <div class="wrap">
+    <div class="head">
+      <div>
+        <h1 id="game-title">Snake Classic</h1>
+        <div class="sub">Use the <b>arrow keys</b> to steer. Eat 6 apples without hitting a wall or yourself.</div>
+      </div>
+      <div class="hud">
+        <div class="pill">Apples <b id="hud-score">0</b> / 6</div>
+        <div class="pill">Moves <b id="hud-ticks">0</b></div>
+      </div>
+    </div>
+    <div class="stage">
+      <canvas id="game"></canvas>
+      <div class="overlay" id="overlay">
+        <h2 id="overlay-title">Snake Classic</h2>
+        <p id="overlay-text">The board is a 24×16 grid. Arrow keys steer the snake; the benchmark starts the game with a real click, then sends arrow keys only when a shortest safe path turns.</p>
+        <button type="button" id="start">Start game</button>
+      </div>
+    </div>
+    <div class="foot">6 apples total · deterministic board · state exposed by <code>window.__gameState()</code></div>
+  </div>
+<script>
+(function () {
+  const CELL = 30, COLS = 24, ROWS = 16, W = COLS * CELL, H = ROWS * CELL, TARGET = 6, TICK_MS = 105;
+  const FOODS = [[17, 5], [6, 3], [3, 12], [19, 13], [9, 2], [15, 11], [21, 8], [4, 7], [20, 3], [12, 13]];
+  const DIRS = { ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0], w: [0, -1], s: [0, 1], a: [-1, 0], d: [1, 0] };
+  const canvas = document.getElementById('game');
+  const ctx = canvas.getContext('2d');
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  canvas.width = W * dpr; canvas.height = H * dpr; ctx.scale(dpr, dpr);
+
+  const overlay = document.getElementById('overlay');
+  const overlayTitle = document.getElementById('overlay-title');
+  const overlayText = document.getElementById('overlay-text');
+  const startBtn = document.getElementById('start');
+  const hudScore = document.getElementById('hud-score');
+  const hudTicks = document.getElementById('hud-ticks');
+
+  let snake = [];
+  let dir = [1, 0];
+  let queue = [];
+  let food = null;
+  let foodIndex = 0;
+  let ticks = 0;
+  let timer = null;
+  const state = { status: 'ready', score: 0, deaths: 0 };
+
+  function occupied(x, y) { return snake.some((seg) => seg[0] === x && seg[1] === y); }
+  function nextFood() {
+    while (foodIndex < FOODS.length) {
+      const [x, y] = FOODS[foodIndex]; foodIndex += 1;
+      if (!occupied(x, y)) return [x, y];
+    }
+    for (let y = 0; y < ROWS; y += 1) for (let x = 0; x < COLS; x += 1) if (!occupied(x, y)) return [x, y];
+    return null;
+  }
+  function updateHud() { hudScore.textContent = String(state.score); hudTicks.textContent = String(ticks); }
+
+  function reset() {
+    snake = [[12, 8], [11, 8], [10, 8]];
+    dir = [1, 0]; queue = []; foodIndex = 0; ticks = 0;
+    state.status = 'ready'; state.score = 0;
+    food = nextFood();
+    updateHud(); draw();
+  }
+
+  function finish(status, title, text) {
+    state.status = status;
+    if (timer) { clearInterval(timer); timer = null; }
+    overlayTitle.textContent = title;
+    overlayText.textContent = text;
+    startBtn.classList.add('hidden');
+    overlay.classList.remove('hidden');
+    draw();
+  }
+
+  function tick() {
+    if (state.status !== 'running') return;
+    ticks += 1;
+    if (queue.length) {
+      const nd = queue.shift();
+      if (!(nd[0] === -dir[0] && nd[1] === -dir[1])) dir = nd;
+    }
+    const head = snake[0];
+    const nh = [head[0] + dir[0], head[1] + dir[1]];
+    if (nh[0] < 0 || nh[1] < 0 || nh[0] >= COLS || nh[1] >= ROWS) {
+      state.deaths += 1; updateHud();
+      finish('dead', 'Hit the wall', `Crashed into the wall after ${state.score} of ${TARGET} apples and ${ticks} moves.`);
+      return;
+    }
+    const willEat = food && nh[0] === food[0] && nh[1] === food[1];
+    const body = willEat ? snake : snake.slice(0, -1);
+    if (body.some((seg) => seg[0] === nh[0] && seg[1] === nh[1])) {
+      state.deaths += 1; updateHud();
+      finish('dead', 'Bit yourself', `Ran into your own tail after ${state.score} of ${TARGET} apples and ${ticks} moves.`);
+      return;
+    }
+    snake.unshift(nh);
+    if (willEat) {
+      state.score += 1;
+      food = state.score >= TARGET ? null : nextFood();
+      updateHud();
+      if (state.score >= TARGET) {
+        finish('won', 'Board cleared', `Ate all ${TARGET} apples in ${ticks} moves without a collision.`);
+        return;
+      }
+    } else {
+      snake.pop();
+    }
+    updateHud(); draw();
+  }
+
+  function draw() {
+    // board
+    ctx.fillStyle = '#0b2028'; ctx.fillRect(0, 0, W, H);
+    for (let y = 0; y < ROWS; y += 1) for (let x = 0; x < COLS; x += 1) {
+      ctx.fillStyle = (x + y) % 2 === 0 ? '#102b34' : '#0e262e';
+      ctx.fillRect(x * CELL, y * CELL, CELL, CELL);
+    }
+    // food (apple)
+    if (food) {
+      const cx = food[0] * CELL + CELL / 2, cy = food[1] * CELL + CELL / 2;
+      ctx.fillStyle = '#ff6b5e'; ctx.beginPath(); ctx.arc(cx, cy + 1, 10, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#ffd0cb'; ctx.beginPath(); ctx.arc(cx - 3, cy - 2, 2.6, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#5eead4'; ctx.fillRect(cx - 1, cy - 14, 3, 6);
+      ctx.beginPath(); ctx.ellipse(cx + 5, cy - 11, 5, 2.5, -0.5, 0, Math.PI * 2); ctx.fill();
+    }
+    // snake
+    for (let i = snake.length - 1; i >= 0; i -= 1) {
+      const [x, y] = snake[i];
+      const px = x * CELL + 2, py = y * CELL + 2, size = CELL - 4;
+      const t = i / Math.max(1, snake.length - 1);
+      ctx.fillStyle = i === 0 ? '#7df3d3' : `rgb(${Math.round(45 + t * 20)}, ${Math.round(190 - t * 55)}, ${Math.round(160 - t * 25)})`;
+      ctx.beginPath(); ctx.roundRect(px, py, size, size, i === 0 ? 9 : 6); ctx.fill();
+      if (i === 0) {
+        ctx.fillStyle = '#062a24';
+        const ex = dir[0] * 5, ey = dir[1] * 5;
+        const ox = dir[0] === 0 ? 6 : 0, oy = dir[1] === 0 ? 6 : 0;
+        ctx.beginPath(); ctx.arc(px + size / 2 + ex + ox, py + size / 2 + ey + oy, 2.4, 0, Math.PI * 2); ctx.fill();
+        ctx.beginPath(); ctx.arc(px + size / 2 + ex - ox, py + size / 2 + ey - oy, 2.4, 0, Math.PI * 2); ctx.fill();
+      }
+    }
+  }
+
+  function startGame() {
+    overlay.classList.add('hidden');
+    state.status = 'running';
+    if (timer) clearInterval(timer);
+    timer = setInterval(tick, TICK_MS);
+  }
+
+  window.addEventListener('keydown', (e) => {
+    const nd = DIRS[e.key];
+    if (!nd) return;
+    e.preventDefault();
+    if (state.status !== 'running') return;
+    const ref = queue.length ? queue[queue.length - 1] : dir;
+    if (nd[0] === -ref[0] && nd[1] === -ref[1]) return;
+    if (nd[0] === ref[0] && nd[1] === ref[1]) return;
+    if (queue.length < 2) queue.push(nd);
+  });
+  startBtn.addEventListener('click', startGame);
+
+  window.__gameState = () => ({
+    status: state.status,
+    score: state.score,
+    target: TARGET,
+    deaths: state.deaths,
+    ticks,
+    tickMs: TICK_MS,
+    cols: COLS,
+    rows: ROWS,
+    dir: [dir[0], dir[1]],
+    snake: snake.map((seg) => [seg[0], seg[1]]),
+    food: food ? [food[0], food[1]] : null,
+    queued: queue.length,
+  });
+
+  reset();
+})();
+</script>
+</body>
+</html>

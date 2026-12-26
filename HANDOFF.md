@@ -543,6 +543,67 @@ same zero-model / zero-retry / server-verified-receipt rules:
   adopt `native/windows/MakiInput.ps1 -Server` (already persistent); fixtures
   and server are portable.
 
+### Added later the same day: local arcade/search fixtures + online live-play
+
+New local scenarios (all use the same real `Cursor` helper, 0 model tokens,
+0 retries, 0 network):
+
+- `search` (`fixtures/search.html`): type `dinosaur offline game`, scan 8
+  results (Dino Park, Dino Runner, Museum, Snake, Mario tribute, Breakout, Aim,
+  FAQ), click the real Dino Runner link, verify landing on `/games/dino`.
+  **PASS 1.75 s, 4 actions.**
+- `aim` (`fixtures/game-aim.html`): 20 targets in a 4×3 grid, real clicks only.
+  **PASS 20/20, 0 misses, 2.58 s, 21 clicks (8.14/s).**
+- `dino` (`fixtures/game-dino.html`): Space jumps timed from live gap state,
+  6 cacti. **PASS 6/6, 0 crashes, 6.46 s, 1 click + 6 keys.** (Fixed a physics
+  sign bug in the fixture itself: gravity now subtracts from upward velocity.)
+- `snake` (`fixtures/game-snake.html`): BFS steering around body, 6 apples.
+  **PASS 6/6, 0 deaths, 9.54 s, 1 click + 13 arrow keys (86 ticks).**
+- `breakout` (`fixtures/game-breakout.html`): cursor tracking paddle with
+  real `global_move` stream. **PASS 6/6 bricks, 8 paddle hits, 0 misses,
+  17.72 s, 1537 actions (1536 moves, 86.7 actions/s).**
+
+New online scenarios (real Bing + real public sites; network-dependent):
+
+- `online-snake`: Bing query `google snake` → pick result with cite
+  `www.google.com › fbx` (Bing anchors have `target=_blank`; runner switches
+  picked anchor to `_self` so the real click navigates in-tab) → Google Snake
+  at `https://www.google.com/fbx?fbx=snake_arcade` → click Play → press Right
+  → score reaches 1 while in-board. **PASS 22.7–23.5 s, 3 clicks + 3 keys,
+  0 tokens/retries.** Live video `~/.machina/maki-bench/online/google-snake/
+  google-snake-live.mov` + `contact-sheet.jpg` + PNG/JSON.
+  - Bing result layout varies per request; query `snake game online play`
+    sometimes returns no Google result, so use `google snake` and pick by
+    `www.google.com` + `fbx`, not the `sites.google.com` imitation.
+  - Bing search input ignores synthetic unicode `global_type`; focus
+    `#sb_form_q` then real `Cmd+V` paste (`Cursor.paste`, clipboard restored),
+    wait for input value, then real Return.
+  - Search result extraction waits for non-empty titles (Bing briefly exposes
+    empty `.b_algo` skeletons).
+- `online-run3`: Bing query `run 3 coolmath games` → click Coolmath result
+  → wait out the pre-roll ad overlay (not dismissible without paying Premium;
+  do NOT click the paid "Skip All Ads" button) → pass `_frame_has_canvas` only
+  when a frame has `#openfl-content canvas` (ad frames also have canvases) AND
+  `elementFromPoint` at the iframe center returns `iframe#html5game` (ad
+  overlay gone) → click Play at iframe-relative (0.5, 0.62) → send 12 real
+  movement keys. **PASS (PNG hashes change after Play and after keys; menu →
+  blue tunnel gameplay).** Wall 65–99 s because Coolmath's ad wait is long.
+  Evidence under `~/.machina/maki-bench/online/run3/`.
+- Google Search from automation redirects to `/sorry` CAPTCHA; do not try to
+  bypass it. Bing is the working search backend.
+- Real supermarioplay.com exploration (not yet a committed scenario): cookie
+  banner `span OK` at bottom, game in `iframe#game` (FullScreenMario canvas +
+  live `SCORE/COINS/WORLD/TIME/LIVES` text). Clicking inside iframe focuses it;
+  holding ArrowRight + Space makes TIME tick down (396→390) and removes
+  `UNPAUSE`; real key-down/key-up and scroll actions were added to `MakiInput
+  --server` for this (`global_key_down`, `global_key_up`, `global_key holdMs`,
+  `global_scroll`), but no automated Mario target is committed yet.
+
+`dismiss_blockers` in `dexterity.py` handles cookie/consent/close clicks
+(leaf text allowlist `ok/accept/accept all/agree/close/...`, real cursor click).
+`Cursor` now also counts moves/scrolls; `all` runs job, inbox, search, aim,
+dino, snake, breakout, online-snake, online-run3.
+
 ---
 
 ## 5. macOS dev / test / live-check playbook
@@ -777,6 +838,16 @@ confirm path but could not be executed here.
 
 ## 7. Gotchas and operational notes
 
+- **Chrome won't open / SingletonLock:** if a Chrome process is killed (or a
+  benchmark Chrome is terminated mid-run), `~/Library/Application Support/
+  Google/Chrome/SingletonLock/Socket/Cookie` can point at a dead PID/host and
+  normal Chrome appears not to open. Fix: `pkill -f '[G]oogle Chrome'`, ensure
+  no headless Playwright Chrome is left, delete the three `Singleton*`
+  symlinks, then launch Chrome normally. Always close normal Chrome before
+  running cursor benchmarks so real clicks/keys cannot hit the wrong window.
+  Use `caffeinate -d -u -t 7200` while benchmarking; if the screen sleeps,
+  helper clicks/keys go nowhere even though Playwright's DOM input focus looks
+  correct (this produced the Bing typing false failures).
 - **Screen lock:** the Mac locks to the login screen often; live cursor tests
   need an unlocked user session. Headless preview and Python tests work while
   locked. `caffeinate -u -t 2` wakes the display only; don’t fight the login

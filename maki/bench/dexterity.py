@@ -40,6 +40,24 @@ from urllib.parse import urlsplit
 ROOT = Path(__file__).resolve().parent
 FIXTURES = ROOT / "fixtures"
 DEFAULT_HELPER = Path.home() / ".machina" / "maki-bin" / "MakiInput"
+PAGES = {
+    "/": "job.html",
+    "/job": "job.html",
+    "/job.html": "job.html",
+    "/inbox": "inbox.html",
+    "/inbox.html": "inbox.html",
+    "/search": "search.html",
+    "/games/dino": "game-dino.html",
+    "/games/snake": "game-snake.html",
+    "/games/breakout": "game-breakout.html",
+    "/games/aim": "game-aim.html",
+}
+SEARCH_DESTS = {
+    "dino-park": ("Dino World Adventure Park", "Buy tickets for the outdoor trail and animatronic exhibits. This is a decoy destination, not a playable game."),
+    "museum": ("Dinosaur Museum", "Fossil halls, guided tours and weekend hours. This is a decoy destination, not a playable game."),
+    "mario": ("Super Mario Fan Tribute", "A fan-made retrospective page. This is a decoy destination, not a playable platformer fixture."),
+    "faq": ("Offline Browser Games FAQ", "Caching, offline mode and keyboard controls. This is a decoy destination, not a playable game."),
+}
 JOB_WHY = "I want to build reliable agent tooling and benchmark real desktop execution."
 
 PROFILE: dict[str, Any] = {
@@ -311,13 +329,34 @@ class BenchHandler(BaseHTTPRequestHandler):
             data = {}
         return data if isinstance(data, dict) else {}
 
+    def _dest(self, slug: str) -> None:
+        title, text = SEARCH_DESTS[slug]
+        html = f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
+<title>{title} — Decoy Destination</title>
+<style>body{{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif;background:#f4f7fb;color:#12263b}}
+.bar{{height:54px;background:#0c1b2e;color:#f3f8ff;display:flex;align-items:center;padding:0 28px;font-weight:700}}
+.box{{max-width:760px;margin:60px auto;background:#fff;border:1px solid #dce6f1;border-radius:16px;padding:28px 32px;box-shadow:0 16px 44px rgba(24,48,80,.08)}}
+h1{{margin:0 0 8px;font-size:24px}}p{{color:#52677d;line-height:1.55}}a{{color:#1263d8}}</style></head>
+<body><div class="bar">MakiFind · result destination</div><div class="box"><h1 id="dest-title">{title}</h1><p>{text}</p>
+<p><a href="/search">← Back to search</a></p></div></body></html>"""
+        data = html.encode("utf-8")
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        try:
+            self.wfile.write(data)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+
     def do_GET(self) -> None:  # noqa: N802
         path = urlsplit(self.path).path
         bench: BenchState = self.server.bench  # type: ignore[attr-defined]
-        if path in ("/", "/job", "/job.html"):
-            return self._file("job.html")
-        if path in ("/inbox", "/inbox.html"):
-            return self._file("inbox.html")
+        if path in PAGES:
+            return self._file(PAGES[path])
+        if path.startswith("/dest/") and path[6:] in SEARCH_DESTS:
+            return self._dest(path[6:])
         if path == "/api/health":
             return self._json(200, {"ok": True})
         if path == "/api/job/state":
@@ -475,35 +514,66 @@ class Cursor:
             "ms": round(ms, 2),
             "ok": ok,
         }
-        if kind == "click":
+        if kind in ("click", "move"):
             entry["x"] = round(float(payload["x"]), 1)
             entry["y"] = round(float(payload["y"]), 1)
-        elif kind == "type":
+        if kind == "type":
             entry["chars"] = len(str(payload.get("text", "")))
-        elif kind == "key":
+        elif kind in ("key", "key_down", "key_up"):
             entry["chord"] = payload.get("chord")
+            if payload.get("holdMs"):
+                entry["hold_ms"] = payload.get("holdMs")
+        if kind == "scroll":
+            entry["dy"] = payload.get("dy")
         self.actions.append(entry)
         detail = ""
         if not ok:
             detail = str(out.get("detail") or out.get("outcome") or "helper failed")
             raise ActionFailed(f"{label}: {detail}")
-        print(
-            f"  [{entry['n']:02d}] {kind:<5} {label:<28} {ms:6.1f} ms"
-            + (f"  ({entry['x']}, {entry['y']})" if kind == "click" else "")
-            + (f"  {entry['chars']} chars" if kind == "type" else "")
-            + (f"  {entry['chord']}" if kind == "key" else ""),
-            flush=True,
-        )
+        if kind != "move":
+            print(
+                f"  [{entry['n']:02d}] {kind:<9} {label:<28} {ms:6.1f} ms"
+                + (f"  ({entry['x']}, {entry['y']})" if kind == "click" else "")
+                + (f"  {entry['chars']} chars" if kind == "type" else "")
+                + (f"  {entry['chord']}" if kind in ("key", "key_down", "key_up") else "")
+                + (f"  dy={entry['dy']}" if kind == "scroll" else ""),
+                flush=True,
+            )
         return out
 
     def click(self, x: float, y: float, label: str) -> None:
         self._call({"action": "global_click", "x": round(x, 2), "y": round(y, 2)}, kind="click", label=label)
 
+    def move(self, x: float, y: float, label: str) -> None:
+        self._call({"action": "global_move", "x": round(x, 2), "y": round(y, 2)}, kind="move", label=label)
+
     def type_text(self, text: str, label: str) -> None:
         self._call({"action": "global_type", "text": text}, kind="type", label=label)
 
-    def key(self, chord: str, label: str) -> None:
-        self._call({"action": "global_key", "chord": chord}, kind="key", label=label)
+    def key(self, chord: str, label: str, hold_ms: int = 0) -> None:
+        payload: dict[str, Any] = {"action": "global_key", "chord": chord}
+        if hold_ms:
+            payload["holdMs"] = int(hold_ms)
+        self._call(payload, kind="key", label=label)
+
+    def key_down(self, chord: str, label: str) -> None:
+        self._call({"action": "global_key_down", "chord": chord}, kind="key_down", label=label)
+
+    def key_up(self, chord: str, label: str) -> None:
+        self._call({"action": "global_key_up", "chord": chord}, kind="key_up", label=label)
+
+    def scroll(self, dy: int, label: str) -> None:
+        self._call({"action": "global_scroll", "dy": int(dy), "dx": 0}, kind="scroll", label=label)
+
+    def paste(self, text: str, label: str) -> None:
+        """Paste text with a real Cmd+V (clipboard restored afterwards)."""
+        previous = subprocess.run(["pbpaste"], capture_output=True, check=False).stdout
+        subprocess.run(["pbcopy"], input=text.encode("utf-8"), check=False)
+        try:
+            self.key("cmd+v", label)
+            time.sleep(0.18)
+        finally:
+            subprocess.run(["pbcopy"], input=previous, check=False)
 
 
 POINT_JS = """
@@ -587,8 +657,10 @@ def action_durations(cursor: Cursor) -> dict[str, Any]:
         "helper_ms": round(helper_ms, 2),
         "actions": len(cursor.actions),
         "clicks": sum(1 for item in cursor.actions if item["kind"] == "click"),
+        "moves": sum(1 for item in cursor.actions if item["kind"] == "move"),
         "types": sum(1 for item in cursor.actions if item["kind"] == "type"),
-        "keys": sum(1 for item in cursor.actions if item["kind"] == "key"),
+        "keys": sum(1 for item in cursor.actions if item["kind"] in ("key", "key_down", "key_up")),
+        "scrolls": sum(1 for item in cursor.actions if item["kind"] == "scroll"),
     }
 
 
@@ -790,13 +862,684 @@ def run_inbox(page: Any, cursor: Cursor, base_url: str, out_dir: Path) -> dict[s
 
 
 # ---------------------------------------------------------------------------
+# Search, games, and other dexterity scenarios
+# ---------------------------------------------------------------------------
+
+
+def _finish_report(
+    scenario: str,
+    *,
+    passed: bool,
+    started: float,
+    cursor: Cursor,
+    out_dir: Path,
+    screenshot: str | None = None,
+    full_screen: str | None = None,
+    **extra: Any,
+) -> dict[str, Any]:
+    wall_ms = (time.perf_counter() - started) * 1000.0
+    timing = action_durations(cursor)
+    report: dict[str, Any] = {
+        "scenario": scenario,
+        "pass": passed,
+        "first_try": passed,
+        "retries": 0,
+        "model_tokens": 0,
+        "wall_ms": round(wall_ms, 2),
+        "wall_s": round(wall_ms / 1000.0, 3),
+        **timing,
+        "ms_per_action": round(wall_ms / max(1, timing["actions"]), 2),
+        "actions_per_s": round(timing["actions"] / max(0.001, wall_ms / 1000.0), 2),
+        "action_log": cursor.actions,
+        **extra,
+    }
+    if screenshot:
+        report["screenshot"] = str(screenshot)
+    if full_screen:
+        report["full_screen_screenshot"] = str(full_screen)
+    return report
+
+
+CANVAS_SCREEN_JS = """
+(selector) => {
+  const el = document.querySelector(selector);
+  if (!el) return null;
+  const r = el.getBoundingClientRect();
+  const top = outerHeight - innerHeight;
+  const side = (outerWidth - innerWidth) / 2;
+  return {
+    left: screenX + side + r.left,
+    top: screenY + top + r.top,
+    width: r.width, height: r.height,
+    vw: innerWidth, vh: innerHeight,
+  };
+}
+"""
+
+
+def run_search(page: Any, cursor: Cursor, base_url: str, out_dir: Path) -> dict[str, Any]:
+    http_json(base_url, "/api/reset", {"scenario": "search"})
+    page.goto(base_url + "/search", wait_until="load")
+    page.bring_to_front()
+    page.wait_for_selector("#q", state="visible", timeout=5000)
+    settle(page, 1)
+    started = time.perf_counter()
+    query = "dinosaur offline game"
+    type_into(page, cursor, "#q", query, "search query", focus_id="q")
+    click_selector(page, cursor, "#search-btn", "run search")
+    page.wait_for_function("() => document.querySelectorAll('.result').length > 0", timeout=2000)
+    results = page.evaluate(
+        "() => Array.from(document.querySelectorAll('.result')).map((a) => ({title: a.querySelector('.title').textContent.trim(), snippet: a.querySelector('.snippet').textContent.trim(), url: a.getAttribute('href')}))"
+    )
+    print(f"[search] {len(results)} results: " + " | ".join(item["title"] for item in results[:4]) + (" | …" if len(results) > 4 else ""), flush=True)
+    # Read each title/snippet and pick the result that is actually the offline
+    # dinosaur game (not the park, museum, or other distractions).
+    picked = next(
+        (item for item in results if "dino runner" in item["title"].lower() and "offline" in item["snippet"].lower()),
+        None,
+    )
+    if picked is None:
+        raise ActionFailed("no result matched the offline dinosaur game")
+    page.screenshot(path=str(out_dir / "search-results.png"))
+    click_selector(page, cursor, f'a.result[href="{picked["url"]}"]', f"open result: {picked['title'][:40]}")
+    page.wait_for_url("**/games/dino", timeout=3000)
+    page.wait_for_selector("#game-title", state="visible", timeout=2000)
+    landed_title = page.inner_text("#game-title").strip()
+    landed_path = urlsplit(page.url).path
+    page.screenshot(path=str(out_dir / "search-landed.png"))
+    full = out_dir / "search-landed-screen.png"
+    subprocess.run(["/usr/sbin/screencapture", "-x", str(full)], check=False)
+    passed = landed_path == "/games/dino" and landed_title.lower() == "dino runner"
+    return _finish_report(
+        "search",
+        passed=passed,
+        started=started,
+        cursor=cursor,
+        out_dir=out_dir,
+        screenshot=out_dir / "search-landed.png",
+        full_screen=full,
+        query=query,
+        result_count=len(results),
+        picked_title=picked["title"],
+        picked_url=picked["url"],
+        landed_path=landed_path,
+        landed_title=landed_title,
+    )
+
+
+def run_aim(page: Any, cursor: Cursor, base_url: str, out_dir: Path) -> dict[str, Any]:
+    page.goto(base_url + "/games/aim", wait_until="load")
+    page.bring_to_front()
+    page.wait_for_selector("#start", state="visible", timeout=5000)
+    page.wait_for_function("() => !!window.__gameState", timeout=2000)
+    started = time.perf_counter()
+    click_selector(page, cursor, "#start", "start aim grid")
+    last_id = 0
+    deadline = time.perf_counter() + 25.0
+    while time.perf_counter() < deadline:
+        state = page.evaluate("() => window.__gameState()")
+        if state["status"] in ("won", "done"):
+            break
+        target = state.get("target")
+        if target and target["id"] != last_id:
+            last_id = target["id"]
+            click_selector(page, cursor, "#target", f"hit target {target['id']} (cell {target['cell']})")
+            continue
+        time.sleep(0.002)
+    state = page.evaluate("() => window.__gameState()")
+    page.screenshot(path=str(out_dir / "aim-result.png"))
+    full = out_dir / "aim-result-screen.png"
+    subprocess.run(["/usr/sbin/screencapture", "-x", str(full)], check=False)
+    passed = state["status"] == "won" and state["hits"] == state["targetCount"] and state["misses"] == 0
+    final = state.get("final") or {}
+    return _finish_report(
+        "aim",
+        passed=passed,
+        started=started,
+        cursor=cursor,
+        out_dir=out_dir,
+        screenshot=out_dir / "aim-result.png",
+        full_screen=full,
+        hits=state["hits"],
+        misses=state["misses"],
+        targets=state["targetCount"],
+        avg_reaction_ms=final.get("avgMs", state.get("avgMs")),
+        max_reaction_ms=final.get("maxMs"),
+        min_reaction_ms=final.get("minMs"),
+        state=state,
+    )
+
+
+def run_dino(page: Any, cursor: Cursor, base_url: str, out_dir: Path) -> dict[str, Any]:
+    page.goto(base_url + "/games/dino", wait_until="load")
+    page.bring_to_front()
+    page.wait_for_selector("#start", state="visible", timeout=5000)
+    page.wait_for_function("() => !!window.__gameState", timeout=2000)
+    started = time.perf_counter()
+    click_selector(page, cursor, "#start", "start dino run")
+    page.wait_for_function("() => window.__gameState().status === 'running'", timeout=1500)
+    last_jumped = None
+    shot_taken = False
+    jumps: list[dict[str, Any]] = []
+    deadline = time.perf_counter() + 30.0
+    while time.perf_counter() < deadline:
+        state = page.evaluate("() => window.__gameState()")
+        if state["status"] in ("won", "dead"):
+            break
+        nxt = state.get("next")
+        if (
+            state["status"] == "running"
+            and state["onGround"]
+            and nxt is not None
+            and nxt["index"] != last_jumped
+            and -45.0 < nxt["gap"] <= 115.0
+        ):
+            gap = nxt["gap"]
+            cursor.key("space", f"jump cactus {nxt['index'] + 1} (gap {gap:.0f}px)")
+            jumps.append({"index": nxt["index"], "gap": gap, "at_ms": round((time.perf_counter() - started) * 1000.0, 1)})
+            last_jumped = nxt["index"]
+            page.wait_for_function(
+                "() => { const s = window.__gameState(); return !s.onGround || s.status !== 'running'; }",
+                timeout=400,
+            )
+            continue
+        if not shot_taken and state["cleared"] >= 2 and state["status"] == "running":
+            page.screenshot(path=str(out_dir / "dino-run.png"))
+            shot_taken = True
+        time.sleep(0.002)
+    state = page.evaluate("() => window.__gameState()")
+    page.screenshot(path=str(out_dir / "dino-result.png"))
+    full = out_dir / "dino-result-screen.png"
+    subprocess.run(["/usr/sbin/screencapture", "-x", str(full)], check=False)
+    passed = state["status"] == "won" and state["cleared"] >= state["target"] and state["crashes"] == 0
+    return _finish_report(
+        "dino",
+        passed=passed,
+        started=started,
+        cursor=cursor,
+        out_dir=out_dir,
+        screenshot=out_dir / "dino-result.png",
+        full_screen=full,
+        cleared=state["cleared"],
+        targets=state["target"],
+        jumps_sent=state["jumps"],
+        crashes=state["crashes"],
+        game_elapsed_ms=state["elapsedMs"],
+        jump_events=jumps,
+        state=state,
+    )
+
+
+def _snake_next_dir(state: dict[str, Any]) -> tuple[int, int] | None:
+    """BFS from the snake head to the food, avoiding its body (tail vacates)."""
+    snake = [tuple(cell) for cell in state["snake"]]
+    head = snake[0]
+    food = tuple(state["food"])
+    cols, rows = state["cols"], state["rows"]
+    blocked = set(snake[:-1])  # tail moves forward unless we eat this tick
+    order = [(0, -1), (1, 0), (0, 1), (-1, 0)]
+    visited = {head}
+    queue: list[tuple[tuple[int, int], list[tuple[int, int]]]] = [(head, [])]
+    while queue:
+        cell, path = queue.pop(0)
+        if cell == food:
+            if not path:
+                return None
+            first = path[0]
+            step_cell = (head[0] + first[0], head[1] + first[1])
+            if step_cell == food and len(snake) > 1 and step_cell == snake[-1]:
+                # Eating keeps the tail; entering the tail cell would collide.
+                return None
+            return first
+        for dx, dy in order:
+            nx, ny = cell[0] + dx, cell[1] + dy
+            if nx < 0 or ny < 0 or nx >= cols or ny >= rows:
+                continue
+            if (nx, ny) in blocked or (nx, ny) in visited:
+                continue
+            visited.add((nx, ny))
+            queue.append(((nx, ny), path + [(dx, dy)]))
+    return None
+
+
+SNAKE_KEY = {(-1, 0): "left", (1, 0): "right", (0, -1): "up", (0, 1): "down"}
+
+
+def run_snake(page: Any, cursor: Cursor, base_url: str, out_dir: Path) -> dict[str, Any]:
+    page.goto(base_url + "/games/snake", wait_until="load")
+    page.bring_to_front()
+    page.wait_for_selector("#start", state="visible", timeout=5000)
+    page.wait_for_function("() => !!window.__gameState", timeout=2000)
+    started = time.perf_counter()
+    click_selector(page, cursor, "#start", "start snake")
+    page.wait_for_function("() => window.__gameState().status === 'running'", timeout=1500)
+    pending: tuple[int, int] | None = None
+    turns: list[dict[str, Any]] = []
+    deadline = time.perf_counter() + 40.0
+    while time.perf_counter() < deadline:
+        state = page.evaluate("() => window.__gameState()")
+        if state["status"] in ("won", "dead"):
+            break
+        if state["status"] == "running" and state.get("food"):
+            current = (state["dir"][0], state["dir"][1])
+            if pending is not None and state["dir"] == [pending[0], pending[1]]:
+                pending = None
+            if state["queued"] == 0 and pending is None:
+                desired = _snake_next_dir(state)
+                if desired is not None and desired != current:
+                    key = SNAKE_KEY[desired]
+                    cursor.key(key, f"turn {key} (len {len(state['snake'])}, food {state['food']})")
+                    turns.append({"key": key, "at_ms": round((time.perf_counter() - started) * 1000.0, 1), "food": state["food"]})
+                    pending = desired
+        time.sleep(0.004)
+    state = page.evaluate("() => window.__gameState()")
+    page.screenshot(path=str(out_dir / "snake-result.png"))
+    full = out_dir / "snake-result-screen.png"
+    subprocess.run(["/usr/sbin/screencapture", "-x", str(full)], check=False)
+    passed = state["status"] == "won" and state["score"] >= state["target"] and state["deaths"] == 0
+    return _finish_report(
+        "snake",
+        passed=passed,
+        started=started,
+        cursor=cursor,
+        out_dir=out_dir,
+        screenshot=out_dir / "snake-result.png",
+        full_screen=full,
+        apples=state["score"],
+        targets=state["target"],
+        ticks=state["ticks"],
+        deaths=state["deaths"],
+        turns_sent=len(turns),
+        turn_events=turns,
+        state=state,
+    )
+
+
+def run_breakout(page: Any, cursor: Cursor, base_url: str, out_dir: Path) -> dict[str, Any]:
+    page.goto(base_url + "/games/breakout", wait_until="load")
+    page.bring_to_front()
+    page.wait_for_selector("#start", state="visible", timeout=5000)
+    page.wait_for_function("() => !!window.__gameState", timeout=2000)
+    canvas = page.evaluate(CANVAS_SCREEN_JS, "#game")
+    if not canvas:
+        raise ActionFailed("breakout canvas not found")
+    started = time.perf_counter()
+    click_selector(page, cursor, "#start", "start breakout")
+    page.wait_for_function("() => window.__gameState().status === 'running'", timeout=1500)
+    scale_x = canvas["width"] / 880.0
+    scale_y = canvas["height"] / 520.0
+    pointer_y = canvas["top"] + 430.0 * scale_y
+    shot_taken = False
+    deadline = time.perf_counter() + 35.0
+    while time.perf_counter() < deadline:
+        state = page.evaluate("() => window.__gameState()")
+        if state["status"] in ("won", "dead"):
+            break
+        if state["status"] == "running":
+            ball = state["ball"]
+            target_x = max(56.0, min(824.0, ball["x"] + ball["vx"] * 0.025))
+            cursor.move(canvas["left"] + target_x * scale_x, pointer_y, "track ball")
+            if not shot_taken and state["score"] >= 2:
+                page.screenshot(path=str(out_dir / "breakout-run.png"))
+                shot_taken = True
+        time.sleep(0.006)
+    state = page.evaluate("() => window.__gameState()")
+    page.screenshot(path=str(out_dir / "breakout-result.png"))
+    full = out_dir / "breakout-result-screen.png"
+    subprocess.run(["/usr/sbin/screencapture", "-x", str(full)], check=False)
+    passed = state["status"] == "won" and state["score"] >= state["target"] and state["misses"] == 0
+    return _finish_report(
+        "breakout",
+        passed=passed,
+        started=started,
+        cursor=cursor,
+        out_dir=out_dir,
+        screenshot=out_dir / "breakout-result.png",
+        full_screen=full,
+        bricks_cleared=state["score"],
+        targets=state["target"],
+        paddle_hits=state["hits"],
+        misses=state["misses"],
+        state=state,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Online benchmarks: real Bing search -> real public game sites -> real play
+# ---------------------------------------------------------------------------
+
+BING_HOME = "https://www.bing.com/?setlang=en-us&cc=us"
+BLOCKER_JS = r"""
+() => {
+  const wanted = new Set(['ok','accept','accept all','i agree','agree','got it','close','dismiss','no thanks','skip ad','continue','×','✕']);
+  const found = [];
+  for (const el of document.querySelectorAll('button, [role="button"], a, span, div')) {
+    const r = el.getBoundingClientRect();
+    if (r.width < 6 || r.height < 6 || r.width > 280 || r.height > 110) continue;
+    if (r.bottom <= 0 || r.top >= innerHeight || r.right <= 0 || r.left >= innerWidth) continue;
+    const st = getComputedStyle(el);
+    if (st.display === 'none' || st.visibility === 'hidden' || parseFloat(st.opacity || '1') < 0.3) continue;
+    const own = Array.from(el.childNodes).filter(n => n.nodeType === 3).map(n => n.textContent.trim()).join(' ').trim().toLowerCase();
+    if (!own || own.length > 24 || !wanted.has(own)) continue;
+    if (el.querySelector('span,div,button,a')) continue;
+    const cx = Math.min(innerWidth - 1, Math.max(0, r.left + r.width / 2));
+    const cy = Math.min(innerHeight - 1, Math.max(0, r.top + r.height / 2));
+    const top = document.elementFromPoint(cx, cy);
+    if (!top || !(top === el || el.contains(top))) continue;
+    found.push({x: screenX + (outerWidth - innerWidth) / 2 + cx, y: screenY + (outerHeight - innerHeight) + cy, text: own});
+  }
+  return found.slice(-3);
+}
+"""
+
+
+def dismiss_blockers(page: Any, cursor: Cursor, prefix: str = "dismiss") -> list[str]:
+    """Click visible cookie/consent/close overlays with the real cursor."""
+    dismissed: list[str] = []
+    for _ in range(3):
+        settle(page, 1)
+        candidates = page.evaluate(BLOCKER_JS)
+        if not candidates:
+            break
+        candidate = candidates[-1]
+        cursor.click(candidate["x"], candidate["y"], f"{prefix}: {candidate['text']}")
+        dismissed.append(candidate["text"])
+        page.wait_for_timeout(350)
+    return dismissed
+
+
+def online_bing_search(page: Any, cursor: Cursor, query: str, pick: Any, out_dir: Path, slug: str) -> tuple[dict[str, Any], list[dict[str, Any]], list[str]]:
+    page.goto(BING_HOME, wait_until="domcontentloaded", timeout=20000)
+    page.bring_to_front()
+    page.wait_for_selector("#sb_form_q", state="visible", timeout=10000)
+    settle(page, 1)
+    dismissed = dismiss_blockers(page, cursor, "bing")
+    click_selector(page, cursor, "#sb_form_q", "click search input", focus_id="sb_form_q")
+    cursor.paste(query, "paste search query")
+    page.wait_for_function(
+        "(query) => { const el = document.querySelector('#sb_form_q'); return el && el.value === query; }",
+        arg=query,
+        timeout=1500,
+    )
+    cursor.key("return", "submit search")
+    page.wait_for_function(
+        "() => [...document.querySelectorAll('#b_results > li.b_algo h2 a')].some((a) => a.innerText.trim().length > 8)",
+        timeout=15000,
+    )
+    settle(page, 1)
+    results_expr = """() => Array.from(document.querySelectorAll('#b_results > li.b_algo')).slice(0, 10).map((li) => {
+      const a = li.querySelector('h2 a');
+      if (!a) return null;
+      const cite = li.querySelector('cite');
+      const sn = li.querySelector('.b_caption p, .b_snippet');
+      return {
+        title: a.innerText.trim().slice(0, 140),
+        cite: (cite ? cite.innerText : '').replace(/\\s+/g, ' ').trim().slice(0, 140),
+        snippet: (sn ? sn.innerText : '').replace(/\\s+/g, ' ').trim().slice(0, 220),
+        href: a.href,
+      };
+    }).filter(Boolean)"""
+    results: list[dict[str, Any]] = []
+    result_deadline = time.perf_counter() + 8.0
+    while time.perf_counter() < result_deadline:
+        results = page.evaluate(results_expr)
+        if len([item for item in results if len(str(item.get("title", "")).strip()) > 8]) >= 3:
+            break
+        page.wait_for_timeout(250)
+    results = [item for item in results if len(str(item.get("title", "")).strip()) > 0 and item.get("href")]
+    print(f"[{slug}] Bing results: " + " | ".join(item["title"][:42] for item in results[:5]), flush=True)
+    chosen = pick(results)
+    if chosen is None:
+        raise ActionFailed("no Bing result matched the target game; got: " + "; ".join(item["title"] for item in results[:6]))
+    page.evaluate(
+        """(href) => {
+          const a = [...document.querySelectorAll('#b_results > li.b_algo h2 a')].find((el) => el.href === href);
+          if (a) {
+            a.setAttribute('data-maki-pick', '1');
+            a.setAttribute('target', '_self');
+          }
+        }""",
+        chosen["href"],
+    )
+    page.screenshot(path=str(out_dir / f"{slug}-search.png"))
+    print(f"[{slug}] picked: {chosen['title']} ({chosen['cite']})", flush=True)
+    click_selector(page, cursor, 'a[data-maki-pick="1"]', f"open result: {chosen['title'][:40]}")
+    active = page
+    deadline = time.perf_counter() + 18.0
+    while time.perf_counter() < deadline:
+        candidates = [p for p in page.context.pages if not p.is_closed()]
+        landed = next((p for p in candidates if urlsplit(p.url).netloc.lower() and "bing.com" not in urlsplit(p.url).netloc.lower()), None)
+        if landed is not None:
+            active = landed
+            break
+        try:
+            page.wait_for_load_state("domcontentloaded", timeout=400)
+        except Exception:
+            pass
+        time.sleep(0.05)
+    try:
+        active.wait_for_load_state("domcontentloaded", timeout=15000)
+    except Exception:
+        pass
+    active.bring_to_front()
+    return chosen, results, dismissed, active
+
+
+def _frame_has_canvas(page: Any) -> bool:
+    """True once the actual Run 3 OpenFL canvas is mounted (not an ad frame)."""
+    for frame in page.frames:
+        if frame == page.main_frame:
+            continue
+        try:
+            found = frame.evaluate(
+                "() => { const host = document.querySelector('#openfl-content'); const c = host && host.querySelector('canvas'); return !!(c && c.width >= 400 && c.height >= 300); }"
+            )
+            if found:
+                return True
+        except Exception:
+            continue
+    return False
+
+
+def run_online_snake(page: Any, cursor: Cursor, base_url: str, out_dir: Path) -> dict[str, Any]:
+    started = time.perf_counter()
+
+    def pick(results: list[dict[str, Any]]) -> dict[str, Any] | None:
+        for item in results:
+            cite = item["cite"].lower()
+            title = item["title"].strip().lower()
+            if "www.google.com" in cite and "fbx" in cite:
+                return item
+            if title == "google" and "google.com" in cite and "sites.google" not in cite:
+                return item
+        return None
+
+    chosen, results, dismissed, page = online_bing_search(page, cursor, "google snake", pick, out_dir, "online-snake")
+    wait_until(lambda: "google.com" in urlsplit(page.url).netloc.lower() or page.title().strip().lower() == "snake", timeout=15, interval=0.1, message="Google Snake page")
+    page.wait_for_function("() => document.title.trim() === 'Snake'", timeout=15000)
+    page.bring_to_front()
+    page.wait_for_timeout(900)
+    settle(page, 2)
+    dismissed += dismiss_blockers(page, cursor, "snake")
+    marker = page.evaluate(
+        """() => {
+          const candidates = [...document.querySelectorAll('div,button,span,a')].filter((el) => {
+            if ((el.innerText || '').trim() !== 'Play') return false;
+            const r = el.getBoundingClientRect();
+            return r.width >= 20 && r.height >= 10 && r.width <= 320 && r.height <= 90;
+          }).map((el) => ({ el, r: el.getBoundingClientRect() })).sort((a, b) => a.r.width * a.r.height - b.r.width * b.r.height);
+          if (!candidates.length) return null;
+          candidates[0].el.setAttribute('data-maki-play', '1');
+          const r = candidates[0].r;
+          return { w: r.width, h: r.height, tag: candidates[0].el.tagName };
+        }"""
+    )
+    if not marker:
+        raise ActionFailed("Google Snake Play button not found")
+    click_selector(page, cursor, '[data-maki-play="1"]', "click Play on Google Snake")
+    page.wait_for_timeout(180)
+    cursor.key("right", "steer snake right")
+    target = 1
+    score = 0
+    in_menu = True
+    deadline = time.perf_counter() + 8.0
+    while time.perf_counter() < deadline:
+        info = page.evaluate(
+            """() => {
+              const text = (document.body.innerText || '').trim();
+              const scoreEl = document.querySelector('.HIonyd');
+              const score = scoreEl ? (parseInt(scoreEl.innerText.trim(), 10) || 0) : 0;
+              return { score, menu: /\\bPlay\\b/.test(text), text: text.slice(0, 60) };
+            }"""
+        )
+        score = int(info.get("score") or 0)
+        in_menu = bool(info.get("menu"))
+        if score >= target and not in_menu:
+            break
+        time.sleep(0.005)
+    page.screenshot(path=str(out_dir / "online-snake-result.png"))
+    full = out_dir / "online-snake-result-screen.png"
+    subprocess.run(["/usr/sbin/screencapture", "-x", str(full)], check=False)
+    passed = score >= target and not in_menu
+    return _finish_report(
+        "online-snake",
+        passed=passed,
+        started=started,
+        cursor=cursor,
+        out_dir=out_dir,
+        screenshot=out_dir / "online-snake-result.png",
+        full_screen=full,
+        query="google snake",
+        picked_title=chosen["title"],
+        picked_cite=chosen["cite"],
+        landed_url=page.url[:160],
+        score=score,
+        target=target,
+        in_menu=in_menu,
+        dismissed=dismissed,
+        result_titles=[item["title"] for item in results[:5]],
+    )
+
+
+def run_online_run3(page: Any, cursor: Cursor, base_url: str, out_dir: Path) -> dict[str, Any]:
+    started = time.perf_counter()
+
+    def pick(results: list[dict[str, Any]]) -> dict[str, Any] | None:
+        for item in results:
+            cite = item["cite"].lower()
+            title = item["title"].lower()
+            if "coolmathgames.com" in cite and "run 3" in title:
+                return item
+        return None
+
+    chosen, results, dismissed, page = online_bing_search(page, cursor, "run 3 coolmath games", pick, out_dir, "online-run3")
+    wait_until(lambda: "coolmathgames.com" in urlsplit(page.url).netloc.lower(), timeout=18, interval=0.1, message="Coolmath Run 3 page")
+    page.bring_to_front()
+    page.wait_for_selector("iframe#html5game", state="attached", timeout=30000)
+    dismissed += dismiss_blockers(page, cursor, "coolmath")
+    page.screenshot(path=str(out_dir / "online-run3-loading.png"))
+    # The site plays a ~15-30 s pre-roll ad over the game iframe before revealing the OpenFL menu.
+    # Wait until the Run 3 canvas is mounted AND the game iframe is actually topmost at its center
+    # (an ad iframe overlapping it makes elementFromPoint return the ad instead of the game iframe).
+    deadline = time.perf_counter() + 75.0
+    loaded = False
+    while time.perf_counter() < deadline:
+        dismissed += dismiss_blockers(page, cursor, "coolmath")
+        if _frame_has_canvas(page):
+            uncovered = page.evaluate(
+                """() => {
+                  const f = document.querySelector('iframe#html5game');
+                  if (!f) return false;
+                  const r = f.getBoundingClientRect();
+                  if (r.width < 100 || r.height < 100) return false;
+                  const el = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+                  return el === f;
+                }"""
+            )
+            if uncovered:
+                page.wait_for_timeout(1200)
+                if _frame_has_canvas(page):
+                    loaded = True
+                    break
+        page.wait_for_timeout(500)
+    if not loaded:
+        raise ActionFailed("Run 3 game canvas did not load / stayed covered by an ad")
+    page.wait_for_timeout(800)
+    dismissed += dismiss_blockers(page, cursor, "coolmath")
+    rect = page.evaluate(
+        """() => {
+          const f = document.querySelector('iframe#html5game');
+          const r = f.getBoundingClientRect();
+          return {
+            sx: screenX + (outerWidth - innerWidth) / 2 + r.left + r.width / 2,
+            sy: screenY + (outerHeight - innerHeight) + r.top + r.height * 0.62,
+            vx: r.left, vy: r.top, vw: r.width, vh: r.height,
+          };
+        }"""
+    )
+    page.wait_for_timeout(900)
+    before_png = out_dir / "online-run3-menu.png"
+    page.screenshot(path=str(before_png))
+    cursor.click(rect["sx"], rect["sy"], "click Play on Run 3")
+    page.wait_for_timeout(1400)
+    after_click_png = out_dir / "online-run3-after-click.png"
+    page.screenshot(path=str(after_click_png))
+    play_keys = ["space", "right", "space", "left", "space", "right", "down", "space", "left", "space", "right", "space"]
+    for index, key_name in enumerate(play_keys, start=1):
+        cursor.key(key_name, f"Run 3 move {index}: {key_name}")
+        page.wait_for_timeout(130)
+    page.wait_for_timeout(500)
+    after_play_png = out_dir / "online-run3-playing.png"
+    page.screenshot(path=str(after_play_png))
+    full = out_dir / "online-run3-playing-screen.png"
+    subprocess.run(["/usr/sbin/screencapture", "-x", str(full)], check=False)
+    import hashlib
+
+    def digest(path: Path) -> str:
+        return hashlib.md5(path.read_bytes()).hexdigest()
+
+    before_hash = digest(before_png)
+    after_click_hash = digest(after_click_png)
+    after_play_hash = digest(after_play_png)
+    changed_after_click = after_click_hash != before_hash
+    changed_after_keys = after_play_hash != after_click_hash
+    passed = changed_after_click and changed_after_keys
+    return _finish_report(
+        "online-run3",
+        passed=passed,
+        started=started,
+        cursor=cursor,
+        out_dir=out_dir,
+        screenshot=after_play_png,
+        full_screen=full,
+        query="run 3 coolmath games",
+        picked_title=chosen["title"],
+        picked_cite=chosen["cite"],
+        landed_url=page.url[:160],
+        ad_wait_s=round(time.perf_counter() - started, 2),
+        iframe_rect={k: round(v, 1) for k, v in rect.items()},
+        screenshot_hashes={"menu": before_hash, "after_click": after_click_hash, "playing": after_play_hash},
+        changed_after_click=changed_after_click,
+        changed_after_keys=changed_after_keys,
+        play_keys=play_keys,
+        dismissed=dismissed,
+        result_titles=[item["title"] for item in results[:5]],
+    )
+
+
+# ---------------------------------------------------------------------------
 # CLI
 # ---------------------------------------------------------------------------
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Maki real-cursor dexterity benchmark")
-    parser.add_argument("scenario", nargs="?", default="all", choices=["job", "inbox", "all"])
+    parser.add_argument(
+        "scenario",
+        nargs="?",
+        default="all",
+        choices=["job", "inbox", "search", "aim", "dino", "snake", "breakout", "online-snake", "online-run3", "all"],
+    )
     parser.add_argument("--helper", default=str(DEFAULT_HELPER), help="MakiInput helper binary")
     parser.add_argument("--out", default=str(Path.home() / ".machina" / "maki-bench"), help="output directory")
     parser.add_argument("--profile", default="", help="optional persistent Chrome user-data-dir (default: fresh temp profile)")
@@ -821,7 +1564,19 @@ def main(argv: list[str] | None = None) -> int:
     thread = threading.Thread(target=server.serve_forever, name="maki-bench-server", daemon=True)
     thread.start()
     base_url = f"http://127.0.0.1:{server.server_address[1]}"
-    scenarios = ["job", "inbox"] if args.scenario == "all" else [args.scenario]
+    all_scenarios = ["job", "inbox", "search", "aim", "dino", "snake", "breakout", "online-snake", "online-run3"]
+    runners = {
+        "job": run_job,
+        "inbox": run_inbox,
+        "search": run_search,
+        "aim": run_aim,
+        "dino": run_dino,
+        "snake": run_snake,
+        "breakout": run_breakout,
+        "online-snake": run_online_snake,
+        "online-run3": run_online_run3,
+    }
+    scenarios = all_scenarios if args.scenario == "all" else [args.scenario]
     results: list[dict[str, Any]] = []
     context = None
     temp_profile_dir = None
@@ -853,10 +1608,7 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"\n=== {scenario.upper()} BENCHMARK (real cursor, {cursor.mode}) ===", flush=True)
                 started_at = datetime.now().astimezone().isoformat(timespec="seconds")
                 try:
-                    if scenario == "job":
-                        report = run_job(page, cursor, base_url, out_dir)
-                    else:
-                        report = run_inbox(page, cursor, base_url, out_dir)
+                    report = runners[scenario](page, cursor, base_url, out_dir)
                 except Exception as error:
                     report = {
                         "scenario": scenario,
@@ -881,7 +1633,8 @@ def main(argv: list[str] | None = None) -> int:
                 summary = (
                     f"[{scenario}] {'PASS' if report.get('pass') else 'FAIL'} · "
                     f"{report.get('wall_s', '?')} s · {report.get('actions', 0)} actions · "
-                    f"{report.get('clicks', 0)} clicks / {report.get('types', 0)} type / {report.get('keys', 0)} keys · "
+                    f"{report.get('clicks', 0)} clicks / {report.get('moves', 0)} moves / "
+                    f"{report.get('types', 0)} type / {report.get('keys', 0)} keys · "
                     f"{report.get('actions_per_s', '?')} actions/s · {report.get('model_tokens', 0)} model tokens · "
                     f"{report.get('retries', 0)} retries"
                 )
