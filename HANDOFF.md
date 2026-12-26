@@ -11,11 +11,15 @@ still open.
 - **Current Mac checkout:** `/private/var/folders/sk/y8w9dwmd4lnc2yvygqqxd4xw0000gn/T/opencode/machina-src` (a temp path; on Windows use a normal checkout).
 - **Version:** `2.10.20` everywhere (`pyproject.toml`, `maki/Cargo.toml`, `maki/tauri.conf.json`, `ui/package.json`).
 - **Latest feature commits:**
+  - `e21c5802` — Add live job and inbox dexterity benchmarks with persistent macOS helper
   - `814817c5` — Add brush-only emerald dragon scene to Maki Paint
   - `08c4487b` — Add Antigravity harness interop, MCP registration, and ACP discovery
   - `1abf650a` — Add live cursor feedback during Maki Paint jobs
   - Earlier: `7bb181ea` (brush-only 3D castle), `5af1936c` (deterministic reply placement + Maki Paint chess), `92277f62`, `f9923135`, `f296e799` (Rust/Tauri rewrite).
 - **Working tree:** clean after this file is committed. Everything is pushed to `origin/main`.
+- **Mac helper:** `~/.machina/maki-bin/MakiInput` was recompiled from `maki/native/macos/MakiInput.swift` (paced typing + persistent `--server` JSON-lines mode for `global_click`/`global_move`/`global_scroll`/`global_key`/`global_type`; one-shot mode and `paint_batch` unchanged). Maki auto-rebuilds the helper when the Swift source is newer, but compile it explicitly after helper edits:
+  `/usr/bin/swiftc -O -swift-version 5 maki/native/macos/MakiInput.swift -o ~/.machina/maki-bin/MakiInput`.
+- **Live dexterity benchmark evidence (2026-12-25):** job application PASS in 2.92 s (21 actions) and inbox triage PASS in 1.69 s (20 clicks) with zero model tokens/retries; full recording and reports are under `~/.machina/maki-bench/live/` (`dexterity-live.mov`, `contact-sheet.jpg`, PNGs, JSON). Details in §4b.
 - **Mac release binary:** `maki/target/release/maki` was rebuilt after the dragon commit, tested live (dragon painted), and left running (launcher + app in the background; check `pgrep -fl 'target/release/maki'`). Release builds have no dev control endpoint; only debug builds do.
 - **Next machine:** Windows. Nothing in the Rust/Tauri app has been compiled or run on Windows yet; the Python Machina test suite has only run on macOS.
 
@@ -79,6 +83,7 @@ with the notch token in `~/.machina/notch.token` (or `MACHINA_NOTCH_TOKEN`);
 | --- | --- |
 | `machina/` | Python backend: gateway/RPC features, core runtime, providers, MCP server/client, interop harness registry, self-model, context/memory, CLI. |
 | `maki/` | Rust/Tauri v2 desktop companion: macOS + Windows targets, renderer HTML/CSS/JS, native mouse/keyboard/voice helpers, Maki Paint. |
+| `maki/bench/` | Real-cursor dexterity benchmark suite beyond Paint: fixture HTTP server, job-application form and inbox-triage HTML fixtures, Playwright+`MakiInput` runner, screenshots/metrics (`dexterity.py`), `README.md`. Tests in `tests/test_maki_dexterity_bench.py`. |
 | `ui/` | TypeScript terminal UI built on `@earendil-works/pi-tui` (uses the gateway over JSON-RPC stdio). Also has `/interop` harness commands. |
 | `docs/` | Project docs; `docs/SELF_MODEL.md` is generated (see below), other docs are hand-maintained. |
 | `tests/` | Python pytest suite (large). `ui/test/` holds Node test-runner tests for the TUI. |
@@ -441,6 +446,105 @@ recorded human baseline.
 
 ---
 
+## 4b. Live job + inbox dexterity benchmarks (`maki/bench/`)
+
+Added after the Paint benchmarks, using the same real-cursor helper and the
+same zero-model / zero-retry / server-verified-receipt rules:
+
+- `maki/bench/dexterity.py` — fixture HTTP server (in-memory job/inbox state),
+  real-cursor `Cursor` driver, Playwright geometry/state reader, metrics and
+  report writer. CLI:
+  `.venv/bin/python maki/bench/dexterity.py all --out ~/.machina/maki-bench`
+  (scenarios `job`, `inbox`, `all`; `--one-shot` for spawn-per-action
+  comparison; `--helper`, `--profile`, `--keep-browser`).
+- `maki/bench/fixtures/job.html` — synthetic Northstar Labs application
+  (6 contact inputs, resume picker modal with 3 PDFs, 3 radio groups, textarea,
+  consent checkbox, submit → confirmation with receipt). Server verifies every
+  field equals `PROFILE` and returns `NL-2027-0001`.
+- `maki/bench/fixtures/inbox.html` — synthetic Maki Mail inbox with 10 messages,
+  visible triage rules, reading pane with Star / Label Recruiting / Label
+  Finance / Archive and a final server-side mailbox state check.
+- `tests/test_maki_dexterity_bench.py` — 3 tests covering triage rules, server
+  submission/action contracts, and required fixture selectors (no network
+  assets). `maki/bench/README.md` has the full protocol and results.
+
+### How the runner works (and pitfalls)
+
+- Playwright launches visible Chrome in a **fresh temp profile** at window
+  `(160, 50)`, 1280×940 outer (`no_viewport=True`; do **not** pass
+  `viewport=None` — in the Python binding that still gave a 1280×720 viewport
+  and shifted the computed origin, so clicks landed ~39 px low). Fixture
+  content is 1280×853, no scrolling needed.
+- Screen coordinates come from `getBoundingClientRect()` plus
+  `screenX/screenY + (outerWidth-innerWidth)/2, outerHeight-innerHeight`.
+  Playwright only reads DOM and verifies; **every click/keystroke is sent by
+  `MakiInput`** (`global_click`, `global_type`, `global_key`, persistent
+  `--server` mode). Model tokens and retries stay 0 by construction; any failed
+  action aborts the scenario rather than retrying.
+- `settle(page, frames)` waits for animation frames before aiming; every click
+  waits one frame first. `type_into` verifies focus (activeElement id) and the
+  resulting value.
+- `Cursor` starts `MakiInput --server` once per scenario and talks JSON lines
+  over stdin/stdout. If the helper has no server mode, it fails clearly; pass
+  `--one-shot` to use fresh helper processes per action.
+
+### Final live results (2026-12-25, persistent helper server)
+
+| Scenario | Result | Wall | Actions | Mix | Throughput | Tokens | Retries |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Job application | PASS · receipt `NL-2027-0001` | 2.92 s (2.42–2.92 s, 3/3) | 21 | 14 clicks / 7 type | 7.19 actions/s | 0 | 0 |
+| Inbox triage | PASS · 10/10 correct | 1.69 s (1.54–1.69 s, 3/3) | 20 | 20 clicks | 11.86 actions/s | 0 | 0 |
+
+- Inbox outcome: 2 Recruiting (label + star + keep), 2 Finance (label +
+  archive), 2 archive-only (newsletter/promo), 4 read-and-keep; final mailbox
+  6 inbox / 4 archive / 2 starred; all 10 read.
+- One-shot comparison (`--one-shot`): job 4.11–4.53 s (~4.6–5.1 actions/s),
+  inbox 3.80–3.92 s (~5.1–5.3 actions/s). Persistent helper cut wall time
+  ~1.6× on the typing-heavy job and ~2.4× on inbox.
+- Evidence in `~/.machina/maki-bench/live/`: `dexterity-live.mov` (12.9 s
+  recording; cursor visible while filling the form, opening the resume modal,
+  confirming submission, and triaging the inbox), `contact-sheet.jpg`,
+  `job-form-filled.png`, `job-confirmation.png`, `inbox-reading-e1.png`,
+  `inbox-reading-e6.png`, `inbox-triage.png`, `job.json`, `inbox.json`,
+  `results.jsonl`, `dexterity-<timestamp>.json`.
+
+### Reliability findings fixed by this benchmark
+
+1. **Dropped typewriter characters.** `MakiInput.sendText` posted unicode
+   key events 1.5 ms apart; busy Chrome dropped 3 of 4 characters (`"Alex"`
+   became `"A"`). Fixed in `maki/native/macos/MakiInput.swift`:
+   `600 µs` key-down hold + `5.2 ms` after key-up per scalar (~5.8 ms/glyph,
+   ~165 chars/s). Job then passed every subsequent run (8/8 across one-shot
+   and persistent modes).
+2. **Clicking before repaint.** After archiving an inbox row, the next click
+   could arrive before the reflowed layout was hit-testable (`e3` stayed
+   unread). `click_selector` now waits one `requestAnimationFrame` before
+   reading coordinates and clicking. Inbox then passed 8/8 runs across
+   one-shot (5/5) and persistent (3/3) modes.
+3. **Per-action process spawn cost.** Spawning `MakiInput` per action cost
+   ~140 ms per click. Added `--server` persistent JSON-lines mode in the Swift
+   helper (subset: global move/click/scroll/key/type); clicks now take
+   ~30–40 ms and the helper stays alive for the whole scenario. The one-shot
+   code path and `paint_batch` are untouched, so Maki Paint and existing
+   callers continue to work.
+
+### Caveats
+
+- Fixtures are synthetic (`*.test` data, synthetic resume); no real employer
+  or real inbox was contacted. On this Mac the **real Chrome profile is signed
+  out of Gmail** (a raw launch of the default profile redirects to
+  `workspace.google.com` sign-in; a copied profile also hit Google sign-in),
+  so a real-account email pass was not possible without credentials. Run the
+  fixture suite for regression, and only run a real-account scenario after the
+  operator signs in and names the target job / authorized mail action.
+- Resume selection uses the in-page picker modal, not the native macOS open
+  panel. Native file dialogs remain a future dexterity scenario.
+- The runner's `Cursor` is macOS-only (`MakiInput --server`). On Windows,
+  adopt `native/windows/MakiInput.ps1 -Server` (already persistent); fixtures
+  and server are portable.
+
+---
+
 ## 5. macOS dev / test / live-check playbook
 
 Run everything from the repo root unless noted. Python venv: `.venv/bin/python`.
@@ -715,7 +819,18 @@ confirm path but could not be executed here.
 This ask came right after the dragon test; in context it belongs to the
 dexterity benchmark: make Maki's real desktop actions execute with far fewer
 tokens and far higher speed/reliability than a human, and prove it per run.
-It is **not** implemented as a systematic pass yet. What already exists:
+It is **not** implemented as a complete pass yet. What already exists:
+
+- **Zero-token web dexterity paths now measured (`maki/bench/`):**
+  deterministic job-form and inbox-triage plans execute through the real
+  `MakiInput` helper with 0 model tokens and 0 retries, verified by server
+  receipts/state. Persistent `--server` helper mode raised throughput to
+  7.2–8.7 actions/s (job) and 11.9–13.0 actions/s (inbox), versus
+  ~4.6–5.3 actions/s with one-shot spawning. Remaining wall time is dominated
+  by `requestAnimationFrame` settle waits, state polling, and ~5.8 ms/glyph
+  typing (165 chars ≈ 1 s); batching more steps or a faster reliable paste/type
+  path is the next 10× lever for web tasks, while Paint already reaches
+  59–75 actions/s via single-process `paint_batch`.
 
 - **No-model paths (0 LLM tokens, low latency):**
   - All instant desktop commands (`maki/src/instant.rs`) run locally:
@@ -772,6 +887,9 @@ It is **not** implemented as a systematic pass yet. What already exists:
 - [ ] `git status` clean; `git log --oneline -5` shows `814817c5`, `08c4487b`
       and this handoff commit.
 - [ ] `cd maki && cargo test` → 16 passed.
+- [ ] `.venv/bin/python -m pytest -p pytest_asyncio.plugin tests/test_maki_dexterity_bench.py -q` → 3 passed; then run the live suite:
+      `.venv/bin/python maki/bench/dexterity.py all --out ~/.machina/maki-bench`
+      (unlocked screen + rebuilt `MakiInput` helper; expect PASS for job and inbox).
 - [ ] `cargo build --release` succeeds; on Mac live test dragon + castle if
       screen is unlocked (preview via `canvas.html?preview=dragon` works
       locked).

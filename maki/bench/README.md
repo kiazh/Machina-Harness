@@ -105,8 +105,8 @@ Recorded live run with screen video:
 
 Repeated-run ranges on the same machine:
 
-- **Persistent helper server (default):** job 2.42–2.92 s (4/4 passes,
-  7.2–8.7 actions/s); inbox 1.54–1.69 s (passes, 11.9–13.0 actions/s).
+- **Persistent helper server (default):** job 2.42–2.92 s (3/3 passes,
+  7.2–8.7 actions/s); inbox 1.54–1.69 s (3/3 passes, 11.9–13.0 actions/s).
 - **One-shot helper (spawn per action, `--one-shot`):** job 4.11–4.53 s (4/4
   passes, 4.6–5.1 actions/s); inbox 3.80–3.92 s (6/6 passes, 5.1–5.3
   actions/s). Replacing process-spawn-per-action with the persistent server
@@ -129,12 +129,12 @@ Reliability bugs this benchmark caught and the fixes now in place:
 1. **Dropped typed characters:** `MakiInput.sendText` posted synthetic unicode
    key events 1.5 ms apart; under a busy Chrome page `"Alex"` arrived as
    `"A"` and the job task failed. `sendText` now uses a ~5.8 ms down/up cadence
-   (`600 µs` key-down hold + `5.2 ms` between key-ups); the benchmark then
-   passed 4/4 job runs.
+   (`600 µs` key-down hold + `5.2 ms` between key-ups); the job then passed
+   every run (8/8 one-shot + persistent).
 2. **Click before repaint:** clicking a freshly re-rendered row immediately
    after a server-state poll hit the pre-repaint layout (e.g. inbox `e3` did
    not open). `click_selector` now waits one animation frame before reading
-   geometry/clicking; the inbox then passed 6/6 runs.
+   geometry/clicking; the inbox then passed 8/8 runs across both helper modes.
 3. **Spawn cost per action:** one-shot helper calls cost ~140 ms each; the
    helper's new `--server` mode keeps one process alive, cutting per-click
    latency to ~30–40 ms. Batch/persistent native input is now the default
