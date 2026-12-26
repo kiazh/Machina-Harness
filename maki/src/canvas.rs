@@ -36,6 +36,7 @@ pub fn show_and_draw(app: &AppHandle, state: &Arc<AppState>, variant: &str) -> R
     let variant = match variant {
         "2d" => "2d",
         "castle3d" => "castle3d",
+        "dragon" => "dragon",
         _ => "3d",
     };
     let pending = json!({"kind": "paint", "variant": variant, "nonce": now_ms()});
@@ -213,6 +214,7 @@ fn run_paint_job(app: AppHandle, state: Arc<AppState>, variant: String) {
     });
     let (text, failed) = match result {
         Ok(()) if variant == "castle3d" => ("Drew the castle.".to_string(), false),
+        Ok(()) if variant == "dragon" => ("Drew the dragon.".to_string(), false),
         Ok(()) => ("Drew the chess board.".to_string(), false),
         Err(error) => (error, true),
     };

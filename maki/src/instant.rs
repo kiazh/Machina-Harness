@@ -13,6 +13,7 @@ enum Instant {
     Open { target: String },
     ChessBoard { variant: &'static str },
     CastlePaint,
+    DragonPaint,
     Click { button: &'static str, count: u32, x: Option<f64>, y: Option<f64> },
     Type { text: String },
     Press { chord: String },
@@ -31,6 +32,17 @@ fn has_tasky(text: &str) -> bool {
         let clean: String = word.chars().filter(|c| c.is_alphanumeric()).collect::<String>().to_lowercase();
         is_tasky(&clean)
     }) || text.chars().any(|c| matches!(c, ',' | ';' | ':' | '!' | '?'))
+}
+
+/// "draw a dragon", "paint me a dragon", typo variants, etc. Runs locally
+/// on Maki Paint's brush-only emerald dragon scene.
+fn dragon_request(low: &str) -> bool {
+    let tokens: Vec<&str> = low.split(|c: char| !c.is_alphanumeric()).filter(|t| !t.is_empty()).collect();
+    let verb = tokens.iter().any(|t| {
+        (t.starts_with("draw") && !t.starts_with("drawing")) || matches!(*t, "make" | "create" | "sketch" | "paint" | "put")
+    });
+    let dragon = tokens.iter().any(|t| t.starts_with("dragon") || t.starts_with("dragn") || t.starts_with("draggon") || t.starts_with("dargon"));
+    verb && dragon
 }
 
 /// "draw a 3D castle", "paint a castle with brush strokes only", etc.
@@ -357,6 +369,9 @@ fn parse(raw: &str, platform: &str) -> Option<Instant> {
     let low = trimmed.to_lowercase();
     let lower_chars = low.to_lowercase();
 
+    if dragon_request(&low) {
+        return Some(Instant::DragonPaint);
+    }
     if castle_request(&low) {
         return Some(Instant::CastlePaint);
     }
@@ -707,6 +722,7 @@ fn execute(state: &AppState, command: &Instant) -> Result<String, String> {
         Instant::Open { target } => run_open(target).map(|name| format!("Opened {}.", name)),
         Instant::ChessBoard { .. } => Ok("Drew the chess board.".into()),
         Instant::CastlePaint => Ok("Drew the castle.".into()),
+        Instant::DragonPaint => Ok("Drew the dragon.".into()),
         Instant::Click { button, count, x, y } => {
             let mut request = json!({"action": "global_click", "button": button, "count": count});
             if let (Some(x), Some(y)) = (x, y) {
@@ -772,6 +788,7 @@ pub fn try_run(app: &AppHandle, state: &Arc<AppState>, raw: &str) -> bool {
     let paint_variant = match &command {
         Instant::ChessBoard { variant } => Some(*variant),
         Instant::CastlePaint => Some("castle3d"),
+        Instant::DragonPaint => Some("dragon"),
         _ => None,
     };
     let is_open = matches!(command, Instant::Open { .. });
@@ -896,6 +913,9 @@ mod tests {
         assert_eq!(parse("paint a castle with brush strokes only", "darwin"), Some(Instant::CastlePaint));
         assert_eq!(parse("get it to draw a 3d castle", "darwin"), Some(Instant::CastlePaint));
         assert_eq!(parse("sketch a castel", "darwin"), Some(Instant::CastlePaint));
+        assert_eq!(parse("draw a dragon", "darwin"), Some(Instant::DragonPaint));
+        assert_eq!(parse("paint me a dragon", "darwin"), Some(Instant::DragonPaint));
+        assert_eq!(parse("make a dragn", "darwin"), Some(Instant::DragonPaint));
         // Other multi-step requests must still reach the model rather than
         // being mistaken for a single app open.
         assert_eq!(parse("open Google Drawings and write a poem", "darwin"), None);

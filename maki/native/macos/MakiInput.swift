@@ -455,6 +455,11 @@ case "paint_batch":
                 last = point
             }
             postButton(.leftMouseUp, at: last, button: .left)
+            usleep(900)
+            // Duplicate mouse-up: if WebKit coalesced the first one into the
+            // last drag, this guarantees the stroke closes before the cursor
+            // leaves the canvas.
+            postButton(.leftMouseUp, at: last, button: .left)
             usleep(UInt32(pause) * 1000 + 700)
         }
     }

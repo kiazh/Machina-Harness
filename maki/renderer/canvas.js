@@ -26,6 +26,9 @@
     shadow: '#33425a',
     gold: '#ffd166',
     banner: '#e2564e',
+    emerald: '#2fae8f',
+    emeraldDark: '#155e5a',
+    ember: '#ff8a3d',
   };
   const PAPER = '#f5f0e6';
   const TAU = Math.PI * 2;
@@ -890,7 +893,258 @@
     return { variant: 'castle3d', stage: { left: p.stageRect.left, top: p.stageRect.top, width: W, height: H }, actions: p.actions };
   }
 
+  // ─── Emerald dragon with storm wings and ember breath, brush only ──────
+
+  function planDragon() {
+    const p = makePlanBuilder();
+    p.reset();
+    const k = Math.min(W / 1120, H / 758);
+    const ox = (W - 1120 * k) / 2;
+    const oy = (H - 758 * k) / 2;
+    const map = (x, y) => [ox + x * k, oy + y * k];
+    const stroke = (points, pauseMs = 0, precise = false) => {
+      p.strokeCanvas(points.map(([x, y]) => map(x, y)), pauseMs, precise);
+    };
+    const setBrush = (color, size) => {
+      p.tool('brush');
+      p.color(color);
+      p.size(size);
+    };
+
+    function smooth(points, per = 3) {
+      if (points.length < 3) return points.slice();
+      const out = [];
+      const ext = [points[0], ...points, points[points.length - 1]];
+      for (let i = 1; i < ext.length - 2; i += 1) {
+        const p0 = ext[i - 1];
+        const p1 = ext[i];
+        const p2 = ext[i + 1];
+        const p3 = ext[i + 2];
+        for (let j = 0; j < per; j += 1) {
+          const t = j / per;
+          const t2 = t * t;
+          const t3 = t2 * t;
+          out.push([
+            0.5 * (2 * p1[0] + (-p0[0] + p2[0]) * t + (2 * p0[0] - 5 * p1[0] + 4 * p2[0] - p3[0]) * t2 + (-p0[0] + 3 * p1[0] - 3 * p2[0] + p3[0]) * t3),
+            0.5 * (2 * p1[1] + (-p0[1] + p2[1]) * t + (2 * p0[1] - 5 * p1[1] + 4 * p2[1] - p3[1]) * t2 + (-p0[1] + 3 * p1[1] - 3 * p2[1] + p3[1]) * t3),
+          ]);
+        }
+      }
+      out.push(points[points.length - 1]);
+      return out;
+    }
+
+    const offset = (points, dx, dy) => points.map(([x, y]) => [x + dx, y + dy]);
+    const curve = (ctrl, color, size, dx = 0, dy = 0, per = 3) => {
+      setBrush(color, size);
+      stroke(offset(smooth(ctrl, per), dx, dy));
+    };
+    const line = (points, color, size, pauseMs = 0) => {
+      setBrush(color, size);
+      stroke(points, pauseMs);
+    };
+
+    function scanFill(points, color, size = 'xl', gap = 15, cap = 10) {
+      setBrush(color, size);
+      let minY = Infinity;
+      let maxY = -Infinity;
+      for (const [, y] of points) {
+        minY = Math.min(minY, y);
+        maxY = Math.max(maxY, y);
+      }
+      let row = 0;
+      for (let y = minY + cap * 0.7; y <= maxY - cap * 0.5; y += gap) {
+        const xs = [];
+        for (let i = 0; i < points.length; i += 1) {
+          const a = points[i];
+          const b = points[(i + 1) % points.length];
+          if ((a[1] <= y && b[1] > y) || (b[1] <= y && a[1] > y)) {
+            xs.push(a[0] + ((y - a[1]) / (b[1] - a[1])) * (b[0] - a[0]));
+          }
+        }
+        xs.sort((a, b) => a - b);
+        for (let i = 0; i + 1 < xs.length; i += 2) {
+          const xa = xs[i];
+          const xb = xs[i + 1];
+          const span = xb - xa;
+          if (span < 6) continue;
+          const inset = Math.min(cap, span * 0.3);
+          const wobble = Math.sin(row * 2.7 + i * 1.3) * 1.1;
+          const mid = [(xa + xb) / 2, y + wobble];
+          if (span > 2 * inset + 18) stroke([[xa + inset, y], mid, [xb - inset, y]]);
+          else stroke([[xa + inset, y], [xb - inset, y]]);
+        }
+        row += 1;
+      }
+    }
+
+    function edgeOutline(points, color, size, pauseMs = 1) {
+      setBrush(color, size);
+      for (let i = 0; i < points.length; i += 1) {
+        stroke([points[i], points[(i + 1) % points.length]], pauseMs);
+      }
+    }
+
+    // ── Far wing (behind the body) ──
+    const farWing = [
+      [600, 350], [550, 250], [485, 165], [452, 148], [300, 86],
+      [352, 168], [276, 212], [352, 248], [315, 318], [398, 312],
+      [418, 372], [560, 402],
+    ];
+    scanFill(farWing, 'banner', 'xl', 15, 10);
+    line([[548, 372], [500, 344], [446, 330], [392, 326]], 'ink', 'l');
+    line([[478, 292], [430, 286], [382, 292]], 'ink', 'm');
+    line([[505, 225], [440, 168], [368, 120]], 'ember', 'm');
+    // Far wing bones and edge.
+    curve([[600, 350], [550, 250], [485, 165], [452, 148]], 'ink', 'l', 0, 0, 2);
+    curve([[452, 148], [402, 120], [350, 100], [300, 86]], 'ink', 'm', 0, 0, 2);
+    curve([[452, 148], [394, 182], [334, 202], [276, 212]], 'ink', 'm', 0, 0, 2);
+    curve([[452, 148], [412, 228], [360, 286], [315, 318]], 'ink', 'm', 0, 0, 2);
+    curve([[452, 148], [448, 258], [432, 330], [418, 372]], 'ink', 'm', 0, 0, 2);
+    edgeOutline(farWing.slice(1), 'ink', 's', 0);
+
+    // ── Near wing ──
+    const nearWing = [
+      [620, 352], [686, 252], [748, 168], [782, 146], [928, 92],
+      [878, 178], [952, 208], [876, 250], [906, 318], [824, 300],
+      [792, 368], [650, 398],
+    ];
+    scanFill(nearWing, 'banner', 'xl', 15, 10);
+    // Ember glow across the upper membrane.
+    line([[692, 286], [752, 230], [820, 190], [886, 158]], 'ember', 'l');
+    line([[770, 276], [832, 244], [892, 224]], 'ember', 'l');
+    line([[834, 296], [866, 262], [902, 252]], 'gold', 'm');
+    // Shade the lower membrane.
+    line([[660, 380], [724, 356], [790, 336]], 'ink', 'l');
+    line([[800, 312], [840, 286], [876, 254]], 'ink', 'm');
+    // Wing arm, finger bones and hooked claw.
+    curve([[620, 352], [686, 252], [748, 168], [782, 146]], 'ink', 'l', 0, 0, 2);
+    curve([[782, 146], [802, 124], [870, 102], [928, 92]], 'ink', 'm', 0, 0, 2);
+    curve([[782, 146], [832, 158], [900, 178], [952, 208]], 'ink', 'm', 0, 0, 2);
+    curve([[782, 146], [808, 204], [864, 254], [906, 318]], 'ink', 'm', 0, 0, 2);
+    curve([[782, 146], [786, 240], [792, 312], [792, 368]], 'ink', 'm', 0, 0, 2);
+    curve([[782, 146], [776, 128], [766, 110]], 'gold', 'm', 0, 0, 2);
+    edgeOutline(nearWing.slice(1), 'ink', 's', 0);
+
+    // ── Tail, curling up on the left ──
+    curve([[470, 452], [408, 464], [346, 456], [298, 432]], 'emeraldDark', 'xl', 0, 10, 2);
+    curve([[470, 452], [408, 462], [346, 456], [298, 432]], 'emerald', 'xl', 0, -2, 2);
+    curve([[470, 444], [408, 452], [346, 446], [298, 424]], 'stoneLight', 's', 0, -8, 2);
+    curve([[300, 432], [258, 405], [222, 362], [202, 306], [216, 266]], 'emeraldDark', 'l', 2, 6, 2);
+    curve([[300, 430], [258, 402], [222, 360], [202, 306], [216, 266]], 'emerald', 'l', -1, -2, 2);
+    curve([[300, 422], [258, 396], [224, 354], [206, 304]], 'stoneLight', 's', 0, -6, 2);
+    curve([[216, 266], [238, 250], [262, 252], [278, 270]], 'emerald', 'm', 0, 0, 2);
+    curve([[268, 258], [290, 240], [310, 244]], 'gold', 'l', 0, 0, 2);
+    curve([[266, 264], [288, 274], [304, 290]], 'ember', 'l', 0, 0, 2);
+
+    // Tail spines.
+    for (const [x, y, dx, dy] of [[438, 432, 12, -24], [382, 432, 10, -26], [326, 412, 4, -26], [272, 378, -8, -24], [232, 330, -18, -16], [210, 282, -22, -8]]) {
+      line([[x, y], [x + dx, y + dy]], 'gold', 'm', 0);
+    }
+
+    // ── Neck ──
+    const neck = [[690, 382], [706, 344], [726, 302], [750, 268], [782, 248], [812, 244]];
+    curve(neck, 'emeraldDark', 'xl', 8, 8, 3);
+    curve(neck, 'emerald', 'xl', -4, -2, 3);
+    curve(neck, 'emerald', 'xl', -14, -10, 3);
+    curve([[692, 362], [710, 324], [732, 286], [756, 258]], 'stoneLight', 'l', 0, -6, 3);
+    // Throat plates and mane spines.
+    for (const [x, y, dx, dy] of [[704, 352, 16, 10], [718, 320, 16, 10], [736, 288, 16, 10], [758, 264, 14, 12], [782, 248, 12, 14]]) {
+      line([[x, y], [x + dx, y + dy]], 'gold', 'l', 0);
+    }
+    for (const [x, y, dx, dy] of [[708, 322, -26, -4], [726, 288, -26, -8], [750, 260, -22, -14], [780, 242, -18, -18]]) {
+      line([[x, y], [x + dx, y + dy]], 'gold', 'm', 0);
+    }
+
+    // ── Body ──
+    const body = [[690, 378], [640, 406], [585, 428], [525, 446], [470, 454]];
+    curve(body, 'emeraldDark', 'xl', 0, 30, 3);
+    curve(body, 'emeraldDark', 'xl', 0, 14, 3);
+    curve(body, 'emerald', 'xl', 0, -2, 3);
+    curve(body, 'emerald', 'xl', 0, -18, 3);
+    curve([[676, 366], [624, 388], [566, 406], [510, 420]], 'stoneLight', 'l', 0, -4, 3);
+    // Golden belly plates.
+    for (const [x, y] of [[650, 432], [610, 450], [568, 462], [526, 476], [486, 482]]) {
+      line([[x, y], [x - 14, y + 16]], 'gold', 'l', 0);
+    }
+    // Dorsal spines along back and shoulders.
+    for (const [x, y, dx, dy] of [[656, 388, -16, -26], [606, 406, -18, -26], [552, 420, -18, -24], [500, 432, -16, -22], [676, 400, 14, -24]]) {
+      line([[x, y], [x + dx, y + dy]], 'gold', 'm', 0);
+    }
+
+    // ── Legs and claws ──
+    const farHind = [[476, 470], [458, 524], [464, 570], [492, 596]];
+    curve(farHind, 'emeraldDark', 'l', 4, 4, 2);
+    line([[492, 596], [524, 610]], 'gold', 'm');
+    line([[488, 600], [516, 620]], 'gold', 'm');
+    const nearHind = [[518, 468], [514, 520], [536, 566], [566, 590]];
+    curve(nearHind, 'emeraldDark', 'xl', 8, 4, 2);
+    curve(nearHind, 'emerald', 'xl', -4, -2, 2);
+    curve([[508, 490], [508, 530], [526, 564]], 'stoneLight', 'm', 0, 0, 2);
+    line([[566, 590], [596, 604]], 'gold', 'l');
+    line([[568, 600], [590, 620]], 'gold', 'l');
+    line([[554, 604], [570, 624]], 'gold', 'm');
+    const foreLeg = [[674, 404], [702, 446], [730, 490], [746, 524]];
+    curve(foreLeg, 'emeraldDark', 'xl', 8, 4, 2);
+    curve(foreLeg, 'emerald', 'xl', -4, -2, 2);
+    curve([[666, 414], [692, 448], [716, 482]], 'stoneLight', 'm', 0, -4, 2);
+    line([[746, 524], [780, 540]], 'gold', 'l');
+    line([[750, 534], [774, 556]], 'gold', 'l');
+    line([[742, 538], [758, 560]], 'gold', 'm');
+
+    // ── Head ──
+    // Open mouth interior.
+    scanFill([[856, 250], [898, 256], [912, 272], [888, 284], [860, 270]], 'ink', 'm', 8, 4);
+    // Lower jaw.
+    curve([[836, 262], [860, 280], [888, 290], [908, 278]], 'emeraldDark', 'l', 0, 5, 2);
+    curve([[836, 262], [860, 280], [888, 290], [908, 278]], 'emerald', 'l', 0, 0, 2);
+    // Skull and upper snout.
+    const skull = [[796, 246], [830, 236], [862, 240], [902, 252]];
+    curve(skull, 'emeraldDark', 'xl', 4, 8, 3);
+    curve(skull, 'emerald', 'xl', 0, 0, 3);
+    curve([[806, 232], [838, 226], [872, 232], [900, 244]], 'stoneLight', 'l', 0, 0, 3);
+    line([[896, 246], [900, 248]], 'ink', 's', 0);
+    // Teeth.
+    for (const x of [872, 884, 895]) {
+      line([[x, 255], [x, 265]], 'whitePiece', 'm', 0);
+    }
+    line([[870, 272], [870, 262]], 'whitePiece', 'm', 0);
+    line([[884, 280], [884, 268]], 'whitePiece', 'm', 0);
+    // Glowing eye and brow.
+    line([[824, 236], [832, 240], [838, 238]], 'gold', 'l', 0);
+    line([[834, 238], [836, 240]], 'ink', 's', 0);
+    line([[818, 228], [840, 232]], 'ink', 'm', 0);
+    // Swept-back horns.
+    curve([[818, 228], [788, 202], [756, 182], [724, 176]], 'gold', 'l', 0, 0, 3);
+    curve([[806, 224], [780, 200], [754, 186], [734, 182]], 'cream', 'm', 0, 0, 3);
+    curve([[800, 228], [770, 212], [744, 202]], 'gold', 'm', 0, 0, 2);
+    // Cheek frill and crest spikes.
+    for (const [x, y, ex, ey] of [[806, 252, -34, 10], [810, 266, -30, 24], [820, 280, -20, 28]]) {
+      curve([[x, y], [x + ex / 2, y + ey / 2 - 3], [x + ex, y + ey]], 'gold', 'm', 0, 0, 2);
+    }
+    line([[846, 226], [852, 206]], 'ember', 'm', 0);
+    line([[862, 228], [874, 212]], 'ember', 'm', 0);
+    line([[878, 236], [894, 224]], 'ember', 'm', 0);
+
+    // ── Breath of fire and embers ──
+    curve([[898, 270], [940, 260], [976, 278], [1012, 268], [1048, 286], [1085, 274]], 'ember', 'xl', 0, 0, 3);
+    curve([[916, 260], [948, 234], [985, 226], [1018, 204], [1048, 198]], 'ember', 'l', 0, 0, 3);
+    curve([[908, 278], [950, 300], [990, 302], [1022, 324], [1052, 322]], 'ember', 'l', 0, 0, 3);
+    curve([[902, 270], [942, 268], [974, 276], [1004, 270], [1034, 282]], 'gold', 'l', 0, 0, 3);
+    curve([[926, 270], [954, 288], [982, 284], [1008, 296]], 'gold', 'm', 0, 0, 3);
+    curve([[938, 254], [964, 242], [988, 246]], 'gold', 'm', 0, 0, 2);
+    curve([[904, 270], [930, 268], [952, 266]], 'whitePiece', 'm', 0, 0, 2);
+    line([[1000, 248], [1024, 254], [1042, 242]], 'ember', 'm', 0);
+    line([[1004, 306], [1030, 312], [1046, 300]], 'ember', 'm', 0);
+    for (const [x, y, dx, dy, c] of [[1060, 232, 5, -12, 'ember'], [1088, 296, 4, -10, 'ember'], [1046, 178, 5, -8, 'gold'], [1094, 254, 5, -8, 'gold'], [1074, 338, 4, -10, 'ember'], [978, 172, 4, -8, 'ember'], [1010, 354, 5, 8, 'gold']]) {
+      line([[x, y], [x + dx, y + dy]], c, 'm', 0);
+    }
+
+    return { variant: 'dragon', stage: { left: p.stageRect.left, top: p.stageRect.top, width: W, height: H }, actions: p.actions };
+  }
+
   window.__makiPlan = function planFor(variant) {
+    if (variant === 'dragon') return JSON.stringify(planDragon());
     if (variant === 'castle3d') return JSON.stringify(planCastle3D());
     return JSON.stringify(variant === '2d' ? plan2D() : plan3D());
   };
