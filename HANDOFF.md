@@ -19,6 +19,25 @@ still open.
 - **Mac release binary:** `maki/target/release/maki` was rebuilt after the dragon commit, tested live (dragon painted), and left running (launcher + app in the background; check `pgrep -fl 'target/release/maki'`). Release builds have no dev control endpoint; only debug builds do.
 - **Next machine:** Windows. Nothing in the Rust/Tauri app has been compiled or run on Windows yet; the Python Machina test suite has only run on macOS.
 
+- **Maki Paint chess, castle, and dragon scenes are real-cursor dexterity
+  benchmarks, not art features.** They exist to measure the desktop-control
+  stack end-to-end: toolbar target acquisition, real pointer travel, real
+  clicks/drags, swatch/size changes, freehand stroke fidelity, coalescing
+  resistance, endpoint commits, long action sequences without dropped strokes
+  or stray marks, first-try completion, zero retries, zero model tokens, and
+  wall-clock throughput versus a human painting the same fixture by hand.
+  Treat the picture only as the fixture output; the scored product is the
+  cursor execution. Current measured throughput (helper time):
+  - Chess 3D: 257 actions / ~3.97 s ≈ 65 actions/s (15.4 ms/action)
+  - Chess 2D: 230 actions / ~3.56 s ≈ 65 actions/s (15.5 ms/action)
+  - Castle: 390 actions / ~5.20 s ≈ 75 actions/s (13.3 ms/action)
+  - Dragon: 294 actions / ~5.02 s ≈ 59 actions/s (17.1 ms/action; latest release 5015 ms)
+  Pass/fail should become mechanical: expected action and stroke count
+  executed, no dropped/stray strokes, deterministic pixel/coverage match
+  against the preview truth, zero retries, zero model calls, plus repeated
+  trials and a recorded human baseline. Today completion is verified visually
+  plus by trace counts; the automated fidelity check is still open (see §8).
+
 ### What Maki is
 
 Maki is the desktop companion for Machina, now a native Rust/Tauri v2 app (no
@@ -304,7 +323,14 @@ things that are easy to break.
 
 ---
 
-## 4. Maki Paint: how the live cursor drawing works
+## 4. Maki Paint: the real-cursor dexterity benchmark
+
+Maki Paint is where Maki's dexterity is benchmarked: every chess, castle, or
+dragon run is a scripted real-pointer test fixture. The scenes exist to stress
+the full desktop-control path (not to be static images): cursor travel to tiny
+toolbar targets, real button clicks, color/size changes, long freehand drags,
+curved multi-point paths, zigzag battlements/outlines, and exact endpoints,
+all in one uninterrupted first-try job with zero model tokens.
 
 ### Flow
 
@@ -390,18 +416,28 @@ mouseup (and `MakiInput.swift` posts a duplicate mouseup). Only smooth curves
 
 ### Measured live results (macOS release/debug)
 
-| Variant | Cursor actions | Helper time | Wall total | Notes |
-| --- | --- | --- | --- | --- |
-| Chess 3D | 257 | ~3.97 s | — | 3D default |
-| Chess 2D | 230 | ~3.56 s | — | only on explicit 2D/flat wording |
-| Castle 3D | 390 (278 strokes) | 5.20–5.21 s | 5.32 s | brush only |
-| Dragon | 294 | 4.81–5.02 s | 4.93–5.12 s | brush only; latest release: helper 5015 ms, total 5.120 s |
+| Variant | Cursor actions | Helper time | Wall total | Throughput | Notes |
+| --- | --- | --- | --- | --- | --- |
+| Chess 3D | 257 | ~3.97 s | — | ~65 actions/s | 3D default |
+| Chess 2D | 230 | ~3.56 s | — | ~65 actions/s | only on explicit 2D/flat wording |
+| Castle 3D | 390 (278 strokes) | 5.20–5.21 s | 5.32 s | ~75 actions/s | brush only |
+| Dragon | 294 | 4.81–5.02 s | 4.93–5.12 s | ~59 actions/s | brush only; latest release: helper 5015 ms, total 5.120 s |
 
 The presence bar status counter, gallery/preview image, and live cursor
 screenshots were checked on the Mac. `/tmp/cursor-castle.mov` and frame sheets
 `/tmp/ccf/`, `/tmp/ccf-sheet*.jpg` exist for the castle cursor recording but
 are ephemeral temp artifacts. Dragon screenshots: `/tmp/release-dragon.png`
 (live release), `/tmp/release-dragon-small.png`, `/tmp/dragon-preview2.png`.
+
+Completion is currently verified visually plus by `[paint] finished` counts,
+not by an automated pass/fail verifier. A rough screenshot-vs-preview pixel
+diff of the live dragon run (2026-12-25) showed anti-aliased edge differences,
+white halo/ghost bands on strokes, and toolbar layout differences, so a real
+verifier should read live canvas pixels directly (via the page) or calibrate a
+tolerance before scoring. A dexterity benchmark report should cover first-try
+success, dropped/stray stroke count, pixel/coverage fidelity, retries (0),
+model tokens (0), ms/action, actions/s, repeated N trials, and the ratio to a
+recorded human baseline.
 
 ---
 
@@ -676,8 +712,10 @@ confirm path but could not be executed here.
 
 ## 8. Open backlog: tokens + speed (“decrease tokens and increase speed 10x”)
 
-This ask came right after the dragon test and is **not** implemented as a
-systematic pass. What already exists:
+This ask came right after the dragon test; in context it belongs to the
+dexterity benchmark: make Maki's real desktop actions execute with far fewer
+tokens and far higher speed/reliability than a human, and prove it per run.
+It is **not** implemented as a systematic pass yet. What already exists:
 
 - **No-model paths (0 LLM tokens, low latency):**
   - All instant desktop commands (`maki/src/instant.rs`) run locally:
