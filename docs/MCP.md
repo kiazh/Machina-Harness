@@ -79,11 +79,12 @@ Calls have a total deadline including concurrency wait. Waiting without dispatch
 
 ## Machina as an MCP server
 
-Machina also acts as an MCP server: `python -m machina.mcp_server` serves the interop and subagent shim over stdio (or optional Streamable HTTP with `--transport streamable-http --host 127.0.0.1 --port <port>`) to hosts such as OpenCode, Codex, Claude Code, and Claude Desktop. It speaks both the legacy 2025 `initialize` handshake and stateless MCP `2026-07-28` (`server/discover`). Register it with a Python that has Machina installed (a checkout virtualenv is easiest):
+Machina also acts as an MCP server: `python -m machina.mcp_server` serves the interop and subagent shim over stdio (or optional Streamable HTTP with `--transport streamable-http --host 127.0.0.1 --port <port>`) to hosts such as OpenCode, Codex, Claude Code, Antigravity, and Claude Desktop. It speaks both the legacy 2025 `initialize` handshake and stateless MCP `2026-07-28` (`server/discover`). Register it with a Python that has Machina installed (a checkout virtualenv is easiest):
 
 ```bash
 opencode mcp add machina -- /path/to/machina/.venv/bin/python -m machina.mcp_server
 claude mcp add --scope project machina -- /path/to/machina/.venv/bin/python -m machina.mcp_server
+agy mcp add machina /path/to/machina/.venv/bin/python -m machina.mcp_server
 ```
 
 Project-scope registration writes the host's own config file (`opencode.json` for OpenCode), which this repository gitignores because the interpreter path is host-specific; other hosts use their equivalent stdio configuration. The shim exposes:

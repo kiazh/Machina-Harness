@@ -93,7 +93,7 @@ SURFACE_ROWS: tuple[tuple[str, str, str], ...] = (
     ),
     (
         "external harness interop",
-        "OpenCode, Codex, Hermes, Claude Code detection and registration",
+        "OpenCode, Codex, Hermes, Claude Code, Antigravity",
         "separate runtime and authority; harness_delegate/harness_team/harness_job are approval-gated; "
         "Claude auth via CLI",
     ),
@@ -162,7 +162,7 @@ FEATURE_BRIEFS: dict[str, str] = {
     "execution": "Offered tools define access; approval-gated actions follow /permission and /approvals. Delegation inherits the parent's authority and returns through the parent, without sibling peer chat; share_memory shares signed memories.",
     "mcp": "TUI /mcp manages servers (cached tools, Authorize, Remove). mcp_connect/mcp_disconnect add/remove; @provider routes to mcp_list/mcp_describe/mcp_call. mcp_call needs exact approval unless trusted-read; HTTP OAuth uses PKCE and grants no execution permission. mcp_protocol_mode negotiates stateless 2026-07-28/legacy; tasks polled; MRTR fails closed.",
     "plugins": "Plugins run out of process with manifest capabilities; /plugins lists manifests, plugin_list reads them, plugin_call runs one tool under exec/net approval. Host passes no keys/OAuth tokens. `machina plugin validate|import|installed|remove|export` handles Agent Plugins 1.0/1.1 (skills/mcp/hooks) and `apm-import|apm-export` APM inertly; MCP/hooks need explicit allowlist.",
-    "harnesses": 'OpenCode/Codex/Hermes/Claude Code installed/running/registered; `machina harnesses status|enable|disable|setup|run` manages them and registers Machina\'s MCP server (~/.machina/interop.json; /interop). harness_features models/agents/MCP/auth/plugins. /harnesses; "connect to opencode" means `machina harnesses enable opencode`; `machina harnesses run` delegates with approval. Claude Code print mode uses CLI auth; never touches auth files.',
+    "harnesses": 'OpenCode/Codex/Hermes/Claude Code/Antigravity installed/running/registered; `machina harnesses status|enable|disable|setup|run` manages them and registers Machina\'s MCP server (~/.machina/interop.json; /interop). harness_features models/agents/MCP/auth/plugins. /harnesses; "connect to opencode" means `machina harnesses enable opencode`; `machina harnesses run` delegates with approval. Claude Code print mode uses CLI auth; never touches auth files. Antigravity uses `agy` (global only, ~/.gemini/config/mcp_config.json); no run adapter yet.',
     "host": "Hosting: `machina web` serves the web app + API on loopback with pairing and sandbox checks; /host sets up tmux/ttyd (`machina host start|status|url|attach|stop`). Installs need consent.",
     "images": "The TUI accepts dropped PNG/JPEG/GIF/WebP or clipboard images (Ctrl+V), sent inline as [image 1] markers and kept in recent context. Vision needs a vision-capable model; markers alone do not prove an image was supplied.",
     "music": "A pinned bar shows what is playing (/music: play/pause, next/previous, on|off; nowplaying_enabled). Detection is local and best-effort (system media APIs, Spotify/Music, a front YouTube tab); permission prompts are reported, never guessed.",
@@ -189,7 +189,7 @@ WORKFLOWS: dict[str, str] = {
         "config_set(key, value, persist=true) with approval, or "
         "`machina config-set <key> <value> --persist`. Secrets: /keys or `machina auth`. "
         "Config lives in ~/.machina/config.yaml (plus providers.json/.env/mcp.json); never "
-        "edit OpenCode/Codex/Hermes configs for a Machina setting. Never guess a key."
+        "edit OpenCode/Codex/Hermes/Antigravity configs for a Machina setting. Never guess a key."
     ),
     "add_provider": (
         "Use `/provider add` or `machina providers add NAME BASE_URL` (hidden key prompt; "
@@ -730,10 +730,12 @@ SECTIONS: tuple[SelfModelSection, ...] = (
             "the tasks extension, polls tasks/get to a terminal state, and refuses MRTR "
             "input_required without retry. Stdio is host execution and is refused in sandbox "
             "mode; HTTP disables redirects and inherited proxies.",
-            "Interop: OpenCode, Codex, Hermes, and Claude Code are detected "
+            "Interop: OpenCode, Codex, Hermes, Claude Code, and Antigravity are detected "
             "installed/running/registered; Machina can register its MCP server with them or "
-            "delegate one bounded external task. Claude Code registers project/user scopes "
-            "via claude mcp add --scope and delegates via print mode (claude -p with "
+            "delegate one bounded external task (Antigravity: detection and MCP "
+            "registration only via `agy mcp add` to ~/.gemini/config/mcp_config.json). "
+            "Claude Code registers project/user scopes via claude mcp add --scope and "
+            "delegates via print mode (claude -p with "
             "--output-format json, --permission-mode dontAsk, bounded --max-turns and -- "
             "prompt terminator); auth state comes from claude auth status, never auth files. "
             "External execution has separate runtime and authority, is approval-gated, and "
@@ -1092,17 +1094,20 @@ SECTIONS: tuple[SelfModelSection, ...] = (
             "capabilities and a scrubbed environment containing no provider keys or OAuth "
             "tokens. The host accepts initialize, tools/call, and shutdown. plugin_call is "
             "approval-gated for exec/net and its output is untrusted third-party data.",
-            "Interop detects OpenCode, Codex, Hermes, and Claude Code from PATH, state, and "
-            "known config; `machina harnesses status|enable|disable|setup|run` manages "
-            "registration and one-shot execution. State lives in ~/.machina/interop.json; "
-            "/interop is an alias. Claude Code maps project/global to --scope project/user, "
+            "Interop detects OpenCode, Codex, Hermes, Claude Code, and Antigravity from "
+            "PATH, state, and known config; `machina harnesses "
+            "status|enable|disable|setup|run` manages registration and one-shot execution. "
+            "State lives in ~/.machina/interop.json; /interop is an alias. Antigravity "
+            "registers globally via `agy mcp add` in "
+            "~/.gemini/config/mcp_config.json; no run adapter yet. Claude Code "
+            "maps project/global to --scope project/user, "
             "delegates in print mode (claude -p with --output-format json, --permission-mode "
             "dontAsk, bounded --max-turns, and a -- prompt terminator), and reports auth via "
             "claude auth status (never reading auth files). harness_features caches "
             "models/agents/MCP/auth/plugins with staleness, and "
             "harness_delegate/harness_team/harness_job are the execution surface.",
             "Machina never edits another harness's auth files or config for Machina settings; "
-            "edit OpenCode/Codex/Hermes/Claude Code configs only when the user explicitly asks "
+            "edit OpenCode/Codex/Hermes/Claude Code/Antigravity configs only when the user explicitly asks "
             "to change that harness. Codex imports are one-way. Reverse control of OpenCode "
             "subagents is not exposed through MCP; the one-shot harness run remains the "
             "supported bridge.",
@@ -1157,7 +1162,7 @@ SECTIONS: tuple[SelfModelSection, ...] = (
             "disables them. Rollback restores a verified backup and prior artifacts; no "
             "destructive reverse migrations.",
             "Own settings live under ~/.machina (config.yaml, providers.json, .env, mcp.json), "
-            "never OpenCode/Codex/Hermes configs. Precedence: per-call/session, MACHINA_<KEY>, "
+            "never other harness configs. Precedence: per-call/session, MACHINA_<KEY>, "
             "legacy env, config.yaml, default; secrets then <ENV_NAME>_FILE, Vault/AWS; YAML "
             "credential fields ignored.",
             "config_get reads non-secret values and reports whether a secret is set; "

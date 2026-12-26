@@ -1,5 +1,5 @@
 """Live ACP **client** orchestration for external agents (OpenCode, Claude
-Code, Codex, Hermes, or fixture ACP servers).
+Code, Codex, Hermes, Antigravity, or fixture ACP servers).
 
 Machina has always shipped an ACP *server* adapter (``machina acp``) so
 editors can drive Machina.  This module adds the opposite direction: Machina
@@ -79,6 +79,7 @@ KNOWN_ACP_AGENTS = (
     ("claude-code", ("claude-code-acp",), "anthropic"),
     ("codex", ("codex-acp",), "openai"),
     ("hermes", ("hermes", "acp"), "hermes"),
+    ("antigravity", ("agy", "acp"), "google"),
 )
 _DENY_CATEGORIES = frozenset({"other"})
 _SAFE_ENV_KEYS = (

@@ -527,7 +527,7 @@ Skills are `SKILL.md` packages. Selection is catalog-first; the body loads only 
 | MCP servers | Explicit connect/configure flow | Tool schemas and effects join the registry |
 | Skills | Catalog, on-demand body, optional resources | `skill_*` tools |
 | Agents | Bundled and user definitions | Child sessions and delegation policy |
-| External harnesses | Interop registration and `interop.run` (OpenCode, Codex, Hermes, Claude Code) | Separate runtime and authority |
+| External harnesses | Interop registration and `interop.run` (OpenCode, Codex, Hermes, Claude Code); detection + MCP registration only for Antigravity (`agy`); ACP discovery includes `agy acp` | Separate runtime and authority |
 | Plugins | Out-of-process JSON-RPC modules | Host privileges, manifest capabilities |
 | Agent Plugins 1.0/1.1 + APM | `machina plugin validate/import/installed/remove/export/apm-import/apm-export` | Managed copy under `~/.machina/agent-plugins`; default skills-only allowlist; MCP servers/hooks require explicit approval |
 | Project instructions | `AGENTS.md` / `AGENTS.override.md` loader | Model guidance only; never a permission grant |

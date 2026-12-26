@@ -1,7 +1,7 @@
 """``machina harnesses`` — detect external agent harnesses and set up Machina.
 
-Surfaces the ``machina.interop`` module: which of OpenCode / Codex / Hermes / Claude Code
-are installed, running, and registered to reach Machina's MCP server
+Surfaces the ``machina.interop`` module: which of OpenCode / Codex / Hermes / Claude Code /
+Antigravity are installed, running, and registered to reach Machina's MCP server
 (``python -m machina.mcp_server``), plus idempotent enable/disable, the
 best-effort ``setup`` sweep used by the installer and ``machina setup``, and
 ``run`` to delegate one prompt to an installed harness headlessly. The group
@@ -30,8 +30,8 @@ from machina import interop
 from machina.cli.output import console
 
 app = typer.Typer(
-    help="Detect external agent harnesses (OpenCode, Codex, Hermes, Claude Code), register "
-    "or remove Machina's MCP server for them, and delegate a task with `run`.",
+    help="Detect external agent harnesses (OpenCode, Codex, Hermes, Claude Code, Antigravity), "
+    "register or remove Machina's MCP server for them, and delegate a task with `run`.",
     no_args_is_help=True,
 )
 
@@ -39,7 +39,7 @@ EXIT_OK = 0
 EXIT_FAILED = 1
 EXIT_USAGE = 2
 
-_PLATFORM_HELP = "Platform: opencode | codex | hermes | claude"
+_PLATFORM_HELP = "Platform: opencode | codex | hermes | claude | antigravity"
 
 
 def _version_cell(version: str | None) -> str:
@@ -243,7 +243,7 @@ def status() -> None:
 def enable(
     platform: str = typer.Argument(..., help=_PLATFORM_HELP),
     scope: str = typer.Option(
-        "project", "--scope", help="Registration scope: project|global (Codex/Hermes: global only)"
+        "project", "--scope", help="Registration scope: project|global (Codex/Hermes/Antigravity: global only)"
     ),
     dry_run: bool = typer.Option(
         False, "--dry-run", help="Show the exact command without running it"
@@ -271,7 +271,7 @@ def setup(
         "otherwise; all registers every detected harness; none skips",
     ),
     scope: str = typer.Option(
-        "global", "--scope", help="Registration scope: project|global (Codex/Hermes: global only)"
+        "global", "--scope", help="Registration scope: project|global (Codex/Hermes/Antigravity: global only)"
     ),
     no_prompt: bool = typer.Option(
         False, "--no-prompt", help="Never prompt; print the summary and enable-later commands"

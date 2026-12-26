@@ -43,7 +43,7 @@ _MIN_EXTERNAL_SCORE = 0.42
 _MIN_EXTERNAL_MARGIN = 0.025
 _MAX_CLAUSES = 4
 _MAX_PROMPT_CHARS = 20_000
-_EXTERNAL_KEYS = ("opencode", "codex", "hermes", "claude")
+_EXTERNAL_KEYS = ("opencode", "codex", "hermes", "claude", "antigravity")
 
 _WORD_RE = re.compile(r"[a-z0-9][a-z0-9_+#.\-]*", re.IGNORECASE)
 _CLAUSE_RE = re.compile(
@@ -700,6 +700,31 @@ _BASE_EXTERNAL_CARDS: tuple[HarnessCard, ...] = (
         ),
         installed=False,
         run_supported=True,
+    ),
+    HarnessCard(
+        name="antigravity",
+        label="Antigravity",
+        kind="external",
+        description=(
+            "Google Antigravity agent-first IDE and CLI harness; detected and "
+            "registered with Machina's MCP server (no headless run adapter yet)."
+        ),
+        task_families=("coding", "task"),
+        task_classes=("implement", "debug", "review-readonly", "learn-directory"),
+        capabilities=("testing", "api", "ui", "documentation"),
+        strengths=(
+            "agent-first IDE workflows",
+            "Google Antigravity CLI (agy)",
+            "MCP server registration",
+        ),
+        keywords=(
+            "antigravity",
+            "google antigravity",
+            "agy",
+            "gemini",
+        ),
+        installed=False,
+        run_supported=False,
     ),
 )
 

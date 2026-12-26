@@ -1,9 +1,11 @@
 # Meta-harness routing
 
 Machina now has a deterministic per-prompt router for the external agent
-harnesses it already knows how to run: OpenCode, Codex, Hermes, and Claude Code. The
-router is local-only. It does not call a provider, spawn a harness, or scan
-the workspace.
+harnesses it already knows how to run: OpenCode, Codex, Hermes, and Claude Code.
+Antigravity (`agy`) is detected and registered with Machina's MCP server, and is
+discoverable over ACP (`agy acp`), but has no headless run adapter yet so its
+card stays unavailable to the router. The router is local-only. It does not
+call a provider, spawn a harness, or scan the workspace.
 
 The route is advisory. A confident external route adds one compact hint to
 the turn prompt. Actual execution is the approval-gated `harness_delegate`
@@ -234,7 +236,9 @@ count.
 
 ## Current limits
 
-- OpenCode, Codex, Hermes, and Claude Code have run adapters today.
+- OpenCode, Codex, Hermes, and Claude Code have run adapters today; Antigravity
+  is interop/ACP only until a headless adapter with a literal prompt mechanism
+  exists.
 - Feature cards are curated, not scraped from live CLI help.
 - External execution is approval-gated and not auto-started.
 - The route hint consumes a small number of prompt tokens only when a

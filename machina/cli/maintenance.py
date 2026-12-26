@@ -400,7 +400,7 @@ def _interop_state_lines(report) -> list[str]:
             lines.append(f"Interop: {', '.join(registered)} already registered.")
         else:
             lines.append(
-                "Interop: no external harnesses detected (OpenCode, Codex, Hermes, Claude Code)."
+                "Interop: no external harnesses detected (OpenCode, Codex, Hermes, Claude Code, Antigravity)."
             )
     return lines
 
@@ -502,7 +502,7 @@ def setup(
     MCP connectors. The non-interactive path stays prompt-free: ``auto``
     database, existing environment keys, and no connector changes.
 
-    It detects external agent harnesses (OpenCode, Codex, Hermes, Claude Code) and offers
+    It detects external agent harnesses (OpenCode, Codex, Hermes, Claude Code, Antigravity) and offers
     to register Machina's MCP server with them (``--interop auto|all|none``).
     """
     # Direct/programmatic calls can omit Typer options; normalize the

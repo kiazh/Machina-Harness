@@ -53,13 +53,15 @@ def test_discovery_validation_and_scrubbed_env(monkeypatch: pytest.MonkeyPatch) 
     assert configured_agent_specs([{"name": "x", "command": "not-a-list"}]) == []
     found = discover_acp_agents(configured=configured, which=lambda name: f"/bin/{name}")
     names = {row["name"] for row in found}
-    assert {"fixture", "machina", "opencode", "claude-code", "codex", "hermes"} <= names
+    assert {"fixture", "machina", "opencode", "claude-code", "codex", "hermes", "antigravity"} <= names
     fixture_row = next(row for row in found if row["name"] == "fixture")
     assert fixture_row["found"] is True and fixture_row["configured"] is True
     missing = discover_acp_agents(configured=[], which=lambda name: None)
     assert all(row["found"] is False for row in missing)
     spec = resolve_agent_spec("OpenCode")
     assert spec.name == "opencode" and spec.command == ("opencode", "acp")
+    antigravity_spec = resolve_agent_spec("antigravity")
+    assert antigravity_spec.command == ("agy", "acp") and antigravity_spec.vendor == "google"
     with pytest.raises(AcpClientError):
         resolve_agent_spec("nope")
     with pytest.raises(AcpClientError):

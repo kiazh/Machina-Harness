@@ -215,6 +215,27 @@ test("/interop enable --dry-run previews without claiming a write", async () => 
 	assert.match(host.text(), /dry run/);
 });
 
+test("/interop antigravity enable names the harness and sends its key", async () => {
+	const host = new InteropFakeHost();
+	host.picks.push("yes");
+	host.responses["interop.enable"] = {
+		platform: "antigravity",
+		action: "enable",
+		ok: true,
+		changed: false,
+		message: "dry run: would register `machina` for Antigravity (global scope).",
+		steps: ["using global scope", "would run: agy mcp add machina python -m machina.mcp_server"],
+		verify: {},
+		argv: [],
+	};
+	await run("/interop enable antigravity --dry-run", host);
+	assert.match(host.pickTitles[0]!, /Antigravity/);
+	assert.deepEqual(host.calls.at(-1), {
+		method: "interop.enable",
+		params: { platform: "antigravity", dry_run: true },
+	});
+});
+
 test("/interop disable confirms and surfaces manual-step failures honestly", async () => {
 	const host = new InteropFakeHost();
 	host.picks.push("yes");
@@ -272,9 +293,11 @@ test("/interop completions cover subcommands, platforms, flags and scopes", asyn
 	const values = async (prefix: string) => (await completions(prefix))?.map((item) => item.value) ?? null;
 	assert.deepEqual(await values(""), ["status", "refresh", "enable", "disable"]);
 	assert.deepEqual(await values("en"), ["enable"]);
-	assert.deepEqual(await values("enable "), ["opencode", "codex", "hermes"]);
+	assert.deepEqual(await values("enable "), ["opencode", "codex", "hermes", "claude", "antigravity"]);
 	assert.deepEqual(await values("enable co"), ["codex"]);
 	assert.deepEqual(await values("disable h"), ["hermes"]);
+	assert.deepEqual(await values("enable cl"), ["claude"]);
+	assert.deepEqual(await values("enable a"), ["antigravity"]);
 	assert.deepEqual(await values("enable codex --"), ["--scope", "--dry-run"]);
 	assert.deepEqual(await values("enable codex --scope "), ["project", "global"]);
 	assert.deepEqual(await values("enable codex --scope g"), ["global"]);

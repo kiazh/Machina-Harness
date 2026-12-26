@@ -23,6 +23,8 @@ const PLATFORMS: Array<[string, string]> = [
 	["opencode", "OpenCode — project or global registration"],
 	["codex", "Codex — user-level registration"],
 	["hermes", "Hermes — user-level registration"],
+	["claude", "Claude Code — project or user registration"],
+	["antigravity", "Antigravity — user-level registration (~/.gemini/config/mcp_config.json)"],
 ];
 
 const SCOPES: Array<[string, string]> = [
@@ -39,6 +41,8 @@ const PLATFORM_LABELS: Record<string, string> = {
 	opencode: "OpenCode",
 	codex: "Codex",
 	hermes: "Hermes",
+	claude: "Claude Code",
+	antigravity: "Antigravity",
 };
 
 function beginMatches(items: Array<[string, string]>, current: string) {
@@ -128,7 +132,7 @@ function printResult(host: FeatureHost, result: InteropActionResult): void {
 
 export const interopCommand: Command = {
 	name: "interop",
-	description: "Register Machina's MCP server with OpenCode, Codex or Hermes",
+	description: "Register Machina's MCP server with OpenCode, Codex, Hermes, Claude Code or Antigravity",
 	argumentHint: "[status|refresh|enable|disable]",
 	getArgumentCompletions: argCompletions,
 	async run(args, host) {

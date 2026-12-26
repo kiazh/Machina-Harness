@@ -113,7 +113,7 @@ export interface HarnessActionHandlers {
 const ACP_ALIASES: Record<string, string> = { "claude-code": "claude" };
 const ACP_NAMES: Record<string, string> = { claude: "claude-code" };
 const ACP_LABELS: Record<string, string> = { "claude-code": "Claude Code" };
-const KEY_LABELS: Record<string, string> = { claude: "Claude Code" };
+const KEY_LABELS: Record<string, string> = { claude: "Claude Code", antigravity: "Antigravity" };
 
 /** Map an ACP agent name or interop key to the shared harness row key. */
 export function canonicalHarnessKey(name: string): string {

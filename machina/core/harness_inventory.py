@@ -155,6 +155,8 @@ def _probe(binary: str, args: tuple[str, ...], *, timeout: float = 10.0) -> inte
         key = "hermes"
     elif "claude" in name:
         key = "claude"
+    elif "antigravity" in name or name in {"agy", "agy.exe"}:
+        key = "antigravity"
     else:
         key = "opencode"
     spec = interop.PLATFORMS.get(key)
@@ -349,6 +351,21 @@ def _claude_features(binary: str, profile: HarnessProfile) -> None:
     profile.notes = (*profile.notes, *notes)
 
 
+def _antigravity_features(binary: str, profile: HarnessProfile) -> None:
+    notes: list[str] = []
+    try:
+        result = _probe(binary, ("mcp", "list"), timeout=10.0)
+        profile.mcp_servers = tuple(
+            dict.fromkeys(
+                name for name, _status in interop._parse_antigravity_listing(result.output)
+            )
+        )
+    except Exception as error:
+        record_failure("harness_inventory.antigravity.mcp", error)
+        notes.append("antigravity MCP probe unavailable")
+    profile.notes = (*profile.notes, *notes)
+
+
 def _discover_one(key: str, detected: Any) -> HarnessProfile:
     spec = interop.PLATFORMS[key]
     profile = HarnessProfile(
@@ -373,6 +390,8 @@ def _discover_one(key: str, detected: Any) -> HarnessProfile:
         _hermes_features(profile.binary, profile)
     elif key == "claude":
         _claude_features(profile.binary, profile)
+    elif key == "antigravity":
+        _antigravity_features(profile.binary, profile)
     profile.notes = tuple(dict.fromkeys((*profile.notes, *detected.notes)))
     return profile
 

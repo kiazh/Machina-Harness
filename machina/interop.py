@@ -1,9 +1,9 @@
 """Interop self-setup — detect external agent harnesses and register Machina.
 
 Machina ships an MCP server (``python -m machina.mcp_server``) that external
-agent harnesses — OpenCode, Codex, Hermes, Claude Code — can call as tools. Registering it
-used to be a manual, per-host recipe; this module makes that a first-class,
-inspectable operation:
+agent harnesses — OpenCode, Codex, Hermes, Claude Code, Antigravity — can call
+as tools. Registering it used to be a manual, per-host recipe; this module
+makes that a first-class, inspectable operation:
 
 ``detect()``
     Per platform: installed (``which``), version probe, running check
@@ -45,13 +45,17 @@ Design constraints (mirrors ``machina/mcp_server``):
   concurrent writers cannot drop each other's keys.
   ``MACHINA_INTEROP_STATE_FILE`` overrides its path (tests).
 
-Scope notes: OpenCode supports project *and* global registration; Codex and
-Hermes register user-level only (their CLIs have no project flag), so a
-``scope="project"`` request for them is clamped to ``global`` and reported
-as such. Project-scope OpenCode files resolve against the Machina checkout
-root (``_repo_root``), which is the project the registration belongs to; in
-a wheel install that anchor is site-packages, so project scope is refused
-with a pointer to ``--scope global`` (round-5 review F3).
+Scope notes: OpenCode supports project *and* global registration; Codex,
+Hermes, and Antigravity register user-level only (their CLIs have no project
+flag), so a ``scope="project"`` request for them is clamped to ``global`` and
+reported as such. Antigravity uses the installed ``agy`` CLI
+(``agy mcp add machina <command> ...``) and its global config
+``~/.gemini/config/mcp_config.json``; it is detected and registered over MCP
+but has no headless run adapter yet. Project-scope OpenCode files resolve
+against the Machina checkout root (``_repo_root``), which is the project the
+registration belongs to; in a wheel install that anchor is site-packages, so
+project scope is refused with a pointer to ``--scope global`` (round-5 review
+F3).
 """
 
 from __future__ import annotations
@@ -220,6 +224,15 @@ PLATFORMS: dict[str, PlatformSpec] = {
         env_passthrough=("CLAUDE_CONFIG_DIR",),
         auth_args=("auth", "status"),
     ),
+    "antigravity": PlatformSpec(
+        key="antigravity",
+        label="Antigravity",
+        binaries=("agy",),
+        version_args=("--version",),
+        list_args=("mcp", "list"),
+        supports_scopes=("global",),  # `agy mcp add` writes ~/.gemini/config/mcp_config.json.
+        remove_args=("mcp", "remove", SERVER_NAME),
+    ),
 }
 
 
@@ -274,6 +287,11 @@ def _claude_home_config() -> Path:
     return Path.home() / ".claude.json"
 
 
+def _antigravity_global_config() -> Path:
+    """Antigravity CLI/app global MCP config (``~/.gemini/config/mcp_config.json``)."""
+    return Path.home() / ".gemini" / "config" / "mcp_config.json"
+
+
 def _config_files(spec: PlatformSpec) -> dict[str, Path]:
     """Known registration files per scope (used for pre-checks and fallback)."""
     if spec.key == "opencode":
@@ -290,6 +308,8 @@ def _config_files(spec: PlatformSpec) -> dict[str, Path]:
             "project": _repo_root() / ".mcp.json",
             "global": _claude_home_config(),
         }
+    if spec.key == "antigravity":
+        return {"global": _antigravity_global_config()}
     return {}
 
 
@@ -337,6 +357,9 @@ def add_argv(spec: PlatformSpec, binary: str, scope: str) -> list[str]:
             "--",
             *command,
         ]
+    if spec.key == "antigravity":
+        # `agy mcp add [flags] <name> <commandOrUrl> [args...]` (upsert).
+        return [binary, "mcp", "add", SERVER_NAME, *command]
     raise UnknownPlatform(spec.key)  # pragma: no cover — descriptors are fixed
 
 
@@ -529,6 +552,19 @@ def _parse_hermes_listing(text: str) -> list[tuple[str, str]]:
     return _parse_text_listing(text)
 
 
+def _parse_antigravity_listing(text: str) -> list[tuple[str, str]]:
+    """Parse ``agy mcp list`` rows (NAME TYPE STATUS COMMAND/URL table)."""
+    rows: list[tuple[str, str]] = []
+    for line in _strip_ansi(text).splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.lower().startswith("no mcp servers"):
+            continue
+        row = _clean_row(stripped)
+        if row is not None:
+            rows.append(row)
+    return rows
+
+
 def _parse_codex_listing(text: str, *, json_mode: bool) -> list[tuple[str, str]]:
     if not json_mode:
         return _parse_text_listing(text)
@@ -596,6 +632,8 @@ def _parse_listing(spec: PlatformSpec, text: str) -> list[tuple[str, str]]:
         return _parse_hermes_listing(text)
     if spec.key == "claude":
         return _parse_claude_listing(text)
+    if spec.key == "antigravity":
+        return _parse_antigravity_listing(text)
     return _parse_text_listing(text)  # pragma: no cover
 
 
@@ -746,7 +784,9 @@ def _registered_in_file(spec: PlatformSpec, path: Path) -> bool:
                 if re.match(r"^\s+machina\s*:", line) and not re.match(r"^\s{8,}", line):
                     return True
         return False
-    if spec.key == "claude":
+    if spec.key in ("claude", "antigravity"):
+        # Both store stdio servers under a top-level "mcpServers" object in
+        # their JSON config (~/.claude.json / .mcp.json, ~/.gemini/config/mcp_config.json).
         try:
             data = json.loads(text)
         except ValueError:
