@@ -577,27 +577,21 @@ New online scenarios (real Bing + real public sites; network-dependent):
   33.5 s wall, 14 actions (3 clicks + 11 keys including search/start), 0
   tokens/retries.** State source: `Runner.instance_.distanceMeter.digits`,
   `tRex`, `horizon.obstacles` (NOT `R.obstacles`, which is an empty decoy).
-- `online-snake` (**target 20 apples; in progress**): Bing query
-  `google snake` → pick `www.google.com › fbx` result → click Play → autopilot
-  via `canvas.getContext('2d').getImageData`. Detection: cell grid 17×15,
-  scaled by `W/650` (visible Retina Chrome gives 1300×1160 backing store, not
-  650×580!), apple = red pixel count, body = blue count, head = centroid of
-  near-white eye pixels (max-white-cell flickers). Steering: BFS distance to
-  apple + flood-fill free-space safety + border penalty; send real arrow keys
-  only on desired direction changes. **Headless test script
-  `/tmp/gsnake_auto7.py` reached 20/20 in 50.8 s; live runner reached 18/20**
-  (history: apples 1–18 in 55.9 s, then dead near top edge from eye-cell
-  jitter / redundant turns). The live loop currently requires two identical
-  head reads before committing a move (set pending_count threshold 1 = commit
-  immediately for the 18-apple behavior). Remaining issue: robust head tracking
-  at edges + avoiding turn spam; then restore a clean 20-apple live pass.
-  **Do not claim online 20 apples live until rerun passes.**
-  `online-snake` old target-1 behavior is documented below for the 23 s video.
-  Bing results vary per request; picker requires `www.google.com` + `fbx` in
-  the cite and forces `target=_self` so real-cursor clicking navigates in-tab.
-  Live target-1 recording: `~/.machina/maki-bench/online/google-snake/
-  google-snake-live.mov` (30 s, cursor visible), `contact-sheet.jpg`,
-  `online-snake-result.png`.
+- `online-snake` (target **80 apples**, env `MAKI_SNAKE_TARGET` override): Bing query
+  `google snake` → pick `www.google.com › fbx` → click Play → real canvas
+  autopilot using `getImageData` white-eye centroid (small hint window for speed).
+  Policy: border-staging Dijkstra, tail-reachability safety + virtual safe-path
+  simulation, one-turn lookahead queued turns (Google Snake buffers 2 inputs),
+  pending-turn resolver, and precise border-turn scheduling (~0.46-0.49 cells
+  before cell centre; wall crash happens near 0.32). Live results: **20/20 apples
+  PASS** (33.9 s gameplay, 55.7 s wall, 3 clicks + 57 keys, 0 tokens/retries;
+  snapshot saved at `~/.machina/maki-bench/online/google-snake/snake-20-playfield.png`).
+  Best long run reached **81 apples** (218.8 s, 378 turns, 0 slips) then died from
+  a tracking/collision error; JSON `snake-81-best-live.json`. Headless simulator:
+  47/50 random seeds reach 100 apples. Further gains need higher-score tracker
+  hardening (queued-chain late exec / collision awareness). Bing occasionally
+  reloads after submit; results polling retries on execution-context destruction.
+  Chrome must be frontmost/unlocked and normal Chrome closed; restore Google after.
 - `online-run3`: Bing query `run 3 coolmath games` → click Coolmath result
   → wait out the pre-roll ad overlay (not dismissible without paying Premium;
   do NOT click the paid "Skip All Ads" button) → pass `_frame_has_canvas` only

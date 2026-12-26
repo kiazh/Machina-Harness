@@ -22,7 +22,10 @@ mailbox state matches the expected result.
 from __future__ import annotations
 
 import argparse
+import base64
+import heapq
 import json
+import os
 import select
 import shutil
 import subprocess
@@ -1287,11 +1290,12 @@ def online_bing_search(page: Any, cursor: Cursor, query: str, pick: Any, out_dir
     settle(page, 1)
     dismissed = dismiss_blockers(page, cursor, "bing")
     click_selector(page, cursor, "#sb_form_q", "click search input", focus_id="sb_form_q")
+    page.wait_for_timeout(120)
     cursor.paste(query, "paste search query")
     page.wait_for_function(
         "(query) => { const el = document.querySelector('#sb_form_q'); return el && el.value === query; }",
         arg=query,
-        timeout=1500,
+        timeout=3000,
     )
     cursor.key("return", "submit search")
     page.wait_for_function(
@@ -1314,7 +1318,16 @@ def online_bing_search(page: Any, cursor: Cursor, query: str, pick: Any, out_dir
     results: list[dict[str, Any]] = []
     result_deadline = time.perf_counter() + 8.0
     while time.perf_counter() < result_deadline:
-        results = page.evaluate(results_expr)
+        try:
+            results = page.evaluate(results_expr)
+        except Exception:
+            # Bing occasionally navigates/reloads right after submit; wait for the new document.
+            try:
+                page.wait_for_load_state("domcontentloaded", timeout=2500)
+            except Exception:
+                pass
+            page.wait_for_timeout(250)
+            continue
         if len([item for item in results if len(str(item.get("title", "")).strip()) > 8]) >= 3:
             break
         page.wait_for_timeout(250)
@@ -1374,78 +1387,115 @@ def _frame_has_canvas(page: Any) -> bool:
 
 
 SNAKE_W, SNAKE_H = 17, 15
+SNAKE_TARGET = int(os.environ.get("MAKI_SNAKE_TARGET", "80"))
+# The game turns at the lane centre nearest the eye when the arrow key is processed.
+# Issue the real key ~0.46 cells before that centre: early enough to absorb input latency
+# (and never miss a border cell), late enough to never snap back to the previous cell.
+SNAKE_SEND_D = 0.46
+# When the next straight cell is outside the board, the head tip reaches the wall
+# before the cell-centre turn point; send these mandatory border turns ~0.78 cells early.
+SNAKE_BORDER_SEND_D = 0.49
+# Eye centroid advances ~7.5 cells/s (constant across scores); used to time border turns precisely.
+SNAKE_EYE_SPEED = 7.5
 SNAKE_DIRS = [(0, -1), (-1, 0), (0, 1), (1, 0)]
 SNAKE_KEYS = {(-1, 0): "left", (1, 0): "right", (0, -1): "up", (0, 1): "down"}
 SNAKE_OPP = {(-1, 0): (1, 0), (1, 0): (-1, 0), (0, -1): (0, 1), (0, 1): (0, -1)}
-SNAKE_GRID_JS = r'''() => {
-  const c=document.querySelector('canvas'); if(!c) return {err:'no canvas'};
-  const ctx=c.getContext('2d'); if(!ctx) return {err:'no ctx'};
-  const W=c.width,H=c.height, scale=W/650, cols=17, rows=15, cell=35*scale;
-  const ox=Math.round(28*scale), oy=Math.round(28*scale), pad=Math.round(3*scale), step=Math.max(2,Math.round(2*scale));
-  const d=ctx.getImageData(0,0,W,H).data;
-  const cells=[]; let wx=0, wy=0, wn=0;
-  for(let r=0;r<rows;r++){ const row=[]; for(let col=0;col<cols;col++){
-    let red=0, blue=0; const x0=ox+col*cell+pad, y0=oy+r*cell+pad, x1=ox+(col+1)*cell-pad, y1=oy+(r+1)*cell-pad;
-    for(let y=y0;y<y1;y+=step) for(let x=x0;x<x1;x+=step){
-      const i=((y|0)*W+(x|0))*4; const R=d[i],G=d[i+1],B=d[i+2];
-      if(R>170&&G<150&&B<130) red++;
-      else if(R>225&&G>225&&B>225){ wx+=x; wy+=y; wn++; }
-      else if(B>125&&B>R+25&&G<170) blue++;
+SNAKE_EYE_JS = r'''({hint, snap_at}) => {
+  const canvases = [...document.querySelectorAll('canvas')];
+  let c = null;
+  for (const cv of canvases) {
+    const ratio = cv.width / Math.max(cv.height, 1);
+    if (Math.abs(ratio - 650 / 580) < 0.02 && cv.width >= 600 && (!c || cv.width > c.width)) c = cv;
+  }
+  if (!c) return {err: 'no game canvas'};
+  const ctx = c.getContext('2d');
+  if (!ctx) return {err: 'no ctx'};
+  const W = c.width, H = c.height, cols = 17, rows = 15, scale = W / 650, cell = 35 * scale;
+  const ox = Math.round(28 * scale), oy = Math.round(28 * scale);
+  const bx0 = Math.max(0, Math.floor(ox)), by0 = Math.max(0, Math.floor(oy));
+  const bx1 = Math.min(W, Math.ceil(ox + cols * cell)), by1 = Math.min(H, Math.ceil(oy + rows * cell));
+  let ex = null, ey = null, wn = 0;
+  function whiteCentroid(x0, y0, x1, y1) {
+    const w = x1 - x0, h = y1 - y0;
+    const d = ctx.getImageData(x0, y0, w, h).data;
+    let sx = 0, sy = 0, n = 0;
+    for (let yy = 0; yy < h; yy++) {
+      const row = yy * w;
+      for (let xx = 0; xx < w; xx++) {
+        const i = (row + xx) * 4;
+        const R = d[i], G = d[i + 1], B = d[i + 2];
+        if (R > 225 && G > 225 && B > 225) { sx += x0 + xx + 0.5; sy += y0 + yy + 0.5; n++; }
+      }
     }
-    row.push([red,blue]);
-  } cells.push(row); }
-  let best=null;
-  if(wn>=3){ const bx=Math.floor((wx/wn-ox)/cell), by=Math.floor((wy/wn-oy)/cell); if(bx>=0&&by>=0&&bx<cols&&by<rows) best=[bx,by]; }
-  const grid=cells.map((row,r)=>row.map(([red,blue],col)=>{
-    if(best && best[0]===col && best[1]===r) return 'H';
-    if(red>18) return 'A';
-    if(blue>25) return 'S';
-    return '.';
-  }).join(''));
-  const text=(document.body.innerText||'').trim();
-  const scoreEl=document.querySelector('.HIonyd');
-  return {w:W,h:H,grid,head:best,score:scoreEl?(parseInt(scoreEl.innerText.trim(),10)||0):0,menu:/\bPlay\b/.test(text)};
+    return {sx: sx, sy: sy, n: n};
+  }
+  // A small window around the last eye position keeps Retina canvas reads tiny in the hot loop.
+  if (Array.isArray(hint)) {
+    const hx = Math.floor(ox + Number(hint[0]) * cell), hy = Math.floor(oy + Number(hint[1]) * cell);
+    const half = Math.round(1.6 * cell);
+    const x0 = Math.max(bx0, hx - half), x1 = Math.min(bx1, hx + half);
+    const y0 = Math.max(by0, hy - half), y1 = Math.min(by1, hy + half);
+    if (x1 - x0 > 8 && y1 - y0 > 8) {
+      const r = whiteCentroid(x0, y0, x1, y1);
+      if (r.n >= 12) { ex = (r.sx / r.n - ox) / cell; ey = (r.sy / r.n - oy) / cell; wn = r.n; }
+    }
+  }
+  if (ex === null) {
+    const r = whiteCentroid(bx0, by0, bx1, by1);
+    if (r.n > 0) { ex = (r.sx / r.n - ox) / cell; ey = (r.sy / r.n - oy) / cell; wn = r.n; }
+  }
+  const scoreEl = document.querySelector('.HIonyd');
+  const score = scoreEl ? (parseInt(scoreEl.innerText.trim(), 10) || 0) : 0;
+  // Apples only move when the score changes; cache and rescan in the same evaluate as the score bump.
+  if (window.__makiSnakeScore !== score || !window.__makiSnakeApples || window.__makiSnakeApples.length === 0) {
+    const bw = bx1 - bx0;
+    const d = ctx.getImageData(bx0, by0, bw, by1 - by0).data;
+    const pad = Math.max(2, Math.round(3 * scale)), step = Math.max(2, Math.round(2 * scale));
+    const apples = [];
+    for (let r = 0; r < rows; r++) {
+      for (let col = 0; col < cols; col++) {
+        let red = 0;
+        const ax = Math.round(ox + col * cell + pad) - bx0, ay = Math.round(oy + r * cell + pad) - by0;
+        const xe = Math.round(ox + (col + 1) * cell - pad) - bx0, ye = Math.round(oy + (r + 1) * cell - pad) - by0;
+        for (let y = ay; y < ye; y += step) {
+          for (let x = ax; x < xe; x += step) {
+            const i = (y * bw + x) * 4;
+            const R = d[i], G = d[i + 1], B = d[i + 2];
+            if (R > 170 && G < 150 && B < 130) red++;
+          }
+        }
+        if (red > 18) apples.push([col, r]);
+      }
+    }
+    window.__makiSnakeApples = apples;
+    window.__makiSnakeScore = score;
+  }
+  const out = {
+    ex: ex, ey: ey, wn: wn,
+    apples: window.__makiSnakeApples,
+    score: score,
+    menu: /\bPlay\b/.test(document.body.innerText || ''),
+  };
+  if (score >= snap_at) {
+    try { out.snapshot = c.toDataURL('image/png'); } catch (e) { out.snapshot = null; }
+  }
+  return out;
 }'''
 
 
-def _snake_parse(res: dict[str, Any]) -> tuple[list[tuple[int, int]], set[tuple[int, int]], list[tuple[int, int]]]:
-    heads: list[tuple[int, int]] = []
-    body: set[tuple[int, int]] = set()
-    apples: list[tuple[int, int]] = []
-    for row, line in enumerate(res.get("grid") or []):
-        for col, ch in enumerate(line):
-            if ch == "H":
-                heads.append((col, row))
-                body.add((col, row))
-            elif ch == "S":
-                body.add((col, row))
-            elif ch == "A":
-                apples.append((col, row))
-    head = res.get("head")
-    if isinstance(head, list) and len(head) == 2:
-        cell = (int(head[0]), int(head[1]))
-        if cell not in heads:
-            heads.insert(0, cell)
-        body.add(cell)
-    return heads, body, apples
+def _snake_logical_cell(ex: float, ey: float, d: tuple[int, int]) -> tuple[int, int]:
+    """Cell being entered along the current heading (eye slides from last centre to next centre)."""
+    if d == (1, 0):
+        return int((ex + 0.5 + 1e-6) // 1), int(ey // 1)
+    if d == (-1, 0):
+        return int((ex - 0.5) // 1), int(ey // 1)
+    if d == (0, 1):
+        return int(ex // 1), int((ey + 0.5 + 1e-6) // 1)
+    return int(ex // 1), int((ey - 0.5) // 1)
 
 
-def _snake_chain(body: set[tuple[int, int]], head: tuple[int, int]) -> list[tuple[int, int]]:
-    path = [head]
-    seen = {head}
-    current = head
-    while True:
-        nxt = None
-        for dx, dy in SNAKE_DIRS:
-            nb = (current[0] + dx, current[1] + dy)
-            if nb in body and nb not in seen:
-                nxt = nb
-                break
-        if nxt is None:
-            return path
-        seen.add(nxt)
-        path.append(nxt)
-        current = nxt
+def _snake_cell_inside(cell: tuple[int, int]) -> bool:
+    return 0 <= cell[0] < SNAKE_W and 0 <= cell[1] < SNAKE_H
 
 
 def _snake_flood_area(start: tuple[int, int], blocked: set[tuple[int, int]]) -> int:
@@ -1469,62 +1519,356 @@ def _snake_flood_area(start: tuple[int, int], blocked: set[tuple[int, int]]) -> 
     return len(seen)
 
 
-def _snake_choose_dir(
-    head: tuple[int, int], heading: tuple[int, int], apples: list[tuple[int, int]], body: set[tuple[int, int]]
-) -> tuple[tuple[int, int] | None, tuple[Any, ...] | None]:
-    """Apple-chasing snake policy: short-path progress + reachable-space safety."""
-    path = _snake_chain(body, head)
-    tail = path[-1] if path else head
-    length = len(body)
-    goals = set(apples)
-    base_blocked = set(body) - {head}
-    dist: dict[tuple[int, int], int] = {}
-    queue: deque[tuple[int, int]] = deque()
-    for goal in goals:
-        if goal not in base_blocked:
-            dist[goal] = 0
-            queue.append(goal)
-    while queue:
-        x, y = queue.popleft()
+def _snake_goal_dist(apples: list[tuple[int, int]], base_blocked: set[tuple[int, int]]) -> dict[tuple[int, int], float]:
+    """Dijkstra from goal cells. Border apples add staging cells one step before the apple
+    along the border, so the snake prefers eating them parallel to the wall (staying alive
+    without a last-moment perpendicular turn at the wall)."""
+    goals: list[tuple[tuple[int, int], float]] = []
+    blocked = set(base_blocked)
+    for ax, ay in apples:
+        bx = ax in (0, SNAKE_W - 1)
+        by = ay in (0, SNAKE_H - 1)
+        staging: list[tuple[int, int]] = []
+        if bx and by:
+            staging = [(ax - 1, ay), (ax + 1, ay), (ax, ay - 1), (ax, ay + 1)]
+        elif bx:
+            staging = [(ax, ay - 1), (ax, ay + 1)]
+        elif by:
+            staging = [(ax - 1, ay), (ax + 1, ay)]
+        staging = [c for c in staging if _snake_cell_inside(c)]
+        if staging and any(c not in base_blocked for c in staging):
+            for c in staging:
+                if c not in base_blocked:
+                    goals.append((c, 1.0))
+            blocked.add((ax, ay))
+            goals.append(((ax, ay), 3.0))
+        else:
+            goals.append(((ax, ay), 0.0))
+    goal_cells = {g for g, _ in goals}
+    dist: dict[tuple[int, int], float] = {}
+    pq: list[tuple[float, tuple[int, int]]] = []
+    for goal, extra in goals:
+        if goal in base_blocked:
+            continue
+        if extra < dist.get(goal, 1e18):
+            dist[goal] = extra
+            heapq.heappush(pq, (extra, goal))
+    while pq:
+        d, (x, y) = heapq.heappop(pq)
+        if d > dist.get((x, y), 1e18):
+            continue
         for dx, dy in SNAKE_DIRS:
             nb = (x + dx, y + dy)
-            if nb[0] < 0 or nb[1] < 0 or nb[0] >= SNAKE_W or nb[1] >= SNAKE_H:
+            if not _snake_cell_inside(nb):
                 continue
-            if nb in base_blocked or nb in dist:
+            if nb in blocked and nb not in goal_cells:
                 continue
-            dist[nb] = dist[(x, y)] + 1
+            nd = d + 1.0
+            if nd < dist.get(nb, 1e18):
+                dist[nb] = nd
+                heapq.heappush(pq, (nd, nb))
+    return dist
+
+
+def _snake_tail_distance(head: tuple[int, int], blocked: set[tuple[int, int]], tail: tuple[int, int]) -> int | None:
+    """BFS distance from head to its tail through free cells, treating the tail cell as
+    enterable (it vacates when the snake advances). None means the tail is sealed off."""
+    if tail == head:
+        return 0
+    seen = {head}
+    queue: deque[tuple[tuple[int, int], int]] = deque([(head, 0)])
+    while queue:
+        (x, y), d = queue.popleft()
+        for dx, dy in SNAKE_DIRS:
+            nb = (x + dx, y + dy)
+            if not _snake_cell_inside(nb):
+                continue
+            if nb == tail:
+                return d + 1
+            if nb in blocked or nb in seen:
+                continue
+            seen.add(nb)
+            queue.append((nb, d + 1))
+    return None
+
+
+def _snake_can_reach_tail(head: tuple[int, int], blocked: set[tuple[int, int]], tail: tuple[int, int]) -> bool:
+    return _snake_tail_distance(head, blocked, tail) is not None
+
+
+def _snake_border_goals(apples: list[tuple[int, int]], blocked: set[tuple[int, int]]) -> list[tuple[tuple[int, int], tuple[int, int]]]:
+    """Goal cells for path search; border apples get staging cells one step before the
+    apple along the border (prefer eating them parallel to the wall)."""
+    goals: list[tuple[tuple[int, int], tuple[int, int]]] = []
+    for ax, ay in apples:
+        apple = (ax, ay)
+        bx = ax in (0, SNAKE_W - 1)
+        by = ay in (0, SNAKE_H - 1)
+        staging: list[tuple[int, int]] = []
+        if bx and by:
+            staging = [(ax - 1, ay), (ax + 1, ay), (ax, ay - 1), (ax, ay + 1)]
+        elif bx:
+            staging = [(ax, ay - 1), (ax, ay + 1)]
+        elif by:
+            staging = [(ax - 1, ay), (ax + 1, ay)]
+        valid = [c for c in staging if _snake_cell_inside(c) and c not in blocked and c != apple]
+        if valid:
+            for c in valid:
+                goals.append((c, apple))
+        elif _snake_cell_inside(apple):
+            goals.append((apple, apple))
+    return goals
+
+
+def _snake_find_path(
+    head: tuple[int, int],
+    goals: list[tuple[tuple[int, int], tuple[int, int]]],
+    blocked: set[tuple[int, int]],
+) -> list[tuple[int, int]] | None:
+    goal_map = {cell: apple for cell, apple in goals if cell not in blocked}
+    if not goal_map:
+        return None
+    parents: dict[tuple[int, int], tuple[int, int] | None] = {head: None}
+    queue: deque[tuple[int, int]] = deque([head])
+    hit: tuple[int, int] | None = None
+    while queue:
+        cur = queue.popleft()
+        if cur in goal_map and cur != head:
+            hit = cur
+            break
+        for dx, dy in SNAKE_DIRS:
+            nb = (cur[0] + dx, cur[1] + dy)
+            if not _snake_cell_inside(nb) or nb in blocked or nb in parents:
+                continue
+            parents[nb] = cur
             queue.append(nb)
-    candidates: list[tuple[float, tuple[int, int], tuple[int, int], bool, int, int | None, bool, bool]] = []
+    if hit is None:
+        return None
+    path: list[tuple[int, int]] = []
+    cur: tuple[int, int] | None = hit
+    while cur is not None and cur != head:
+        path.append(cur)
+        cur = parents[cur]
+    path.reverse()
+    return path
+
+
+def _snake_path_safe(
+    body_seq: list[tuple[int, int]],
+    path: list[tuple[int, int]],
+    apple: tuple[int, int],
+) -> bool:
+    """Simulate following `path` to `apple` (tail advances on every non-eating step);
+    safe iff the grown snake can still reach its tail afterwards."""
+    if not path or path[-1] != apple or len(path) > 260:
+        return False
+    vbody: deque[tuple[int, int]] = deque(body_seq)
+    vset = set(vbody)
+    for i, cell in enumerate(path):
+        eating = cell == apple and i == len(path) - 1
+        if eating:
+            if cell in vset:
+                return False
+            vbody.append(cell)
+            vset.add(cell)
+            return _snake_can_reach_tail(cell, vset, vbody[0])
+        if cell in vset and cell != vbody[0]:
+            return False
+        if cell == vbody[0]:
+            vbody.popleft()
+            vset.remove(cell)
+        else:
+            old = vbody.popleft()
+            vset.remove(old)
+        vbody.append(cell)
+        vset.add(cell)
+    return False
+
+
+def _snake_safe_path_dir(
+    head: tuple[int, int],
+    heading: tuple[int, int],
+    apples: list[tuple[int, int]],
+    body_seq: list[tuple[int, int]],
+) -> tuple[int, int] | None:
+    blocked = set(body_seq) - {head, body_seq[0]}
+    # 0) Adjacent apple (including standing on a staging cell): step straight in if safe.
+    for apple in apples:
+        step = (apple[0] - head[0], apple[1] - head[1])
+        if abs(step[0]) + abs(step[1]) == 1 and step != SNAKE_OPP.get(heading):
+            if _snake_path_safe(body_seq, [apple], apple):
+                return step
+    # 1) Border-parallel approach: reach a staging cell without crossing the apple first,
+    #    then step onto the apple; validates that the exit after eating keeps the tail reachable.
+    goals = _snake_border_goals(apples, blocked | {head})
+    staging_goals = [(c, a) for c, a in goals if c != a]
+    if staging_goals:
+        path = _snake_find_path(head, staging_goals, blocked | set(apples))
+        if path:
+            apple = next((a for c, a in staging_goals if c == path[-1]), None)
+            if apple is not None:
+                if path[-1] != apple:
+                    path.append(apple)
+                step = (path[0][0] - head[0], path[0][1] - head[1])
+                if step != SNAKE_OPP.get(heading) and _snake_path_safe(body_seq, path, apple):
+                    return step
+    # 2) Direct approach to an apple.
+    direct = [(a, a) for a in apples if a not in blocked and a != head]
+    if direct:
+        path = _snake_find_path(head, direct, blocked)
+        if path:
+            step = (path[0][0] - head[0], path[0][1] - head[1])
+            if step != SNAKE_OPP.get(heading) and _snake_path_safe(body_seq, path, path[-1]):
+                return step
+    return None
+
+
+def _snake_choose_dir(
+    head: tuple[int, int],
+    heading: tuple[int, int],
+    apples: list[tuple[int, int]],
+    body_seq: list[tuple[int, int]],
+) -> tuple[int, int] | None:
+    """Long-snake policy:
+    1) take the first step of a shortest path to an apple whose full virtual traversal
+       still leaves the tail reachable (safe path);
+    2) otherwise follow a safe tail-preserving move that keeps an apple reachable if possible.
+    """
+    if not body_seq:
+        return None
+    length = len(body_seq)
+    body = set(body_seq)
+    tail = body_seq[0]
+    safe_step = _snake_safe_path_dir(head, heading, apples, body_seq)
+    if safe_step is not None:
+        return safe_step
+    blocked_after = set(body) - {tail}
+    dist = _snake_goal_dist(apples, blocked_after) if apples else {}
+    candidates: list[tuple[tuple[float, ...], tuple[int, int]]] = []
     for direction in SNAKE_DIRS:
         if direction == SNAKE_OPP.get(heading):
             continue
         nb = (head[0] + direction[0], head[1] + direction[1])
-        if nb[0] < 0 or nb[1] < 0 or nb[0] >= SNAKE_W or nb[1] >= SNAKE_H:
+        if not _snake_cell_inside(nb):
             continue
-        eat = nb in goals
+        eat = nb in apples
         if nb in body and not (nb == tail and not eat and length > 2):
             continue
         if eat:
             new_blocked = set(body) | {nb}
         else:
             new_blocked = (set(body) - {tail}) | {nb}
+        tail_dist = _snake_tail_distance(nb, new_blocked, tail)
+        tail_ok = tail_dist is not None
         area = _snake_flood_area(nb, new_blocked)
         apple_dist = dist.get(nb)
         border = nb[0] in (0, SNAKE_W - 1) or nb[1] in (0, SNAKE_H - 1)
-        safe = area >= max(8, min(length + 4, 30))
-        score = float(area)
-        if eat:
-            score += 5000
-        elif apple_dist is not None and safe:
-            score += 3000 - apple_dist * 20
-        if border:
-            score -= 400
-        candidates.append((score, direction, nb, eat, area, apple_dist, nb in body, safe))
+        # Fallback follows the tail (classic safe manoeuvre) so the body keeps
+        # uncoiling and any free pocket holding the apple eventually opens up.
+        rank = (
+            1.0 if tail_ok else 0.0,
+            1.0 if apple_dist is not None else 0.0,
+            1.0 if eat else 0.0,
+            float(area),
+            -20.0 if border else 0.0,
+        )
+        candidates.append((rank, direction))
     if not candidates:
-        return None, None
-    safe_candidates = [item for item in candidates if item[7]]
-    pick = max(safe_candidates or candidates, key=lambda item: item[0])
-    return pick[1], pick
+        return None
+    return max(candidates, key=lambda item: item[0])[1]
+
+def _snake_plan_mandatory(
+    base_head: tuple[int, int],
+    base_dir: tuple[int, int],
+    path: list[tuple[int, int]],
+    score: int,
+    apples: list[tuple[int, int]],
+) -> tuple[tuple[int, int], tuple[int, int]] | None:
+    """Google Snake buffers two directional inputs. After turning base_dir at base_head,
+    the snake enters h2 = base_head + base_dir. If going straight from h2 is illegal
+    (wall / body), return (turn_dir, h2) to pre-queue that next turn as well."""
+    h2 = (base_head[0] + base_dir[0], base_head[1] + base_dir[1])
+    if not _snake_cell_inside(h2):
+        return None
+    eaten2 = h2 in apples
+    length2 = 4 + score + (1 if eaten2 else 0)
+    path2 = list(path) + [h2]
+    while len(path2) < length2:
+        path2.insert(0, (path2[0][0] - base_dir[0], path2[0][1] - base_dir[1]))
+    body2 = set(path2[-length2:])
+    body2.add(h2)
+    tail2 = path2[-length2]
+    apples2 = [a for a in apples if a != h2]
+    nx2 = (h2[0] + base_dir[0], h2[1] + base_dir[1])
+    straight_bad = (not _snake_cell_inside(nx2)) or (
+        nx2 in body2 and not (nx2 == tail2 and nx2 not in apples2 and length2 > 2)
+    )
+    if not straight_bad:
+        return None
+    d2 = _snake_choose_dir(h2, base_dir, apples2, path2[-length2:])
+    if d2 and d2 != base_dir and d2 != SNAKE_OPP.get(base_dir):
+        return d2, h2
+    return None
+
+
+def _snake_resolve_pending(
+    ex: float,
+    ey: float,
+    heading: tuple[int, int],
+    nd: tuple[int, int],
+    turn_cell: tuple[int, int],
+    queued_dir: tuple[int, int] | None,
+    queued_for: tuple[int, int] | None,
+) -> dict[str, Any] | None:
+    """The eye is already past the expected corner (e.g. two real key calls blocked the
+    loop while the snake turned). Match the observed eye pose against the three possible
+    states: both active+queued turns done, active turn done, or key missed (still od)."""
+
+    def seg(hc: tuple[int, int], start: tuple[int, int], dirn: tuple[int, int], kmin: int) -> int | None:
+        dx = hc[0] - start[0]
+        dy = hc[1] - start[1]
+        k = dx * dirn[0] + dy * dirn[1]
+        if k < kmin or k > 4 or dx != dirn[0] * k or dy != dirn[1] * k:
+            return None
+        if dirn[0] != 0:
+            if hc[1] != start[1] or abs(ey - (hc[1] + 0.5)) > 0.45:
+                return None
+        else:
+            if hc[0] != start[0] or abs(ex - (hc[0] + 0.5)) > 0.45:
+                return None
+        return k
+
+    C = turn_cell
+    h2 = (C[0] + nd[0], C[1] + nd[1])
+    if queued_dir is not None and queued_for == h2:
+        hc = _snake_logical_cell(ex, ey, queued_dir)
+        k = seg(hc, h2, queued_dir, 0)
+        if k is not None:
+            return {
+                "mode": "queued",
+                "heading": queued_dir,
+                "append": [h2] + [(h2[0] + queued_dir[0] * i, h2[1] + queued_dir[1] * i) for i in range(1, k + 1)],
+                "arm_queued": False,
+            }
+    hc = _snake_logical_cell(ex, ey, nd)
+    k = seg(hc, C, nd, 1)
+    if k is not None:
+        return {
+            "mode": "exec",
+            "heading": nd,
+            "append": [(C[0] + nd[0] * i, C[1] + nd[1] * i) for i in range(1, k + 1)],
+            "arm_queued": bool(queued_dir is not None and queued_for == h2 and k == 1),
+        }
+    hc = _snake_logical_cell(ex, ey, heading)
+    k = seg(hc, C, heading, 1)
+    if k is not None:
+        return {
+            "mode": "ignored",
+            "heading": heading,
+            "append": [(C[0] + heading[0] * i, C[1] + heading[1] * i) for i in range(1, k + 1)],
+            "arm_queued": False,
+        }
+    return None
 
 
 def run_online_snake(page: Any, cursor: Cursor, base_url: str, out_dir: Path) -> dict[str, Any]:
@@ -1565,116 +1909,319 @@ def run_online_snake(page: Any, cursor: Cursor, base_url: str, out_dir: Path) ->
     click_selector(page, cursor, '[data-maki-play="1"]', "click Play on Google Snake")
     page.wait_for_timeout(280)
     cursor.key("right", "steer snake right")
-    page.wait_for_timeout(120)
-    target = 20
-    score = 0
-    in_menu = True
-    head: tuple[int, int] | None = None
-    pending_head: tuple[int, int] | None = None
-    pending_count = 0
+
+    target = SNAKE_TARGET
     heading = (1, 0)
+    pending: tuple[int, int] | None = None
+    turn_cell: tuple[int, int] | None = None
     last_sent: tuple[int, int] | None = None
+    queued_dir: tuple[int, int] | None = None
+    queued_for: tuple[int, int] | None = None
+    n_ref: float | None = None
+    path: list[tuple[int, int]] = []
+    head: tuple[int, int] | None = None
+    started_game = False
+    score = 0
     turns = 0
+    slips = 0
+    apples: list[tuple[int, int]] = []
+    hint: list[float] | None = None
     score_history: list[dict[str, Any]] = []
-    grid_error = ""
+    failure = ""
+    reached = False
+    snapshot_b64 = ""
+    reached_at = 0.0
+    events: list[str] = []
+    pending_since = 0.0
+    last_stuck_note = 0.0
     game_started_at = time.perf_counter()
-    deadline = game_started_at + 100.0
+    deadline = game_started_at + 360.0
+    poll_count = 0
+    eval_ms_sum = 0.0
+    eval_ms_max = 0.0
+    loop_ms_sum = 0.0
+    loop_ms_max = 0.0
+    last_loop_t = time.perf_counter()
     while time.perf_counter() < deadline:
-        res = page.evaluate(SNAKE_GRID_JS)
+        loop_t0 = time.perf_counter()
+        loop_dt_ms = (loop_t0 - last_loop_t) * 1000.0
+        if poll_count:
+            loop_ms_sum += loop_dt_ms
+            loop_ms_max = max(loop_ms_max, loop_dt_ms)
+        res = page.evaluate(SNAKE_EYE_JS, {"hint": hint, "snap_at": target})
+        eval_dt_ms = (time.perf_counter() - loop_t0) * 1000.0
+        eval_ms_sum += eval_dt_ms
+        eval_ms_max = max(eval_ms_max, eval_dt_ms)
+        poll_count += 1
+        last_loop_t = time.perf_counter()
         if not res or res.get("err"):
-            grid_error = str((res or {}).get("err") or "no grid result")
+            failure = str((res or {}).get("err") or "no snake vision result")
             break
-        heads, body, apples = _snake_parse(res)
+        ex, ey = res.get("ex"), res.get("ey")
+        if ex is not None and ey is not None:
+            hint = [float(ex), float(ey)]
         in_menu = bool(res.get("menu"))
         new_score = int(res.get("score") or 0)
-        if new_score > score:
+        apples = [(int(a[0]), int(a[1])) for a in (res.get("apples") or [])]
+        if res.get("snapshot"):
+            snapshot_b64 = str(res["snapshot"])
+        if not started_game:
+            if in_menu or ex is None or ey is None:
+                time.sleep(0.004)
+                continue
+            started_game = True
+            head = _snake_logical_cell(float(ex), float(ey), heading)
+            if not _snake_cell_inside(head):
+                failure = f"initial head off board: {head}"
+                break
+            path = [(head[0] - 3 * heading[0] + i * heading[0], head[1] - 3 * heading[1] + i * heading[1]) for i in range(4)]
+            events.append(f"init head={head} ex={float(ex):.2f} ey={float(ey):.2f}")
+        if new_score != score:
             score = new_score
             score_history.append({
                 "apples": score,
                 "t": round(time.perf_counter() - game_started_at, 2),
-                "length": len(body),
+                "length": len(path),
             })
-            print(f"[online-snake] apples {score}/{target} · len={len(body)} · t={time.perf_counter() - game_started_at:.1f}s", flush=True)
-        if score >= target:
-            break
+            print(f"[online-snake] apples {score}/{target} · len={len(path)} · t={time.perf_counter() - game_started_at:.1f}s", flush=True)
+            if score >= target and not in_menu:
+                reached = True
+                reached_at = time.perf_counter() - started
+                break
         if in_menu:
+            failure = f"menu at score {score} head={head} heading={heading} pending={pending} turn_cell={turn_cell} n_ref={n_ref} queued={queued_dir}@{queued_for}"
+            events.append(f"DEAD score={score} ex={float(ex) if ex is not None else None} ey={float(ey) if ey is not None else None} head={head} hd={heading} pending={pending} tc={turn_cell} q={queued_dir}@{queued_for}")
             break
-        if not heads:
-            time.sleep(0.003)
-            continue
-        new_head = heads[0]
-        if head is None:
-            head = new_head
-        elif new_head != head:
-            # Require two consecutive reads of the same new cell before committing
-            # the move; eye-centroid cell classification can flicker to a
-            # neighbouring cell for one frame and would otherwise trigger bogus turns.
-            if new_head == pending_head:
-                pending_count += 1
-            else:
-                pending_head = new_head
-                pending_count = 1
-            if pending_count < 1:
-                time.sleep(0.002)
-                continue
-            pending_head = None
-            pending_count = 0
-            delta = (new_head[0] - head[0], new_head[1] - head[1])
-            manhattan = abs(delta[0]) + abs(delta[1])
-            if manhattan == 1:
-                heading = delta
-                last_sent = None
-                head = new_head
-            elif (delta[0] == 0 or delta[1] == 0) and 2 <= manhattan <= 3:
-                heading = (
-                    0 if delta[0] == 0 else (1 if delta[0] > 0 else -1),
-                    0 if delta[1] == 0 else (1 if delta[1] > 0 else -1),
-                )
-                last_sent = None
-                head = new_head
-            else:
-                time.sleep(0.002)
-                continue
-        else:
-            pending_head = None
-            pending_count = 0
-        if head not in body or not apples:
+        if ex is None or ey is None:
             time.sleep(0.002)
             continue
-        desired, _info = _snake_choose_dir(head, heading, apples, body)
-        if desired and desired != heading and desired != last_sent and desired != SNAKE_OPP.get(heading):
+        ex = float(ex)
+        ey = float(ey)
+        if pending is not None and turn_cell is not None:
+            nd = pending
+            od = heading
+            cx = turn_cell[0] + 0.5
+            cy = turn_cell[1] + 0.5
+            od_rem = (cx - ex) * od[0] + (cy - ey) * od[1]
+            if n_ref is None and od_rem <= 0.45:
+                n_ref = ex * nd[0] + ey * nd[1]
+            nd_move = (ex * nd[0] + ey * nd[1] - n_ref) if n_ref is not None else -9.0
+            nowp = time.perf_counter()
+            if pending_since and nowp - pending_since > 1.5 and nowp - last_stuck_note > 1.0:
+                last_stuck_note = nowp
+                events.append(f"STUCK pend={pending} tc={turn_cell} head={head} hd={heading} ex={ex:.2f} ey={ey:.2f} od_rem={od_rem:.2f} n_ref={n_ref} nd_move={nd_move:.2f}")
+            if n_ref is not None and nd_move >= 0.12 and od_rem <= 0.70:
+                heading = nd
+                pending = None
+                last_sent = None
+                n_ref = None
+                tc = _snake_logical_cell(ex, ey, heading)
+                adv = (tc[0] - head[0]) * nd[0] + (tc[1] - head[1]) * nd[1]
+                if adv <= 0:
+                    tc = (head[0] + nd[0], head[1] + nd[1])
+                    adv = 1
+                for _ in range(min(adv, 4)):
+                    head = (head[0] + nd[0], head[1] + nd[1])
+                    path.append(head)
+                events.append(f"exec {nd} tc={turn_cell} -> head={head} ex={ex:.2f} ey={ey:.2f} nd_move={nd_move:.2f}")
+                turn_cell = None
+                if queued_dir is not None and head == queued_for:
+                    pending = queued_dir
+                    turn_cell = queued_for
+                    last_sent = queued_dir
+                    n_ref = None
+                    pending_since = time.perf_counter()
+                    qd, qf = queued_dir, queued_for
+                    queued_dir = None
+                    queued_for = None
+                    events.append(f"arm {qd} at {qf}")
+                    nxt = _snake_plan_mandatory(qf, qd, path, score, apples)
+                    if nxt:
+                        cursor.key(SNAKE_KEYS[nxt[0]], f"snake queue {SNAKE_KEYS[nxt[0]]} at {nxt[1]} (apples {score})")
+                        queued_dir = nxt[0]
+                        queued_for = nxt[1]
+                        turns += 1
+                        events.append(f"queue {nxt[0]} at {nxt[1]}")
+            elif od_rem < -0.30:
+                resolved = _snake_resolve_pending(ex, ey, heading, nd, turn_cell, queued_dir, queued_for)
+                if resolved is not None:
+                    mode = resolved["mode"]
+                    heading = resolved["heading"]
+                    pending = None
+                    last_sent = None
+                    n_ref = None
+                    turn_cell = None
+                    arm = bool(resolved.get("arm_queued"))
+                    for cell in resolved["append"]:
+                        head = cell
+                        path.append(cell)
+                    if mode == "queued":
+                        events.append(f"resolve queued {heading} -> head={head} ex={ex:.2f} ey={ey:.2f}")
+                        queued_dir = None
+                        queued_for = None
+                    elif mode == "exec":
+                        events.append(f"resolve exec {heading} -> head={head} ex={ex:.2f} ey={ey:.2f} arm={arm}")
+                        if arm:
+                            pending = queued_dir
+                            turn_cell = queued_for
+                            last_sent = queued_dir
+                            n_ref = None
+                            pending_since = time.perf_counter()
+                            last_stuck_note = 0.0
+                            events.append(f"arm {queued_dir} at {queued_for}")
+                        queued_dir = None
+                        queued_for = None
+                    else:
+                        events.append(f"resolve ignored head={head} ex={ex:.2f} ey={ey:.2f}")
+                        queued_dir = None
+                        queued_for = None
+                elif od_rem < -0.55:
+                    slips += 1
+                    nxt = (turn_cell[0] + od[0], turn_cell[1] + od[1])
+                    events.append(f"slip {nd} tc={turn_cell} -> {nxt} ex={ex:.2f} ey={ey:.2f} od_rem={od_rem:.2f} n_ref={n_ref}")
+                    head = nxt
+                    path.append(head)
+                    turn_cell = nxt
+            if pending is not None:
+                time.sleep(0.001)
+                continue
+        else:
+            tc = _snake_logical_cell(ex, ey, heading)
+            if tc != head:
+                fwd = (tc[0] - head[0]) * heading[0] + (tc[1] - head[1]) * heading[1]
+                if fwd > 0:
+                    for _ in range(min(fwd, 4)):
+                        head = (head[0] + heading[0], head[1] + heading[1])
+                        path.append(head)
+                elif fwd <= 0:
+                    time.sleep(0.001)
+                    continue
+        if not _snake_cell_inside(head):
+            failure = f"left board at {head}"
+            break
+        if score >= target:
+            reached = True
+            reached_at = time.perf_counter() - started
+            break
+        length = 4 + score
+        while len(path) < length:
+            path.insert(0, (path[0][0] - heading[0], path[0][1] - heading[1]))
+        apples_here = [a for a in apples if a != head]
+        if head in apples:
+            nb = (head[0] + heading[0], head[1] + heading[1])
+            if _snake_cell_inside(nb):
+                desired = heading
+            else:
+                desired = _snake_choose_dir(head, heading, apples_here, path[-length:])
+        elif apples_here:
+            desired = _snake_choose_dir(head, heading, apples_here, path[-length:])
+        else:
+            desired = None
+        cx = head[0] + 0.5
+        cy = head[1] + 0.5
+        d_to_center = (cx - ex) * heading[0] + (cy - ey) * heading[1]
+        next_straight = (head[0] + heading[0], head[1] + heading[1])
+        wall_ahead = not _snake_cell_inside(next_straight)
+        send_limit = SNAKE_BORDER_SEND_D if wall_ahead else SNAKE_SEND_D
+        fire = False
+        if (
+            desired
+            and desired != heading
+            and desired != last_sent
+            and desired != SNAKE_OPP.get(heading)
+            and pending is None
+        ):
+            if wall_ahead and d_to_center > 0.58:
+                # Border wall turn: valid window is narrow (~0.32-0.50 cells before the cell
+                # centre). Sleep off the first part of the approach (less page.evaluate churn),
+                # then resume tight polling around d=0.49 and fire inside the window.
+                target_t = time.perf_counter() + max(0.0, (d_to_center - 0.58) / SNAKE_EYE_SPEED)
+                while True:
+                    rem = target_t - time.perf_counter()
+                    if rem <= 0.002:
+                        break
+                    time.sleep(min(rem - 0.0015, 0.01))
+                while time.perf_counter() < target_t:
+                    pass
+                time.sleep(0.001)
+                continue
+            if -0.05 <= d_to_center <= send_limit:
+                fire = True
+        if fire:
             cursor.key(SNAKE_KEYS[desired], f"snake turn {SNAKE_KEYS[desired]} at {head} (apples {score})")
+            pending = desired
+            turn_cell = head
             last_sent = desired
+            n_ref = None
+            pending_since = time.perf_counter()
+            last_stuck_note = 0.0
             turns += 1
-        time.sleep(0.002)
-    final = page.evaluate(SNAKE_GRID_JS) or {}
-    final_score = int(final.get("score") or score)
-    final_menu = bool(final.get("menu"))
-    page.screenshot(path=str(out_dir / "online-snake-result.png"))
+            events.append(f"turn {desired} at {head} ex={ex:.2f} ey={ey:.2f} d={d_to_center:.2f} apples={apples}")
+            nxt = _snake_plan_mandatory(head, desired, path, score, apples)
+            if nxt:
+                cursor.key(SNAKE_KEYS[nxt[0]], f"snake queue {SNAKE_KEYS[nxt[0]]} at {nxt[1]} (apples {score})")
+                queued_dir = nxt[0]
+                queued_for = nxt[1]
+                turns += 1
+                events.append(f"queue {nxt[0]} at {nxt[1]}")
+            time.sleep(0.001)
+            continue
+        time.sleep(0.001)
+    else:
+        failure = f"timeout at score {score}"
+
+    result_png = out_dir / "online-snake-result.png"
+    if snapshot_b64.startswith("data:image/png;base64,"):
+        result_png.write_bytes(base64.b64decode(snapshot_b64.split(",", 1)[1]))
+    else:
+        page.screenshot(path=str(result_png))
+    try:
+        page.screenshot(path=str(out_dir / "online-snake-result-page.png"))
+    except Exception:
+        pass
     full = out_dir / "online-snake-result-screen.png"
     subprocess.run(["/usr/sbin/screencapture", "-x", str(full)], check=False)
-    passed = (not grid_error) and final_score >= target and not final_menu
+    final: dict[str, Any] = {}
+    try:
+        final = page.evaluate("() => ({score: (()=>{const e=document.querySelector('.HIonyd'); return e?(parseInt(e.innerText.trim(),10)||0):0;})(), menu: /\\bPlay\\b/.test(document.body.innerText||'')})")
+    except Exception:
+        pass
+    final_score = int(final.get("score") or score)
+    final_menu = bool(final.get("menu")) if final else not reached
+    passed = reached and score >= target and bool(score_history) and score_history[-1]["apples"] >= target
     return _finish_report(
         "online-snake",
         passed=passed,
         started=started,
         cursor=cursor,
         out_dir=out_dir,
-        screenshot=out_dir / "online-snake-result.png",
+        screenshot=result_png,
         full_screen=full,
         query="google snake",
         picked_title=chosen["title"],
         picked_cite=chosen["cite"],
         landed_url=page.url[:160],
-        score=final_score,
+        score=final_score if final_score >= score else score,
+        reached_score=score,
         target=target,
         in_menu=final_menu,
+        reached_alive=reached,
+        reached_at_s=round(reached_at, 2),
         turns_sent=turns,
+        slips=slips,
         score_history=score_history,
-        grid_error=grid_error,
+        failure=failure,
+        polls=poll_count,
+        avg_eval_ms=round(eval_ms_sum / max(poll_count, 1), 2),
+        max_eval_ms=round(eval_ms_max, 1),
+        avg_loop_ms=round(loop_ms_sum / max(poll_count - 1, 1), 2),
+        max_loop_ms=round(loop_ms_max, 1),
+        events=events[-140:],
         dismissed=dismissed,
         result_titles=[item["title"] for item in results[:5]],
     )
+
+
 
 
 def run_online_run3(page: Any, cursor: Cursor, base_url: str, out_dir: Path) -> dict[str, Any]:
