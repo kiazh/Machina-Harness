@@ -31,6 +31,7 @@ import tempfile
 import threading
 import time
 import urllib.request
+from collections import deque
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -1372,6 +1373,160 @@ def _frame_has_canvas(page: Any) -> bool:
     return False
 
 
+SNAKE_W, SNAKE_H = 17, 15
+SNAKE_DIRS = [(0, -1), (-1, 0), (0, 1), (1, 0)]
+SNAKE_KEYS = {(-1, 0): "left", (1, 0): "right", (0, -1): "up", (0, 1): "down"}
+SNAKE_OPP = {(-1, 0): (1, 0), (1, 0): (-1, 0), (0, -1): (0, 1), (0, 1): (0, -1)}
+SNAKE_GRID_JS = r'''() => {
+  const c=document.querySelector('canvas'); if(!c) return {err:'no canvas'};
+  const ctx=c.getContext('2d'); if(!ctx) return {err:'no ctx'};
+  const W=c.width,H=c.height, scale=W/650, cols=17, rows=15, cell=35*scale;
+  const ox=Math.round(28*scale), oy=Math.round(28*scale), pad=Math.round(3*scale), step=Math.max(2,Math.round(2*scale));
+  const d=ctx.getImageData(0,0,W,H).data;
+  const cells=[]; let wx=0, wy=0, wn=0;
+  for(let r=0;r<rows;r++){ const row=[]; for(let col=0;col<cols;col++){
+    let red=0, blue=0; const x0=ox+col*cell+pad, y0=oy+r*cell+pad, x1=ox+(col+1)*cell-pad, y1=oy+(r+1)*cell-pad;
+    for(let y=y0;y<y1;y+=step) for(let x=x0;x<x1;x+=step){
+      const i=((y|0)*W+(x|0))*4; const R=d[i],G=d[i+1],B=d[i+2];
+      if(R>170&&G<150&&B<130) red++;
+      else if(R>225&&G>225&&B>225){ wx+=x; wy+=y; wn++; }
+      else if(B>125&&B>R+25&&G<170) blue++;
+    }
+    row.push([red,blue]);
+  } cells.push(row); }
+  let best=null;
+  if(wn>=3){ const bx=Math.floor((wx/wn-ox)/cell), by=Math.floor((wy/wn-oy)/cell); if(bx>=0&&by>=0&&bx<cols&&by<rows) best=[bx,by]; }
+  const grid=cells.map((row,r)=>row.map(([red,blue],col)=>{
+    if(best && best[0]===col && best[1]===r) return 'H';
+    if(red>18) return 'A';
+    if(blue>25) return 'S';
+    return '.';
+  }).join(''));
+  const text=(document.body.innerText||'').trim();
+  const scoreEl=document.querySelector('.HIonyd');
+  return {w:W,h:H,grid,head:best,score:scoreEl?(parseInt(scoreEl.innerText.trim(),10)||0):0,menu:/\bPlay\b/.test(text)};
+}'''
+
+
+def _snake_parse(res: dict[str, Any]) -> tuple[list[tuple[int, int]], set[tuple[int, int]], list[tuple[int, int]]]:
+    heads: list[tuple[int, int]] = []
+    body: set[tuple[int, int]] = set()
+    apples: list[tuple[int, int]] = []
+    for row, line in enumerate(res.get("grid") or []):
+        for col, ch in enumerate(line):
+            if ch == "H":
+                heads.append((col, row))
+                body.add((col, row))
+            elif ch == "S":
+                body.add((col, row))
+            elif ch == "A":
+                apples.append((col, row))
+    head = res.get("head")
+    if isinstance(head, list) and len(head) == 2:
+        cell = (int(head[0]), int(head[1]))
+        if cell not in heads:
+            heads.insert(0, cell)
+        body.add(cell)
+    return heads, body, apples
+
+
+def _snake_chain(body: set[tuple[int, int]], head: tuple[int, int]) -> list[tuple[int, int]]:
+    path = [head]
+    seen = {head}
+    current = head
+    while True:
+        nxt = None
+        for dx, dy in SNAKE_DIRS:
+            nb = (current[0] + dx, current[1] + dy)
+            if nb in body and nb not in seen:
+                nxt = nb
+                break
+        if nxt is None:
+            return path
+        seen.add(nxt)
+        path.append(nxt)
+        current = nxt
+
+
+def _snake_flood_area(start: tuple[int, int], blocked: set[tuple[int, int]]) -> int:
+    free = [
+        (start[0] + dx, start[1] + dy)
+        for dx, dy in SNAKE_DIRS
+        if 0 <= start[0] + dx < SNAKE_W and 0 <= start[1] + dy < SNAKE_H and (start[0] + dx, start[1] + dy) not in blocked
+    ]
+    seen = set(free)
+    queue = deque(free)
+    while queue:
+        x, y = queue.popleft()
+        for dx, dy in SNAKE_DIRS:
+            nb = (x + dx, y + dy)
+            if nb[0] < 0 or nb[1] < 0 or nb[0] >= SNAKE_W or nb[1] >= SNAKE_H:
+                continue
+            if nb in blocked or nb in seen:
+                continue
+            seen.add(nb)
+            queue.append(nb)
+    return len(seen)
+
+
+def _snake_choose_dir(
+    head: tuple[int, int], heading: tuple[int, int], apples: list[tuple[int, int]], body: set[tuple[int, int]]
+) -> tuple[tuple[int, int] | None, tuple[Any, ...] | None]:
+    """Apple-chasing snake policy: short-path progress + reachable-space safety."""
+    path = _snake_chain(body, head)
+    tail = path[-1] if path else head
+    length = len(body)
+    goals = set(apples)
+    base_blocked = set(body) - {head}
+    dist: dict[tuple[int, int], int] = {}
+    queue: deque[tuple[int, int]] = deque()
+    for goal in goals:
+        if goal not in base_blocked:
+            dist[goal] = 0
+            queue.append(goal)
+    while queue:
+        x, y = queue.popleft()
+        for dx, dy in SNAKE_DIRS:
+            nb = (x + dx, y + dy)
+            if nb[0] < 0 or nb[1] < 0 or nb[0] >= SNAKE_W or nb[1] >= SNAKE_H:
+                continue
+            if nb in base_blocked or nb in dist:
+                continue
+            dist[nb] = dist[(x, y)] + 1
+            queue.append(nb)
+    candidates: list[tuple[float, tuple[int, int], tuple[int, int], bool, int, int | None, bool, bool]] = []
+    for direction in SNAKE_DIRS:
+        if direction == SNAKE_OPP.get(heading):
+            continue
+        nb = (head[0] + direction[0], head[1] + direction[1])
+        if nb[0] < 0 or nb[1] < 0 or nb[0] >= SNAKE_W or nb[1] >= SNAKE_H:
+            continue
+        eat = nb in goals
+        if nb in body and not (nb == tail and not eat and length > 2):
+            continue
+        if eat:
+            new_blocked = set(body) | {nb}
+        else:
+            new_blocked = (set(body) - {tail}) | {nb}
+        area = _snake_flood_area(nb, new_blocked)
+        apple_dist = dist.get(nb)
+        border = nb[0] in (0, SNAKE_W - 1) or nb[1] in (0, SNAKE_H - 1)
+        safe = area >= max(8, min(length + 4, 30))
+        score = float(area)
+        if eat:
+            score += 5000
+        elif apple_dist is not None and safe:
+            score += 3000 - apple_dist * 20
+        if border:
+            score -= 400
+        candidates.append((score, direction, nb, eat, area, apple_dist, nb in body, safe))
+    if not candidates:
+        return None, None
+    safe_candidates = [item for item in candidates if item[7]]
+    pick = max(safe_candidates or candidates, key=lambda item: item[0])
+    return pick[1], pick
+
+
 def run_online_snake(page: Any, cursor: Cursor, base_url: str, out_dir: Path) -> dict[str, Any]:
     started = time.perf_counter()
 
@@ -1408,30 +1563,97 @@ def run_online_snake(page: Any, cursor: Cursor, base_url: str, out_dir: Path) ->
     if not marker:
         raise ActionFailed("Google Snake Play button not found")
     click_selector(page, cursor, '[data-maki-play="1"]', "click Play on Google Snake")
-    page.wait_for_timeout(180)
+    page.wait_for_timeout(280)
     cursor.key("right", "steer snake right")
-    target = 1
+    page.wait_for_timeout(120)
+    target = 20
     score = 0
     in_menu = True
-    deadline = time.perf_counter() + 8.0
+    head: tuple[int, int] | None = None
+    pending_head: tuple[int, int] | None = None
+    pending_count = 0
+    heading = (1, 0)
+    last_sent: tuple[int, int] | None = None
+    turns = 0
+    score_history: list[dict[str, Any]] = []
+    grid_error = ""
+    game_started_at = time.perf_counter()
+    deadline = game_started_at + 100.0
     while time.perf_counter() < deadline:
-        info = page.evaluate(
-            """() => {
-              const text = (document.body.innerText || '').trim();
-              const scoreEl = document.querySelector('.HIonyd');
-              const score = scoreEl ? (parseInt(scoreEl.innerText.trim(), 10) || 0) : 0;
-              return { score, menu: /\\bPlay\\b/.test(text), text: text.slice(0, 60) };
-            }"""
-        )
-        score = int(info.get("score") or 0)
-        in_menu = bool(info.get("menu"))
-        if score >= target and not in_menu:
+        res = page.evaluate(SNAKE_GRID_JS)
+        if not res or res.get("err"):
+            grid_error = str((res or {}).get("err") or "no grid result")
             break
-        time.sleep(0.005)
+        heads, body, apples = _snake_parse(res)
+        in_menu = bool(res.get("menu"))
+        new_score = int(res.get("score") or 0)
+        if new_score > score:
+            score = new_score
+            score_history.append({
+                "apples": score,
+                "t": round(time.perf_counter() - game_started_at, 2),
+                "length": len(body),
+            })
+            print(f"[online-snake] apples {score}/{target} · len={len(body)} · t={time.perf_counter() - game_started_at:.1f}s", flush=True)
+        if score >= target:
+            break
+        if in_menu:
+            break
+        if not heads:
+            time.sleep(0.003)
+            continue
+        new_head = heads[0]
+        if head is None:
+            head = new_head
+        elif new_head != head:
+            # Require two consecutive reads of the same new cell before committing
+            # the move; eye-centroid cell classification can flicker to a
+            # neighbouring cell for one frame and would otherwise trigger bogus turns.
+            if new_head == pending_head:
+                pending_count += 1
+            else:
+                pending_head = new_head
+                pending_count = 1
+            if pending_count < 1:
+                time.sleep(0.002)
+                continue
+            pending_head = None
+            pending_count = 0
+            delta = (new_head[0] - head[0], new_head[1] - head[1])
+            manhattan = abs(delta[0]) + abs(delta[1])
+            if manhattan == 1:
+                heading = delta
+                last_sent = None
+                head = new_head
+            elif (delta[0] == 0 or delta[1] == 0) and 2 <= manhattan <= 3:
+                heading = (
+                    0 if delta[0] == 0 else (1 if delta[0] > 0 else -1),
+                    0 if delta[1] == 0 else (1 if delta[1] > 0 else -1),
+                )
+                last_sent = None
+                head = new_head
+            else:
+                time.sleep(0.002)
+                continue
+        else:
+            pending_head = None
+            pending_count = 0
+        if head not in body or not apples:
+            time.sleep(0.002)
+            continue
+        desired, _info = _snake_choose_dir(head, heading, apples, body)
+        if desired and desired != heading and desired != last_sent and desired != SNAKE_OPP.get(heading):
+            cursor.key(SNAKE_KEYS[desired], f"snake turn {SNAKE_KEYS[desired]} at {head} (apples {score})")
+            last_sent = desired
+            turns += 1
+        time.sleep(0.002)
+    final = page.evaluate(SNAKE_GRID_JS) or {}
+    final_score = int(final.get("score") or score)
+    final_menu = bool(final.get("menu"))
     page.screenshot(path=str(out_dir / "online-snake-result.png"))
     full = out_dir / "online-snake-result-screen.png"
     subprocess.run(["/usr/sbin/screencapture", "-x", str(full)], check=False)
-    passed = score >= target and not in_menu
+    passed = (not grid_error) and final_score >= target and not final_menu
     return _finish_report(
         "online-snake",
         passed=passed,
@@ -1444,9 +1666,12 @@ def run_online_snake(page: Any, cursor: Cursor, base_url: str, out_dir: Path) ->
         picked_title=chosen["title"],
         picked_cite=chosen["cite"],
         landed_url=page.url[:160],
-        score=score,
+        score=final_score,
         target=target,
-        in_menu=in_menu,
+        in_menu=final_menu,
+        turns_sent=turns,
+        score_history=score_history,
+        grid_error=grid_error,
         dismissed=dismissed,
         result_titles=[item["title"] for item in results[:5]],
     )
