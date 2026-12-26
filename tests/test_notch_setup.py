@@ -1,10 +1,9 @@
-"""The normal Setup path installs and verifies the native companion."""
+"""The normal Setup path installs and verifies the Maki desktop app."""
 
 from __future__ import annotations
 
 import plistlib
 import subprocess
-import sys
 from pathlib import Path
 from unittest.mock import Mock
 
@@ -14,237 +13,113 @@ from typer.testing import CliRunner
 
 from machina.resident import setup as desktop
 
-STABLE_REQUIREMENT = (
-    'designated => identifier "com.machina.notch" and certificate root = '
-    'H"abcdef0123456789abcdef0123456789abcdef01"'
-)
+
+def _ok(*args, **kwargs):
+    return subprocess.CompletedProcess(args if args else [""], 0, "", "")
 
 
-def _candidate(app: Path, content: str, **info) -> None:
-    (app / desktop.EXECUTABLE).parent.mkdir(parents=True)
-    (app / desktop.EXECUTABLE).write_text(content, encoding="utf-8")
-    (app / desktop.PLIST).write_bytes(
-        plistlib.dumps({"CFBundleIdentifier": desktop.APP_ID, **info})
-    )
+def _maki_source(tmp_path: Path) -> Path:
+    source = tmp_path / "maki"
+    native = source / "native" / "macos"
+    native.mkdir(parents=True)
+    (native / "MakiInput.swift").write_text("// input", encoding="utf-8")
+    (native / "MakiVoice.swift").write_text("// voice", encoding="utf-8")
+    (source / "assets").mkdir()
+    (source / "assets" / "trayTemplate.png").write_bytes(b"png")
+    (source / "Cargo.toml").write_text('[package]\nname = "maki"\n', encoding="utf-8")
+    binary = tmp_path / "maki-bin"
+    binary.write_text("#!/bin/sh\n", encoding="utf-8")
+    binary.chmod(0o755)
+    return source
 
 
 @pytest.fixture
 def installation(tmp_path, monkeypatch):
-    source = Path(__file__).resolve().parents[1] / "notch"
+    source = _maki_source(tmp_path)
+    binary = tmp_path / "maki-bin"
     home = tmp_path / "machina home"
     target = tmp_path / "Applications" / desktop.APP_NAME
     env_file = tmp_path / ".env"
     monkeypatch.setenv("MACHINA_NOTCH_TOKEN_FILE", str(home / "notch.token"))
-    # These tests exercise the macOS provisioning state machine on every CI
-    # host; the real host-OS gate is covered by the portability suite.
     monkeypatch.setattr(desktop, "supported", lambda: True)
-    monkeypatch.setattr("machina.core.config.config.get", lambda _key: str(home))
-    monkeypatch.setattr(desktop, "_wait_for_swift", Mock())
-    monkeypatch.setattr(desktop, "_ensure_signing_identity", Mock(return_value="FIXTURE-IDENTITY"))
-    monkeypatch.setattr(desktop, "_retire_source_build", Mock())
-    return source, home, target, env_file
+    monkeypatch.setattr(desktop, "_command", _ok)
+    monkeypatch.setattr(desktop, "_ensure_gateway", Mock())
+    monkeypatch.setattr(desktop, "_retire_legacy", Mock())
+    monkeypatch.setattr(desktop, "_maki_binary", Mock(return_value=binary))
+    opened = []
+    monkeypatch.setattr(desktop, "_open", lambda app: opened.append(app))
+    return source, home, target, env_file, opened
 
 
-def test_setup_builds_once_and_reuses_installed_app(installation, monkeypatch):
-    source, home, target, env_file = installation
-    events = []
-    running = False
-
-    def build(args, *, cwd, env, stdout, stderr, check, timeout):
-        assert args[0] == "/bin/bash"
-        assert cwd.parent == target.parent
-        assert (cwd / "Package.swift").is_file()
-        assert env["MACHINA_NOTCH_SETUP_TOKEN"] == str(home / "notch.token")
-        assert env["MACHINA_NOTCH_SETUP_ENV"] == str(env_file)
-        assert env["MACHINA_NOTCH_SIGN_IDENTITY"] == "FIXTURE-IDENTITY"
-        _candidate(
-            cwd / "build" / desktop.APP_NAME,
-            "new release",
-            MachinaHome=env["MACHINA_NOTCH_SETUP_HOME"],
-            MachinaEnvFile=env["MACHINA_NOTCH_SETUP_ENV"],
-            MachinaTokenFile=env["MACHINA_NOTCH_SETUP_TOKEN"],
-            MachinaLauncher=env["MACHINA_NOTCH_SETUP_LAUNCHER"],
-        )
-        events.append("compiled")
-        return subprocess.CompletedProcess(args, 0)
-
-    def command(*args, timeout=10):
-        nonlocal running
-        out = ""
-        if args[0] == "/usr/bin/codesign":
-            if "-dr" in args:
-                out = STABLE_REQUIREMENT
-            else:
-                events.append("signed bundle verified")
-        elif args[0] == "/usr/bin/open":
-            assert args[-1] == str(target)
-            events.append("opened")
-            running = True
-        elif args[0] == "/bin/ps" and running:
-            out = str(target / desktop.EXECUTABLE) + "\n"
-        return subprocess.CompletedProcess(args, 0, stdout=out)
-
-    monkeypatch.setattr(
-        desktop, "_ensure_gateway", lambda token: events.append("resident verified")
-    )
-    monkeypatch.setattr(desktop, "_command", command)
-    monkeypatch.setattr(desktop.subprocess, "run", build)
-    assert (
-        desktop.setup_desktop(env_file, allow_consent=True, source=source, destination=target)
-        == target
-    )
-    assert events == [
-        "resident verified",
-        "compiled",
-        "signed bundle verified",
-        "opened",
-        "resident verified",
-    ]
-    assert (target / desktop.EXECUTABLE).read_text() == "new release"
-    assert (target / desktop.PLIST).is_file()
-    assert list((home / "logs").glob("notch-setup-*.log"))
-    installed = (target / desktop.EXECUTABLE).stat().st_ino
+def test_setup_installs_maki_app_once_and_reuses_it(installation):
+    source, _home, target, env_file, opened = installation
+    app = desktop.setup_desktop(env_file, allow_consent=False, source=source, destination=target)
+    assert app == target
+    assert (target / desktop.EXECUTABLE).is_file()
+    assert (target / "Contents" / "Resources" / "native" / "macos" / "MakiInput.swift").is_file()
+    info = plistlib.loads((target / desktop.PLIST).read_bytes())
+    assert info["CFBundleIdentifier"] == desktop.APP_ID
+    assert info["CFBundleExecutable"] == "maki"
+    assert opened == [target]
+    # Same-version complete app is reused without re-composing.
+    (target / desktop.EXECUTABLE).write_text("kept", encoding="utf-8")
     desktop.setup_desktop(env_file, allow_consent=False, source=source, destination=target)
-    assert events.count("compiled") == 1
-    assert events.count("opened") == 1
-    assert (target / desktop.EXECUTABLE).stat().st_ino == installed
-    desktop._ensure_signing_identity.assert_called_once_with(source)
+    assert (target / desktop.EXECUTABLE).read_text(encoding="utf-8") == "kept"
+    assert opened == [target, target]
 
 
-def test_ad_hoc_install_is_rebuilt_with_a_certificate_requirement(installation, monkeypatch):
-    source, home, target, env_file = installation
-    from machina.resident.token import notch_token_path
-
-    _candidate(
-        target,
-        "old ad hoc",
-        MachinaHome=str(home),
-        MachinaEnvFile=str(env_file),
-        MachinaTokenFile=str(notch_token_path()),
-        MachinaLauncher=str(Path(sys.executable).parent / "machina"),
-    )
-    events = []
-    running = False
-
-    def build(args, *, cwd, env, stdout, stderr, check, timeout):
-        _candidate(
-            cwd / "build" / desktop.APP_NAME,
-            "new release",
-            MachinaHome=env["MACHINA_NOTCH_SETUP_HOME"],
-            MachinaEnvFile=env["MACHINA_NOTCH_SETUP_ENV"],
-            MachinaTokenFile=env["MACHINA_NOTCH_SETUP_TOKEN"],
-            MachinaLauncher=env["MACHINA_NOTCH_SETUP_LAUNCHER"],
-        )
-        events.append("compiled")
-        return subprocess.CompletedProcess(args, 0)
-
-    def command(*args, timeout=10):
-        nonlocal running
-        out = ""
-        if args[0] == "/usr/bin/codesign" and "-dr" in args:
-            ad_hoc = Path(args[-1]) == target and (
-                (target / desktop.EXECUTABLE).read_text() == "old ad hoc"
-            )
-            out = (
-                'designated => cdhash H"1111111111111111111111111111111111111111"'
-                if ad_hoc
-                else STABLE_REQUIREMENT
-            )
-        elif args[0] == "/usr/bin/open":
-            events.append("opened")
-            running = True
-        elif args[0] == "/bin/ps" and running:
-            out = str(target / desktop.EXECUTABLE) + "\n"
-        return subprocess.CompletedProcess(args, 0, stdout=out)
-
-    monkeypatch.setattr(desktop, "_ensure_gateway", Mock())
-    monkeypatch.setattr(desktop, "_command", command)
-    monkeypatch.setattr(desktop.subprocess, "run", build)
-    desktop.setup_desktop(env_file, allow_consent=True, source=source, destination=target)
-    assert events.count("compiled") == 1
-    assert (target / desktop.EXECUTABLE).read_text() == "new release"
-
-    desktop.setup_desktop(env_file, allow_consent=False, source=source, destination=target)
-    assert events.count("compiled") == 1
-    assert events.count("opened") == 1
-
-
-def test_setup_restores_previous_bundle_if_new_app_does_not_launch(installation, monkeypatch):
-    source, _home, target, env_file = installation
-    _candidate(target, "previous release", MachinaHome="/old/install")
-    monkeypatch.setattr(desktop, "_ensure_gateway", Mock())
-
-    def command(*args, **_kwargs):
-        requirement = STABLE_REQUIREMENT if args[:3] == ("/usr/bin/codesign", "-dr", "-") else ""
-        return subprocess.CompletedProcess(args, 0, stdout=requirement)
-
-    monkeypatch.setattr(desktop, "_command", command)
-
-    def build(*_args, cwd, **_kwargs):
-        _candidate(cwd / "build" / desktop.APP_NAME, "replacement")
-        return subprocess.CompletedProcess([], 0)
-
-    monkeypatch.setattr(desktop.subprocess, "run", build)
-    monkeypatch.setattr(
-        desktop, "_open", Mock(side_effect=desktop.DesktopSetupError("Launch failed"))
-    )
-    with pytest.raises(desktop.DesktopSetupError, match="Launch failed"):
-        desktop.setup_desktop(env_file, allow_consent=True, source=source, destination=target)
-    assert (target / desktop.EXECUTABLE).read_text() == "previous release"
-
-
-def test_signing_identity_failure_keeps_the_installed_app(installation, monkeypatch):
-    source, _home, target, env_file = installation
-    _candidate(target, "previous release")
-    built = Mock()
-    monkeypatch.setattr(desktop, "_ensure_gateway", Mock())
-    monkeypatch.setattr(
-        desktop,
-        "_ensure_signing_identity",
-        Mock(side_effect=desktop.DesktopSetupError("Could not trust the signing identity.")),
-    )
-    monkeypatch.setattr(
-        desktop,
-        "_command",
-        lambda *args, **_kwargs: subprocess.CompletedProcess(args, 0, stdout=""),
-    )
-    monkeypatch.setattr(desktop.subprocess, "run", built)
-
-    with pytest.raises(desktop.DesktopSetupError, match="signing identity"):
-        desktop.setup_desktop(env_file, allow_consent=True, source=source, destination=target)
-    built.assert_not_called()
-    assert (target / desktop.EXECUTABLE).read_text() == "previous release"
-
-
-def test_setup_retires_the_second_launchable_build_app(monkeypatch, tmp_path):
-    source = tmp_path / "notch"
+def test_setup_restores_previous_bundle_if_new_app_does_not_launch(tmp_path, monkeypatch):
+    source = _maki_source(tmp_path)
+    binary = tmp_path / "maki-bin"
     target = tmp_path / "Applications" / desktop.APP_NAME
-    dev = source / "build" / desktop.APP_NAME
-    _candidate(dev, "dev release")
+    (target / "Contents" / "MacOS").mkdir(parents=True)
+    (target / desktop.EXECUTABLE).write_text("previous release", encoding="utf-8")
+    monkeypatch.setattr(desktop, "_command", _ok)
     monkeypatch.setattr(
         desktop,
-        "_command",
-        lambda *args, **_kwargs: subprocess.CompletedProcess(args, 0, stdout=""),
+        "shutil",
+        Mock(
+            which=Mock(return_value=None),
+            copy2=__import__("shutil").copy2,
+            copytree=__import__("shutil").copytree,
+            rmtree=__import__("shutil").rmtree,
+        ),
     )
-    desktop._retire_source_build(source, target)
-    retired = list((source / "build").glob(f"{desktop.APP_NAME}.retired-*"))
-    assert len(retired) == 1
-    assert not dev.exists()
-    assert (retired[0] / desktop.EXECUTABLE).read_text() == "dev release"
+    monkeypatch.setattr(desktop, "_maki_binary", Mock(return_value=binary))
+    monkeypatch.setattr(
+        desktop,
+        "_compose_bundle",
+        lambda maki, bin, app: (
+            (app / "Contents" / "MacOS").mkdir(parents=True)
+            or (app / desktop.EXECUTABLE).write_text("new release", encoding="utf-8")
+        ),
+    )
+
+    def fail_open(app):
+        raise desktop.DesktopSetupError("new app did not stay running")
+
+    monkeypatch.setattr(desktop, "_open", fail_open)
+    with pytest.raises(desktop.DesktopSetupError, match="did not stay running"):
+        desktop._install_candidate(source, target, allow_consent=False)
+    assert (target / desktop.EXECUTABLE).read_text(encoding="utf-8") == "previous release"
 
 
-def test_setup_asks_apple_only_when_the_tools_are_missing(monkeypatch):
-    found = iter([False, True])
-    monkeypatch.setattr(desktop, "_has_swift", lambda: next(found))
-    request = Mock(return_value=subprocess.CompletedProcess([], 0))
-    monkeypatch.setattr(desktop, "_command", request)
-    desktop._wait_for_swift(allow_consent=True)
-    request.assert_called_once_with("/usr/bin/xcode-select", "--install")
-    request.reset_mock()
-    monkeypatch.setattr(desktop, "_has_swift", lambda: False)
-    with pytest.raises(desktop.DesktopSetupError, match="Apple"):
-        desktop._wait_for_swift(allow_consent=False)
-    request.assert_not_called()
+def test_maki_binary_reuses_fresh_prebuilt_binary(tmp_path, monkeypatch):
+    source = _maki_source(tmp_path)
+    release = source / "target" / "release"
+    release.mkdir(parents=True)
+    binary = release / "maki"
+    binary.write_text("binary", encoding="utf-8")
+    assert desktop._maki_binary(source, allow_consent=False) == binary
+
+
+def test_maki_binary_requires_cargo_when_not_prebuilt(tmp_path, monkeypatch):
+    source = _maki_source(tmp_path)
+    monkeypatch.setattr(desktop.shutil, "which", lambda name: None)
+    home = tmp_path / "home"
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
+    with pytest.raises(desktop.DesktopSetupError, match="Rust"):
+        desktop._maki_binary(source, allow_consent=False)
 
 
 def test_readiness_requires_the_authenticated_resident_status(monkeypatch):

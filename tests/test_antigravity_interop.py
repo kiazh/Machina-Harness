@@ -106,7 +106,9 @@ def test_antigravity_list_parsing_matches_cli_output() -> None:
     assert interop._parse_listing(interop.PLATFORMS["antigravity"], table) == [
         ("machina", "enabled")
     ]
-    assert interop._parse_listing(interop.PLATFORMS["antigravity"], "No MCP servers configured.") == []
+    assert (
+        interop._parse_listing(interop.PLATFORMS["antigravity"], "No MCP servers configured.") == []
+    )
 
 
 def test_antigravity_missing_binary_and_live_detection(monkeypatch, tmp_path: Path) -> None:
@@ -153,9 +155,11 @@ def test_antigravity_detects_registration_from_config_when_list_empty(
     monkeypatch.setattr(
         interop,
         "_run",
-        lambda argv, **kwargs: _result("1.5.25")
-        if argv[1:] == ["--version"]
-        else _result("No MCP servers configured.\n"),
+        lambda argv, **kwargs: (
+            _result("1.5.25")
+            if argv[1:] == ["--version"]
+            else _result("No MCP servers configured.\n")
+        ),
     )
     _write_machina_config(_config_path(tmp_path))
     detected = interop.detect_platform(spec, state={}, process_lines=[])
@@ -322,7 +326,10 @@ def test_antigravity_fleet_row_meta_card_and_acp_discovery(monkeypatch, tmp_path
     assert card.label == "Antigravity" and card.installed is True
     assert card.registered is True and card.run_supported is False and card.available is False
     route = meta_harness.route_prompt("Use Antigravity to refactor this module")
-    assert "antigravity" in {candidate.name for candidate in route.candidates} or route.primary == "machina"
+    assert (
+        "antigravity" in {candidate.name for candidate in route.candidates}
+        or route.primary == "machina"
+    )
     assert route.primary == "machina"  # no headless run adapter, so never delegated
 
     # ACP discovery knows `agy acp` under the shared key/vendor.
@@ -386,8 +393,9 @@ def test_antigravity_real_cli_enable_detect_disable_roundtrip(tmp_path: Path) ->
     assert live.registered is True and live.scopes == ["global"]
     removed = interop.disable("antigravity")
     assert removed.ok is True
-    assert "machina" not in (
-        json.loads(_config_path(tmp_path).read_text(encoding="utf-8"))["mcpServers"]
+    assert (
+        "machina"
+        not in (json.loads(_config_path(tmp_path).read_text(encoding="utf-8"))["mcpServers"])
     )
     assert interop.detect(("antigravity",))["antigravity"].registered is False
 

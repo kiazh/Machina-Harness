@@ -243,7 +243,9 @@ def status() -> None:
 def enable(
     platform: str = typer.Argument(..., help=_PLATFORM_HELP),
     scope: str = typer.Option(
-        "project", "--scope", help="Registration scope: project|global (Codex/Hermes/Antigravity: global only)"
+        "project",
+        "--scope",
+        help="Registration scope: project|global (Codex/Hermes/Antigravity: global only)",
     ),
     dry_run: bool = typer.Option(
         False, "--dry-run", help="Show the exact command without running it"
@@ -271,7 +273,9 @@ def setup(
         "otherwise; all registers every detected harness; none skips",
     ),
     scope: str = typer.Option(
-        "global", "--scope", help="Registration scope: project|global (Codex/Hermes/Antigravity: global only)"
+        "global",
+        "--scope",
+        help="Registration scope: project|global (Codex/Hermes/Antigravity: global only)",
     ),
     no_prompt: bool = typer.Option(
         False, "--no-prompt", help="Never prompt; print the summary and enable-later commands"

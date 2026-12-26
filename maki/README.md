@@ -18,7 +18,7 @@ For development:
 cargo run
 ```
 
-Maki talks only to the local Machina gateway (`http://127.0.0.1:8000`) with the notch token in `~/.machina/notch.token` (or the `MACHINA_NOTCH_TOKEN` environment override). `MACHINA_GATEWAY_URL` can point at another loopback port, and `MACHINA_HOME` overrides the `~/.machina` state directory. On macOS the app retires the legacy `MachinaNotch` process unless `MAKI_KEEP_LEGACY=1`. Native helpers are compiled on demand into `~/.machina/maki-bin` when their Swift sources are newer than the binaries.
+Maki talks only to the local Machina gateway (`http://127.0.0.1:8000`) with the notch token in `~/.machina/notch.token` (or the `MACHINA_NOTCH_TOKEN` environment override). `MACHINA_GATEWAY_URL` can point at another loopback port, and `MACHINA_HOME` overrides the `~/.machina` state directory. On macOS the app always retires the legacy `MachinaNotch` process; Setup installs `Maki.app` and removes `MachinaNotch.app`. Native helpers are compiled on demand into `~/.machina/maki-bin` when their Swift sources are newer than the binaries.
 
 ## Architecture
 

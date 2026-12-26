@@ -177,11 +177,20 @@ def _spawn(host: str, port: int) -> subprocess.Popen[Any]:
         "--port",
         str(port),
     ]
+    # Run the installed package from its own runtime directory so imports never
+    # accidentally resolve against an unrelated checkout in the caller's cwd.
+    cwd = os.getcwd()
+    prefix = Path(sys.prefix)
+    if prefix.name == ".venv" and (prefix.parent / "machina").is_dir():
+        cwd = str(prefix.parent)
+    install_dir = os.environ.get("MACHINA_INSTALL_DIR", "").strip()
+    if install_dir and (Path(install_dir) / "machina").is_dir():
+        cwd = str(Path(install_dir).resolve())
     kwargs: dict[str, Any] = {
         "stdin": subprocess.DEVNULL,
         "stdout": log,
         "stderr": subprocess.STDOUT,
-        "cwd": os.getcwd(),
+        "cwd": cwd,
         "close_fds": True,
         "env": {**os.environ, "MACHINA_SERVICE_MANAGED": "1"},
     }

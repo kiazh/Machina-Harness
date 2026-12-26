@@ -36,7 +36,7 @@ SOURCE_FILES = (
     "pyproject.toml",
     "uv.lock",
 )
-SOURCE_DIRS = ("machina", "notch", "packages", "skills", "tools", "ui")
+SOURCE_DIRS = ("machina", "maki", "packages", "skills", "tools", "ui", "web")
 SKIP_PARTS = frozenset(
     {
         ".git",
@@ -45,6 +45,7 @@ SKIP_PARTS = frozenset(
         "build",
         "__pycache__",
         "node_modules",
+        "target",
         ".pytest_cache",
         ".ruff_cache",
         ".mypy_cache",
@@ -53,7 +54,7 @@ SKIP_PARTS = frozenset(
 )
 SKIP_SUFFIXES = (".pyc", ".pyo")
 # Maintainer-only tooling must not ride along in installed source copies.
-EXCLUDE_TREES = frozenset({"tools/harness_optimize"})
+EXCLUDE_TREES = frozenset({"tools/harness_optimize", "maki/bench"})
 _FIXED_MTIME = 1_704_067_200  # 2024-01-01T00:00:00Z
 
 

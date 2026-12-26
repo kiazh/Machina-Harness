@@ -1,6 +1,6 @@
 {
   "name": "machina-web",
-  "version": "2.10.20",
+  "version": "2.10.21",
   "private": true,
   "description": "Responsive hosted browser client for Machina (built into machina/web/static).",
   "type": "module",

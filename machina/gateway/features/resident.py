@@ -165,20 +165,39 @@ async def resident_start(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
 
 
 def _launch_notch() -> bool:
-    """Open the local notch app when /agent start is used from the terminal."""
+    """Open the Maki desktop app when /agent start is used from the terminal.
+
+    The legacy MachinaNotch app is retired: it is stopped and never launched.
+    """
     if not shutil.which("open"):
         return False
-    override = os.environ.get("MACHINA_NOTCH_APP", "").strip()
+    override = os.environ.get("MACHINA_MAKI_APP", "").strip()
     candidates = [
         Path(override).expanduser() if override else None,
-        Path.home() / "Applications" / "MachinaNotch.app",
+        Path.home() / "Applications" / "Maki.app",
     ]
-    app = next((path for path in candidates if path and path.exists()), None)
-    if app is None or not (app / "Contents" / "Info.plist").is_file():
+    app = next(
+        (
+            path
+            for path in candidates
+            if path
+            and (path / "Contents" / "Info.plist").is_file()
+            and (path / "Contents" / "MacOS" / "maki").is_file()
+        ),
+        None,
+    )
+    if app is None:
         return False
+    if shutil.which("pkill"):
+        subprocess.run(
+            ["/usr/bin/pkill", "-f", "MachinaNotch.app/Contents/MacOS/MachinaNotch"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=False,
+        )
     try:
         subprocess.Popen(
-            ["open", str(app)],
+            ["open", "-g", str(app)],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )

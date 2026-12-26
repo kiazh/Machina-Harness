@@ -31,10 +31,18 @@ def test_triage_rules_cover_all_inbox_messages() -> None:
         "keep": {"e3", "e5", "e8", "e9"},
     }
     assert expected["e1"] == {
-        "folder": "inbox", "labels": ["Recruiting"], "starred": True, "read": True, "kind": "recruiting"
+        "folder": "inbox",
+        "labels": ["Recruiting"],
+        "starred": True,
+        "read": True,
+        "kind": "recruiting",
     }
     assert expected["e2"] == {
-        "folder": "archive", "labels": ["Finance"], "starred": False, "read": True, "kind": "finance"
+        "folder": "archive",
+        "labels": ["Finance"],
+        "starred": False,
+        "read": True,
+        "kind": "finance",
     }
     assert expected["e4"]["folder"] == "archive" and expected["e4"]["labels"] == []
     assert expected["e3"]["folder"] == "inbox" and expected["e3"]["labels"] == []
@@ -80,16 +88,30 @@ def test_fixture_server_job_submission_and_inbox_actions() -> None:
         assert _http(base, "/api/reset", {"scenario": "inbox"})[0] == 200
         emails = _http(base, "/api/inbox/state")[1]["emails"]
         assert len(emails) == 10
-        assert all(not item["read"] and item["folder"] == "inbox" and not item["starred"] and item["labels"] == [] for item in emails)
+        assert all(
+            not item["read"]
+            and item["folder"] == "inbox"
+            and not item["starred"]
+            and item["labels"] == []
+            for item in emails
+        )
 
         code, opened = _http(base, "/api/inbox/open", {"id": "e1"})
         assert code == 200 and opened["email"]["read"] is True
-        assert _http(base, "/api/inbox/action", {"id": "e1", "action": "star"})[1]["email"]["starred"] is True
-        labelled = _http(base, "/api/inbox/action", {"id": "e1", "action": "label", "label": "Recruiting"})[1]["email"]
+        assert (
+            _http(base, "/api/inbox/action", {"id": "e1", "action": "star"})[1]["email"]["starred"]
+            is True
+        )
+        labelled = _http(
+            base, "/api/inbox/action", {"id": "e1", "action": "label", "label": "Recruiting"}
+        )[1]["email"]
         assert labelled["labels"] == ["Recruiting"]
         archived = _http(base, "/api/inbox/action", {"id": "e1", "action": "archive"})[1]["email"]
         assert archived["folder"] == "archive"
-        assert _http(base, "/api/inbox/action", {"id": "e1", "action": "label", "label": "Bogus"})[0] == 400
+        assert (
+            _http(base, "/api/inbox/action", {"id": "e1", "action": "label", "label": "Bogus"})[0]
+            == 400
+        )
         assert _http(base, "/api/inbox/open", {"id": "missing"})[0] == 404
 
         assert _http(base, "/api/reset", {"scenario": "all"})[0] == 200
@@ -103,11 +125,34 @@ def test_fixture_server_job_submission_and_inbox_actions() -> None:
 def test_fixture_pages_have_benchmark_targets_and_no_external_scripts() -> None:
     job = (ROOT / "maki" / "bench" / "fixtures" / "job.html").read_text(encoding="utf-8")
     inbox = (ROOT / "maki" / "bench" / "fixtures" / "inbox.html").read_text(encoding="utf-8")
-    for target in ("first-name", "last-name", "email", "phone", "location", "linkedin", "resume-button",
-                   "resume-option-alex", "Alex_Morgan_Resume_2027.pdf", "work-auth-yes", "sponsor-no",
-                   "start-immediate", "why", "consent", "submit", "confirmation", "receipt-id"):
+    for target in (
+        "first-name",
+        "last-name",
+        "email",
+        "phone",
+        "location",
+        "linkedin",
+        "resume-button",
+        "resume-option-alex",
+        "Alex_Morgan_Resume_2027.pdf",
+        "work-auth-yes",
+        "sponsor-no",
+        "start-immediate",
+        "why",
+        "consent",
+        "submit",
+        "confirmation",
+        "receipt-id",
+    ):
         assert target in job, target
-    for target in ("dataset.emailId", "action-star", "label-Recruiting", "label-Finance", "action-archive", "reading-subject"):
+    for target in (
+        "dataset.emailId",
+        "action-star",
+        "label-Recruiting",
+        "label-Finance",
+        "action-archive",
+        "reading-subject",
+    ):
         assert target in inbox, target
     for page in (job, inbox):
         assert "<script src=" not in page and "<link" not in page

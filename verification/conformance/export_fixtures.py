@@ -3408,13 +3408,14 @@ def main() -> int:
     from machina.core import harness_inventory, harness_jobs, harness_team, harness_communications
 
     emit("interop.platforms",
-         set(interop.PLATFORMS) == {"opencode", "codex", "hermes", "claude"} and
+         set(interop.PLATFORMS) == {"opencode", "codex", "hermes", "claude", "antigravity"} and
          interop.resolve_platform(" Codex ").key == "codex" and
          _raises(lambda: interop.resolve_platform("unknown")) and
          interop.PLATFORMS["opencode"].supports_scopes == ("project", "global") and
          interop.PLATFORMS["codex"].supports_scopes == ("global",) and
          interop.PLATFORMS["hermes"].supports_scopes == ("global",) and
-         interop.PLATFORMS["claude"].supports_scopes == ("project", "global"))
+         interop.PLATFORMS["claude"].supports_scopes == ("project", "global") and
+         interop.PLATFORMS["antigravity"].supports_scopes == ("global",))
     emit("interop.argv",
          interop.remove_argv(interop.PLATFORMS["opencode"], "opencode") is None and
          interop.remove_argv(interop.PLATFORMS["codex"], "codex") ==

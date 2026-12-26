@@ -1,5 +1,12 @@
 # Release notes
 
+## 2.10.21 - 2026-12-26
+
+- Maki is now the single desktop UI: Setup provisions the Rust/Tauri `Maki.app` (from the bundled `maki/` sources), `/agent start` opens Maki, and the legacy Swift `MachinaNotch.app` is stopped and removed. No backward-compatible fallback to the old notch app remains.
+- Package source archives now include `maki/` (without Rust build output) and the hosted `web/` sources so package installs can build and launch the new desktop app. The managed service keeps auto-update enabled and checks the published release in the background.
+- Maki no longer honors `MAKI_KEEP_LEGACY`; launching it always retires the legacy notch process.
+
+
 ## 2.10.20 - 2026-12-23
 
 - Fixed auto-update when the Machina workbench is closed: the detached `machina service` now checks for newer releases in the background (first check after 15 seconds, then every 15 minutes by default), installs the verified release, and restarts itself into the new runtime. Previously only an interactive `machina` launch or manual `machina update` checked for updates, leaving the background service on the old runtime forever.

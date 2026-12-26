@@ -9,7 +9,7 @@ still open.
 
 - **Repository:** `https://github.com/kiazh/Machina-Harness.git`, branch `main`.
 - **Current Mac checkout:** `/private/var/folders/sk/y8w9dwmd4lnc2yvygqqxd4xw0000gn/T/opencode/machina-src` (a temp path; on Windows use a normal checkout).
-- **Version:** `2.10.20` everywhere (`pyproject.toml`, `maki/Cargo.toml`, `maki/tauri.conf.json`, `ui/package.json`).
+- **Version:** `2.10.21` everywhere (`pyproject.toml`, `maki/Cargo.toml`, `maki/tauri.conf.json`, `ui/package.json`, `web/package.json`).
 - **Latest feature commits:**
   - `e21c5802` — Add live job and inbox dexterity benchmarks with persistent macOS helper
   - `814817c5` — Add brush-only emerald dragon scene to Maki Paint
@@ -46,7 +46,7 @@ still open.
 
 Maki is the desktop companion for Machina, now a native Rust/Tauri v2 app (no
 Node/Electron runtime). It keeps Machina's backend, auto-update, version
-`2.10.20`, notch identity, voice shortcut, on-screen replies, and real desktop
+`2.10.21`, notch identity, voice shortcut, on-screen replies, and real desktop
 control. Maki talks only to the local Machina gateway (`http://127.0.0.1:8000`)
 with the notch token in `~/.machina/notch.token` (or `MACHINA_NOTCH_TOKEN`);
 `MACHINA_GATEWAY_URL` and `MACHINA_HOME` override gateway URL and state dir.
