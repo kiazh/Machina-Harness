@@ -19,6 +19,83 @@ func fail(_ outcome: String, _ detail: String = "") -> Never {
     reply(["outcome": outcome, "detail": detail])
 }
 
+// Persistent helper mode for latency-sensitive automation (one JSON request
+// per line on stdin, one JSON reply per line on stdout). This avoids paying
+// process spawn + helper cold start per cursor action. One-shot mode below is
+// unchanged.
+func writeServerReply(_ object: [String: Any]) {
+    if let data = try? JSONSerialization.data(withJSONObject: object),
+       let text = String(data: data, encoding: .utf8) {
+        FileHandle.standardOutput.write(Data((text + "\n").utf8))
+    }
+}
+
+func serverRequest(_ object: [String: Any]) -> [String: Any] {
+    guard AXIsProcessTrusted() else { return ["outcome": "permission", "detail": "Accessibility permission is required"] }
+    guard let action = object["action"] as? String else { return ["outcome": "unavailable", "detail": "bad request"] }
+    switch action {
+    case "global_move":
+        guard let x = number(object["x"]), let y = number(object["y"]) else { return ["outcome": "unavailable", "detail": "missing coordinates"] }
+        batchMove(to: CGPoint(x: x, y: y), maxSteps: 6)
+        return ["outcome": "ok"]
+    case "global_click":
+        var target = CGEvent(source: nil)?.location ?? .zero
+        if let x = number(object["x"]), let y = number(object["y"]) {
+            target = CGPoint(x: x, y: y)
+            batchMove(to: target, maxSteps: 6)
+        }
+        let buttonName = (object["button"] as? String) ?? "left"
+        let count = max(1, min(2, (object["count"] as? Int) ?? 1))
+        let (downType, upType, button): (CGEventType, CGEventType, CGMouseButton) = {
+            switch buttonName {
+            case "right": return (.rightMouseDown, .rightMouseUp, .right)
+            case "middle": return (.otherMouseDown, .otherMouseUp, .center)
+            default: return (.leftMouseDown, .leftMouseUp, .left)
+            }
+        }()
+        for index in 1...count {
+            postButton(downType, at: target, button: button, clicks: Int64(index))
+            usleep(16000)
+            postButton(upType, at: target, button: button, clicks: Int64(index))
+            if index < count { usleep(45000) }
+        }
+        usleep(7000)
+        return ["outcome": "ok"]
+    case "global_scroll":
+        let dy = max(-200, min(200, (object["dy"] as? Int) ?? 0))
+        let dx = max(-200, min(200, (object["dx"] as? Int) ?? 0))
+        guard dy != 0 || dx != 0 else { return ["outcome": "unavailable", "detail": "bad scroll"] }
+        guard let event = CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 2, wheel1: Int32(dy), wheel2: Int32(dx), wheel3: 0) else { return ["outcome": "unavailable", "detail": "scroll failed"] }
+        event.post(tap: .cghidEventTap)
+        return ["outcome": "ok"]
+    case "global_key":
+        guard let chord = object["chord"] as? String, !chord.isEmpty, pressChord(chord) else { return ["outcome": "unavailable", "detail": "unknown key"] }
+        return ["outcome": "ok"]
+    case "global_type":
+        guard let text = object["text"] as? String, !text.isEmpty, sendText(text) else { return ["outcome": "unavailable", "detail": "bad text"] }
+        return ["outcome": "ok"]
+    default:
+        return ["outcome": "unavailable", "detail": "unknown action"]
+    }
+}
+
+func runServer() -> Never {
+    while let line = readLine(strippingNewline: true) {
+        if line.isEmpty { continue }
+        guard let data = line.data(using: .utf8),
+              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            writeServerReply(["outcome": "unavailable", "detail": "bad request"])
+            continue
+        }
+        writeServerReply(serverRequest(object))
+    }
+    exit(0)
+}
+
+if CommandLine.arguments.contains("--server") {
+    runServer()
+}
+
 let raw = FileHandle.standardInput.readDataToEndOfFile()
 guard let object = try? JSONSerialization.jsonObject(with: raw) as? [String: Any],
       let action = object["action"] as? String else {
@@ -204,6 +281,9 @@ func number(_ value: Any?) -> Double? {
 
 func sendText(_ text: String) -> Bool {
     guard !text.isEmpty, text.utf8.count <= 4000 else { return false }
+    // Chrome coalesces/drops synthetic unicode key events posted only ~1.5 ms
+    // apart when the page is busy (observed: "Alex" arriving as "A").
+    // A ~6 ms down/up cadence stays fast (160 chars/s) and types every glyph.
     for scalar in text.unicodeScalars {
         let units = Array(String(scalar).utf16)
         for down in [true, false] {
@@ -213,8 +293,8 @@ func sendText(_ text: String) -> Bool {
                 event.keyboardSetUnicodeString(stringLength: buffer.count, unicodeString: buffer.baseAddress)
             }
             event.post(tap: .cghidEventTap)
+            usleep(down ? 600 : 5200)
         }
-        usleep(1500)
     }
     return true
 }

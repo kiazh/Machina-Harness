@@ -1,0 +1,293 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Northstar Labs Careers — AI Software Engineer</title>
+<style>
+  :root {
+    --ink: #102033;
+    --muted: #5d6f84;
+    --line: #d8e1ec;
+    --paper: #ffffff;
+    --accent: #1254d8;
+    --accent-soft: #eaf1ff;
+    --ok: #0b7a53;
+    --bg: #edf2f9;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; height: 100%; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+    color: var(--ink);
+    background: linear-gradient(140deg, #e8eef8 0%, #f6f8fc 48%, #e9f3ef 100%);
+    font-size: 13px;
+    overflow: hidden;
+  }
+  .topbar {
+    height: 56px; padding: 0 32px; display: flex; align-items: center; justify-content: space-between;
+    background: #0c1a2c; color: #f2f7ff;
+  }
+  .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; letter-spacing: .2px; font-size: 15px; }
+  .brand-mark { width: 26px; height: 26px; border-radius: 7px; background: linear-gradient(135deg, #5eead4, #38bdf8 55%, #818cf8); display: grid; place-items: center; color: #082032; font-weight: 800; font-size: 13px; }
+  .topbar .badge { font-size: 11px; padding: 5px 10px; border-radius: 999px; background: rgba(255,255,255,.1); color: #b9cbe4; letter-spacing: .3px; }
+  .wrap { max-width: 1180px; margin: 0 auto; padding: 16px 28px 20px; }
+  .heading { display: flex; align-items: flex-end; justify-content: space-between; margin-bottom: 12px; }
+  .heading h1 { margin: 0; font-size: 21px; letter-spacing: -.2px; }
+  .heading .meta { color: var(--muted); margin-top: 4px; font-size: 12.5px; }
+  .heading .pill { background: var(--paper); border: 1px solid var(--line); border-radius: 999px; padding: 6px 12px; color: var(--muted); font-size: 12px; white-space: nowrap; }
+  .card {
+    background: var(--paper); border: 1px solid var(--line); border-radius: 16px;
+    box-shadow: 0 18px 50px rgba(26, 49, 82, .09); padding: 20px 24px 18px;
+  }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 30px; }
+  h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .9px; color: var(--muted); margin: 0 0 12px; font-weight: 700; }
+  .fields { display: grid; grid-template-columns: 1fr 1fr; gap: 11px 14px; }
+  .field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+  .field.full { grid-column: 1 / -1; }
+  label.caption { font-size: 11.5px; color: #40536a; font-weight: 600; }
+  input[type="text"], input[type="email"], input[type="tel"], input[type="url"], textarea {
+    width: 100%; border: 1px solid #cbd7e5; border-radius: 8px; height: 35px; padding: 0 10px;
+    font: inherit; color: var(--ink); background: #fbfdff; outline: none;
+  }
+  input:focus, textarea:focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(18,84,216,.12); background: #fff; }
+  textarea { height: 64px; padding: 8px 10px; resize: none; line-height: 1.35; }
+  .resume-row { display: flex; align-items: center; gap: 12px; margin-top: 13px; padding: 11px 12px; border: 1px dashed #b8c8dc; border-radius: 10px; background: #f8fbff; }
+  .resume-icon { width: 30px; height: 34px; border-radius: 5px; background: #fee2e2; color: #b91c1c; font-size: 9px; font-weight: 800; display: grid; place-items: center; border: 1px solid #fecaca; flex: none; }
+  .resume-info { flex: 1; min-width: 0; }
+  .resume-info .name { font-weight: 600; font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .resume-info .sub { color: var(--muted); font-size: 11px; margin-top: 1px; }
+  .btn {
+    appearance: none; border: 1px solid #c5d3e4; background: #fff; color: var(--ink);
+    border-radius: 8px; height: 33px; padding: 0 13px; font: inherit; font-weight: 600; cursor: pointer;
+  }
+  .btn:hover { background: #f3f7fd; }
+  .btn.primary { background: var(--accent); color: #fff; border-color: var(--accent); height: 40px; padding: 0 22px; font-size: 13.5px; box-shadow: 0 6px 16px rgba(18,84,216,.25); }
+  .btn.primary:hover { background: #0e46ba; }
+  .qgroup { margin-bottom: 10px; }
+  .qtitle { font-weight: 600; font-size: 12px; margin-bottom: 5px; color: #23384f; }
+  .options { display: flex; flex-wrap: wrap; gap: 6px 8px; }
+  .opt {
+    display: inline-flex; align-items: center; gap: 6px; padding: 6px 10px; border: 1px solid #cbd7e5;
+    border-radius: 8px; background: #fbfdff; cursor: pointer; font-size: 12px; line-height: 1.2;
+  }
+  .opt input { accent-color: var(--accent); margin: 0; width: 14px; height: 14px; }
+  .opt:has(input:checked) { border-color: var(--accent); background: var(--accent-soft); }
+  .why textarea { height: 58px; }
+  .consent-row { display: flex; align-items: flex-start; gap: 8px; margin: 7px 0 12px; }
+  .consent-row input { accent-color: var(--accent); width: 15px; height: 15px; margin: 1px 0 0; flex: none; }
+  .consent-row label { font-size: 11.5px; color: #40536a; line-height: 1.35; cursor: pointer; }
+  .submit-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .submit-row .note { color: var(--muted); font-size: 11px; }
+  .error { color: #b91c1c; font-size: 11.5px; min-height: 15px; margin-top: 6px; }
+  .hidden { display: none !important; }
+  .modal-backdrop { position: fixed; inset: 0; background: rgba(8, 20, 37, .45); display: grid; place-items: center; z-index: 20; }
+  .modal { width: 440px; background: #fff; border-radius: 14px; padding: 18px; box-shadow: 0 24px 70px rgba(0,0,0,.28); }
+  .modal h3 { margin: 0 0 3px; font-size: 15px; }
+  .modal p { margin: 0 0 12px; color: var(--muted); font-size: 12px; }
+  .resume-option { display: flex; align-items: center; gap: 10px; width: 100%; text-align: left; border: 1px solid var(--line); background: #fbfdff; border-radius: 9px; padding: 9px 11px; margin-bottom: 7px; cursor: pointer; font: inherit; color: var(--ink); }
+  .resume-option:hover { border-color: var(--accent); background: var(--accent-soft); }
+  .resume-option .mini { font-size: 9px; width: 26px; height: 30px; }
+  .confirmation { text-align: center; padding: 26px 20px 30px; }
+  .confirmation .check { width: 54px; height: 54px; border-radius: 50%; background: #e7f7ef; color: var(--ok); display: grid; place-items: center; margin: 0 auto 12px; font-size: 27px; font-weight: 800; }
+  .confirmation h2 { text-transform: none; letter-spacing: -.2px; font-size: 22px; color: var(--ink); margin-bottom: 5px; }
+  .confirmation p { color: var(--muted); margin: 6px 0 14px; }
+  .receipt { display: inline-flex; flex-direction: column; gap: 3px; border: 1px solid #c9e6d9; background: #f2fbf7; border-radius: 10px; padding: 10px 20px; }
+  .receipt span { font-size: 11px; text-transform: uppercase; letter-spacing: .7px; color: #3d6b5a; }
+  .receipt strong { font-size: 17px; letter-spacing: .4px; color: #084f36; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+</style>
+</head>
+<body>
+  <div class="topbar">
+    <div class="brand"><div class="brand-mark">N</div> Northstar Labs <span style="font-weight:400;color:#93a8c4">/ Careers</span></div>
+    <div class="badge">Fixture benchmark · local data only</div>
+  </div>
+  <div class="wrap">
+    <div class="heading">
+      <div>
+        <h1>AI Software Engineer — New Grad</h1>
+        <div class="meta">Remote · Toronto, ON · Full-time · Applications close Jan 15, 2027</div>
+      </div>
+      <div class="pill">Application · about 2 minutes</div>
+    </div>
+
+    <div class="card" id="application">
+      <form id="application-form" autocomplete="off" novalidate>
+        <div class="grid">
+          <section>
+            <h2>Contact information</h2>
+            <div class="fields">
+              <div class="field">
+                <label class="caption" for="first-name">First name</label>
+                <input id="first-name" name="firstName" type="text" placeholder="First name">
+              </div>
+              <div class="field">
+                <label class="caption" for="last-name">Last name</label>
+                <input id="last-name" name="lastName" type="text" placeholder="Last name">
+              </div>
+              <div class="field">
+                <label class="caption" for="email">Email</label>
+                <input id="email" name="email" type="email" placeholder="name@example.com">
+              </div>
+              <div class="field">
+                <label class="caption" for="phone">Phone</label>
+                <input id="phone" name="phone" type="tel" placeholder="+1 613-555-0142">
+              </div>
+              <div class="field">
+                <label class="caption" for="location">Location</label>
+                <input id="location" name="location" type="text" placeholder="City, Province">
+              </div>
+              <div class="field">
+                <label class="caption" for="linkedin">LinkedIn</label>
+                <input id="linkedin" name="linkedin" type="url" placeholder="https://linkedin.com/in/…">
+              </div>
+            </div>
+            <div class="resume-row">
+              <div class="resume-icon">PDF</div>
+              <div class="resume-info">
+                <div class="name" id="resume-selected">No resume attached</div>
+                <div class="sub">PDF · required for this application</div>
+              </div>
+              <button type="button" class="btn" id="resume-button">Choose resume</button>
+            </div>
+          </section>
+
+          <section>
+            <h2>Application questions</h2>
+            <div class="qgroup">
+              <div class="qtitle">Are you legally authorized to work in Canada?</div>
+              <div class="options">
+                <label class="opt" for="work-auth-yes"><input type="radio" id="work-auth-yes" name="workAuth" value="yes"> Yes, authorized</label>
+                <label class="opt" for="work-auth-no"><input type="radio" id="work-auth-no" name="workAuth" value="no"> No, need sponsorship</label>
+              </div>
+            </div>
+            <div class="qgroup">
+              <div class="qtitle">Will you now or in the future require visa sponsorship?</div>
+              <div class="options">
+                <label class="opt" for="sponsor-no"><input type="radio" id="sponsor-no" name="sponsorship" value="no"> No</label>
+                <label class="opt" for="sponsor-yes"><input type="radio" id="sponsor-yes" name="sponsorship" value="yes"> Yes</label>
+              </div>
+            </div>
+            <div class="qgroup">
+              <div class="qtitle">When can you start?</div>
+              <div class="options">
+                <label class="opt" for="start-immediate"><input type="radio" id="start-immediate" name="start" value="immediately"> Immediately</label>
+                <label class="opt" for="start-may"><input type="radio" id="start-may" name="start" value="may-2027"> May 2027</label>
+                <label class="opt" for="start-sep"><input type="radio" id="start-sep" name="start" value="september-2027"> Sept 2027</label>
+              </div>
+            </div>
+            <div class="field why">
+              <label class="caption" for="why">Why do you want this role?</label>
+              <textarea id="why" name="why" placeholder="A short answer…"></textarea>
+            </div>
+            <div class="consent-row">
+              <input type="checkbox" id="consent" name="consent">
+              <label for="consent">I confirm this information is accurate and agree to the fixture privacy notice.</label>
+            </div>
+            <div class="submit-row">
+              <button type="submit" class="btn primary" id="submit">Submit application</button>
+              <span class="note">Receipt is generated locally.</span>
+            </div>
+            <div class="error" id="form-error"></div>
+          </section>
+        </div>
+      </form>
+    </div>
+
+    <div class="card hidden" id="confirmation">
+      <div class="confirmation">
+        <div class="check">✓</div>
+        <h2>Application submitted</h2>
+        <p id="confirmation-text">Thanks — your application was received by Northstar Labs.</p>
+        <div class="receipt"><span>Confirmation number</span><strong id="receipt-id">—</strong></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="modal-backdrop hidden" id="resume-modal">
+    <div class="modal" role="dialog" aria-label="Choose a resume">
+      <h3>Choose a resume</h3>
+      <p>Pick the document to attach to this application.</p>
+      <button type="button" class="resume-option" id="resume-option-alex" data-file="Alex_Morgan_Resume_2027.pdf">
+        <span class="resume-icon mini">PDF</span>
+        <span><strong>Alex_Morgan_Resume_2027.pdf</strong><br><span style="color:#5d6f84;font-size:11px">Updated Nov 2026 · 132 KB</span></span>
+      </button>
+      <button type="button" class="resume-option" id="resume-option-cover" data-file="Alex_Morgan_CoverLetter.pdf">
+        <span class="resume-icon mini" style="background:#e0ecff;border-color:#bfd4fb;color:#1d4ed8">PDF</span>
+        <span><strong>Alex_Morgan_CoverLetter.pdf</strong><br><span style="color:#5d6f84;font-size:11px">Updated Nov 2026 · 48 KB</span></span>
+      </button>
+      <button type="button" class="resume-option" id="resume-option-transcript" data-file="Alex_Morgan_Transcript.pdf">
+        <span class="resume-icon mini" style="background:#efe8ff;border-color:#dacdfb;color:#6d28d9">PDF</span>
+        <span><strong>Alex_Morgan_Transcript.pdf</strong><br><span style="color:#5d6f84;font-size:11px">Updated Oct 2026 · 96 KB</span></span>
+      </button>
+      <div style="text-align:right;margin-top:6px"><button type="button" class="btn" id="resume-cancel">Cancel</button></div>
+    </div>
+  </div>
+
+<script>
+(function () {
+  const modal = document.getElementById('resume-modal');
+  const selected = document.getElementById('resume-selected');
+  let resume = '';
+  document.getElementById('resume-button').addEventListener('click', () => modal.classList.remove('hidden'));
+  document.getElementById('resume-cancel').addEventListener('click', () => modal.classList.add('hidden'));
+  modal.addEventListener('click', (event) => { if (event.target === modal) modal.classList.add('hidden'); });
+  document.querySelectorAll('.resume-option').forEach((button) => {
+    button.addEventListener('click', () => {
+      resume = button.dataset.file;
+      selected.textContent = resume;
+      modal.classList.add('hidden');
+    });
+  });
+  const form = document.getElementById('application-form');
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const errorEl = document.getElementById('form-error');
+    const data = {
+      firstName: document.getElementById('first-name').value.trim(),
+      lastName: document.getElementById('last-name').value.trim(),
+      email: document.getElementById('email').value.trim(),
+      phone: document.getElementById('phone').value.trim(),
+      location: document.getElementById('location').value.trim(),
+      linkedin: document.getElementById('linkedin').value.trim(),
+      resume,
+      workAuth: (document.querySelector('input[name="workAuth"]:checked') || {}).value || '',
+      sponsorship: (document.querySelector('input[name="sponsorship"]:checked') || {}).value || '',
+      start: (document.querySelector('input[name="start"]:checked') || {}).value || '',
+      why: document.getElementById('why').value.trim(),
+      consent: document.getElementById('consent').checked,
+    };
+    const missing = [];
+    for (const key of ['firstName','lastName','email','phone','location','linkedin','resume','workAuth','sponsorship','start','why']) {
+      if (!data[key]) missing.push(key);
+    }
+    if (!data.consent) missing.push('consent');
+    if (missing.length) {
+      errorEl.textContent = 'Please complete: ' + missing.join(', ');
+      return;
+    }
+    errorEl.textContent = '';
+    try {
+      const response = await fetch('/api/job/submit', {
+        method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(data)
+      });
+      const payload = await response.json();
+      if (!response.ok || !payload.ok) {
+        errorEl.textContent = (payload.errors || ['Submission failed']).join(', ');
+        return;
+      }
+      document.getElementById('application').classList.add('hidden');
+      const confirmation = document.getElementById('confirmation');
+      confirmation.classList.remove('hidden');
+      document.getElementById('receipt-id').textContent = payload.receiptId;
+      document.getElementById('confirmation-text').textContent =
+        'Thanks, ' + data.firstName + ' — your application for AI Software Engineer was received by Northstar Labs.';
+      document.body.dataset.submitted = 'true';
+    } catch (error) {
+      errorEl.textContent = 'Network error: ' + error.message;
+    }
+  });
+})();
+</script>
+</body>
+</html>
