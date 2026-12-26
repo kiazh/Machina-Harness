@@ -1527,6 +1527,216 @@ def run_online_run3(page: Any, cursor: Cursor, base_url: str, out_dir: Path) -> 
     )
 
 
+DINO_STATE_JS = """() => {
+  const R = window.Runner && Runner.instance_;
+  if (!R) return null;
+  const t = R.tRex;
+  const obs = ((R.horizon && R.horizon.obstacles) || []).map((o) => ({
+    x: Math.round(o.xPos), w: Math.round(o.width), y: Math.round(o.yPos),
+    type: o.typeConfig && o.typeConfig.type,
+  }));
+  const digits = (R.distanceMeter && R.distanceMeter.digits) || ['0'];
+  return {
+    started: !!R.started, crashed: !!R.crashed,
+    score: parseInt(digits.join(''), 10) || 0,
+    dist: Math.round(R.distanceRan), speed: Math.round(R.currentSpeed * 100) / 100,
+    trex: {
+      x: Math.round(t.xPos), y: Math.round(t.yPos), ground: Math.round(t.groundYPos),
+      w: t.config.WIDTH, h: t.config.HEIGHT, jumping: !!t.jumping, status: t.status,
+    },
+    obs,
+  };
+}"""
+
+
+def run_online_dino(page: Any, cursor: Cursor, base_url: str, out_dir: Path) -> dict[str, Any]:
+    started_at = time.perf_counter()
+
+    def pick(results: list[dict[str, Any]]) -> dict[str, Any] | None:
+        for item in results:
+            cite = item["cite"].lower()
+            title = item["title"].lower()
+            if "chromedino.com" in cite or ("dinosaur game" in title and "chrome dino" in title):
+                return item
+        return None
+
+    chosen, results, dismissed, page = online_bing_search(page, cursor, "dinosaur game online play", pick, out_dir, "online-dino")
+    wait_until(
+        lambda: "chromedino.com" in urlsplit(page.url).netloc.lower() or "dinosaur game" in page.title().lower(),
+        timeout=15, interval=0.1, message="chromedino page",
+    )
+    page.wait_for_function("() => !!(window.Runner && Runner.instance_ && Runner.instance_.canvas)", timeout=15000)
+    page.bring_to_front()
+    page.wait_for_timeout(700)
+    settle(page, 1)
+    dismissed += dismiss_blockers(page, cursor, "dino")
+    click_selector(page, cursor, "canvas.runner-canvas", "focus dino canvas")
+    page.wait_for_timeout(160)
+    cursor.key("space", "start dino run")
+    page.wait_for_function("() => { const R = Runner.instance_; return R.started || R.crashed; }", timeout=2000)
+    target = 100
+    score = 0
+    jumps: list[dict[str, Any]] = []
+    shot_taken = False
+    deadline = time.perf_counter() + 22.0
+    while time.perf_counter() < deadline:
+        state = page.evaluate(DINO_STATE_JS)
+        if not state or state["crashed"] or not state["started"]:
+            break
+        score = int(state["score"])
+        if score >= target:
+            break
+        if not shot_taken and score >= 45:
+            page.screenshot(path=str(out_dir / "online-dino-playing.png"))
+            shot_taken = True
+        trex = state["trex"]
+        near = [o for o in state["obs"] if o["x"] + o["w"] > trex["x"]]
+        if near:
+            obstacle = min(near, key=lambda o: o["x"])
+            gap = obstacle["x"] - (trex["x"] + trex["w"])
+            if gap < 95 and not trex["jumping"] and trex["y"] >= trex["ground"] - 3:
+                cursor.key("space", f"jump cactus (gap {gap}px)")
+                jumps.append({"gap": gap, "score": score, "at_ms": round((time.perf_counter() - started_at) * 1000.0, 1)})
+                page.wait_for_function("() => { const R = Runner.instance_; return R.crashed || R.tRex.jumping; }", timeout=400)
+                continue
+        time.sleep(0.004)
+    state = page.evaluate(DINO_STATE_JS) or {}
+    score = int(state.get("score") or 0)
+    page.screenshot(path=str(out_dir / "online-dino-result.png"))
+    full = out_dir / "online-dino-result-screen.png"
+    subprocess.run(["/usr/sbin/screencapture", "-x", str(full)], check=False)
+    passed = bool(state.get("started")) and not bool(state.get("crashed")) and score >= target
+    return _finish_report(
+        "online-dino",
+        passed=passed,
+        started=started_at,
+        cursor=cursor,
+        out_dir=out_dir,
+        screenshot=out_dir / "online-dino-result.png",
+        full_screen=full,
+        query="dinosaur game online play",
+        picked_title=chosen["title"],
+        picked_cite=chosen["cite"],
+        landed_url=page.url[:160],
+        score=score,
+        target=target,
+        jumps_sent=len(jumps),
+        obstacles_seen=len(state.get("obs") or []),
+        crashed=bool(state.get("crashed")),
+        dismissed=dismissed,
+        result_titles=[item["title"] for item in results[:5]],
+    )
+
+
+def _mario_frame(page: Any) -> Any | None:
+    for frame in page.frames:
+        if frame == page.main_frame:
+            continue
+        try:
+            text = frame.evaluate("() => (document.body && document.body.innerText || '').slice(0, 600)")
+            if "MARIO BROS" in text.upper() or "SCORE" in text.upper() and "COINS" in text.upper():
+                return frame
+        except Exception:
+            continue
+    return None
+
+
+MARIO_TEXT_JS = r"""() => {
+  const text = (document.body && document.body.innerText || '').replace(/\s+/g, ' ').trim();
+  const grab = (label) => { const m = text.match(new RegExp(label + '\\s*(\\d+)')); return m ? parseInt(m[1], 10) : null; };
+  return { text: text.slice(0, 160), paused: /UNPAUSE/i.test(text), score: grab('SCORE'), coins: grab('COINS'), time: grab('TIME'), lives: grab('LIVES') };
+}"""
+
+
+def run_online_mario(page: Any, cursor: Cursor, base_url: str, out_dir: Path) -> dict[str, Any]:
+    started = time.perf_counter()
+
+    def pick(results: list[dict[str, Any]]) -> dict[str, Any] | None:
+        for item in results:
+            cite = item["cite"].lower()
+            title = item["title"].lower()
+            if "supermarioplay.com" in cite and "mario" in title:
+                return item
+        return None
+
+    chosen, results, dismissed, page = online_bing_search(page, cursor, "mario game online play", pick, out_dir, "online-mario")
+    wait_until(lambda: "supermarioplay.com" in urlsplit(page.url).netloc.lower(), timeout=18, interval=0.1, message="supermarioplay page")
+    page.wait_for_selector("iframe#game", state="attached", timeout=15000)
+    page.bring_to_front()
+    page.wait_for_timeout(900)
+    settle(page, 1)
+    dismissed += dismiss_blockers(page, cursor, "mario")
+    page.wait_for_timeout(350)
+
+    # Scroll with real wheel events (small lines: ~120 lines is >2000 px on macOS) until the game iframe is in view.
+    for _ in range(28):
+        rect = page.evaluate("() => { const r = document.querySelector('iframe#game').getBoundingClientRect(); return {top: r.top, bottom: r.bottom, vh: innerHeight}; }")
+        if rect["top"] >= 60 and rect["bottom"] <= rect["vh"] - 10:
+            break
+        cursor.scroll(-30, "scroll to Mario game")
+        page.wait_for_timeout(140)
+    iframe_point = page.evaluate(
+        """() => {
+          const r = document.querySelector('iframe#game').getBoundingClientRect();
+          return {
+            x: screenX + (outerWidth - innerWidth) / 2 + r.left + r.width / 2,
+            y: screenY + (outerHeight - innerHeight) + r.top + r.height / 2,
+            vx: r.left, vy: r.top, vw: r.width, vh: r.height,
+          };
+        }"""
+    )
+    cursor.click(iframe_point["x"], iframe_point["y"], "focus Mario iframe")
+    page.wait_for_timeout(500)
+    frame = _mario_frame(page)
+    if frame is None:
+        raise ActionFailed("Mario game frame not found after scrolling")
+    before = frame.evaluate(MARIO_TEXT_JS)
+    if before["time"] is None:
+        raise ActionFailed(f"Mario frame has no timer yet: {before}")
+    before_png = out_dir / "online-mario-start.png"
+    page.screenshot(path=str(before_png))
+
+    cursor.key_down("right", "hold Right to run")
+    page.wait_for_timeout(300)
+    move_keys: list[str] = []
+    try:
+        for index in range(7):
+            cursor.key("space", f"Mario jump {index + 1}")
+            move_keys.append("space")
+            page.wait_for_timeout(420)
+    finally:
+        cursor.key_up("right", "release Right")
+    page.wait_for_timeout(450)
+    after = frame.evaluate(MARIO_TEXT_JS)
+    after_png = out_dir / "online-mario-playing.png"
+    page.screenshot(path=str(after_png))
+    full = out_dir / "online-mario-playing-screen.png"
+    subprocess.run(["/usr/sbin/screencapture", "-x", str(full)], check=False)
+    time_dropped = (before["time"] - after["time"]) if before["time"] is not None and after["time"] is not None else 0
+    passed = (not after["paused"]) and time_dropped >= 5
+    return _finish_report(
+        "online-mario",
+        passed=passed,
+        started=started,
+        cursor=cursor,
+        out_dir=out_dir,
+        screenshot=after_png,
+        full_screen=full,
+        start_screenshot=before_png,
+        query="mario game online play",
+        picked_title=chosen["title"],
+        picked_cite=chosen["cite"],
+        landed_url=page.url[:160],
+        iframe_rect={k: round(v, 1) for k, v in iframe_point.items()},
+        before=before,
+        after=after,
+        time_dropped=time_dropped,
+        move_keys=move_keys,
+        dismissed=dismissed,
+        result_titles=[item["title"] for item in results[:5]],
+    )
+
+
 # ---------------------------------------------------------------------------
 # CLI
 # ---------------------------------------------------------------------------
@@ -1538,7 +1748,7 @@ def main(argv: list[str] | None = None) -> int:
         "scenario",
         nargs="?",
         default="all",
-        choices=["job", "inbox", "search", "aim", "dino", "snake", "breakout", "online-snake", "online-run3", "all"],
+        choices=["job", "inbox", "search", "aim", "dino", "snake", "breakout", "online-dino", "online-snake", "online-run3", "all"],
     )
     parser.add_argument("--helper", default=str(DEFAULT_HELPER), help="MakiInput helper binary")
     parser.add_argument("--out", default=str(Path.home() / ".machina" / "maki-bench"), help="output directory")
@@ -1564,7 +1774,7 @@ def main(argv: list[str] | None = None) -> int:
     thread = threading.Thread(target=server.serve_forever, name="maki-bench-server", daemon=True)
     thread.start()
     base_url = f"http://127.0.0.1:{server.server_address[1]}"
-    all_scenarios = ["job", "inbox", "search", "aim", "dino", "snake", "breakout", "online-snake", "online-run3"]
+    all_scenarios = ["job", "inbox", "search", "aim", "dino", "snake", "breakout", "online-dino", "online-snake", "online-run3"]
     runners = {
         "job": run_job,
         "inbox": run_inbox,
@@ -1573,6 +1783,7 @@ def main(argv: list[str] | None = None) -> int:
         "dino": run_dino,
         "snake": run_snake,
         "breakout": run_breakout,
+        "online-dino": run_online_dino,
         "online-snake": run_online_snake,
         "online-run3": run_online_run3,
     }

@@ -565,6 +565,14 @@ New local scenarios (all use the same real `Cursor` helper, 0 model tokens,
 
 New online scenarios (real Bing + real public sites; network-dependent):
 
+- `online-dino`: Bing query `dinosaur game online play` → pick result with
+  cite `chromedino.com` / title containing `Dinosaur Game` + `Chrome Dino` →
+  `https://chromedino.com/` → click `canvas.runner-canvas`, Space to start,
+  then jump with real Space keys using live `Runner.instance_.horizon.obstacles`
+  (gap < 95 px, not jumping, on ground). **PASS: score 100, 8 jumps, 0 crashes,
+  33.5 s wall, 14 actions (3 clicks + 11 keys including search/start), 0
+  tokens/retries.** State source: `Runner.instance_.distanceMeter.digits`,
+  `tRex`, `horizon.obstacles` (NOT `R.obstacles`, which is an empty decoy).
 - `online-snake`: Bing query `google snake` → pick result with cite
   `www.google.com › fbx` (Bing anchors have `target=_blank`; runner switches
   picked anchor to `_self` so the real click navigates in-tab) → Google Snake
@@ -597,7 +605,11 @@ New online scenarios (real Bing + real public sites; network-dependent):
   holding ArrowRight + Space makes TIME tick down (396→390) and removes
   `UNPAUSE`; real key-down/key-up and scroll actions were added to `MakiInput
   --server` for this (`global_key_down`, `global_key_up`, `global_key holdMs`,
-  `global_scroll`), but no automated Mario target is committed yet.
+  `global_scroll`). `global_scroll` dy is in CGEvent lines (~2 px per line on
+  macOS; dy=-120 scrolled ~250 px), so scroll-to-iframe loops need small dy
+  like -30. The automated `run_online_mario` is currently NOT in `all`/CLI
+  choices because it is still flaky (cookie OK click + Bing paste intermittency
+  + scroll tuning); finish and stabilise it before exposing it.
 
 `dismiss_blockers` in `dexterity.py` handles cookie/consent/close clicks
 (leaf text allowlist `ok/accept/accept all/agree/close/...`, real cursor click).
