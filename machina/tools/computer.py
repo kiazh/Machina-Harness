@@ -88,7 +88,7 @@ async def _focus_native_window(app: str) -> bool:
         return True
     try:
         await _run_agent_desktop(
-            ["focus-window", "--app", app.strip(), "--timeout-ms", "5000"],
+            ["focus-window", "--app", app.strip()],
             timeout=6,
             headed=True,
         )

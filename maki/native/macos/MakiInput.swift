@@ -101,8 +101,20 @@ func serverRequest(_ object: [String: Any]) -> [String: Any] {
         guard let text = object["text"] as? String, !text.isEmpty, sendText(text) else { return ["outcome": "unavailable", "detail": "bad text"] }
         return ["outcome": "ok"]
     case "frontmost":
-        guard let app = NSWorkspace.shared.frontmostApplication else { return ["outcome": "unavailable", "detail": "no frontmost application"] }
-        return ["outcome": "ok", "name": app.localizedName ?? "", "bundle_id": app.bundleIdentifier ?? ""]
+        let options: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
+        if let windows = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] {
+            for window in windows {
+                guard let layer = window[kCGWindowLayer as String] as? Int, layer == 0,
+                      let pid = window[kCGWindowOwnerPID as String] as? Int32,
+                      let app = NSRunningApplication(processIdentifier: pid) else { continue }
+                let name = app.localizedName ?? (window[kCGWindowOwnerName as String] as? String) ?? ""
+                let bundle = app.bundleIdentifier ?? ""
+                if !name.isEmpty || !bundle.isEmpty {
+                    return ["outcome": "ok", "name": name, "bundle_id": bundle]
+                }
+            }
+        }
+        return ["outcome": "unavailable", "detail": "no frontmost window"]
     default:
         return ["outcome": "unavailable", "detail": "unknown action"]
     }

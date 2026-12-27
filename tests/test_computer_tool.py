@@ -493,6 +493,12 @@ for line in sys.stdin:
     assert "type" not in driver_cmds
     assert "click" not in driver_cmds
     assert driver_cmds.count("focus-window") == 3
+    focus_calls = [
+        json.loads(line)["argv"]
+        for line in driver_log.read_text(encoding="utf-8").splitlines()
+        if line.strip() and json.loads(line)["cmd"] == "focus-window"
+    ]
+    assert all("--timeout-ms" not in argv for argv in focus_calls)
     # Every batch input still gets a fresh post-action observation.
     assert driver_cmds.count("snapshot") == 3
     assert driver_cmds.count("get") == 3  # single type + two batch bounds lookups

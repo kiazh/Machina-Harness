@@ -517,7 +517,7 @@ class Orchestrator:
                        ) AS has_pending
                 FROM sessions s
                 LEFT JOIN LATERAL (
-                    SELECT m.task, m.status, m.response
+                    SELECT m.task, m.status, m.response, m.created_at
                     FROM agent_messages m
                     WHERE m.session_id = $1 AND m.child_session_id = s.id
                     ORDER BY m.created_at DESC, m.id DESC
