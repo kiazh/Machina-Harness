@@ -249,16 +249,16 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
             await _cleanup_stage("job_runner_stop", runner.stop, 10)
         try:
             from machina.control_plane.durable_turns import shutdown_detached_runner
-
+        except ImportError:
+            shutdown_detached_runner = None
+        if shutdown_detached_runner is not None:
             await _cleanup_stage("detached_runner_stop", shutdown_detached_runner, 8)
-        except Exception:
-            pass
         try:
             from machina.acp_client import acp_client_manager
-
+        except ImportError:
+            acp_client_manager = None
+        if acp_client_manager is not None:
             await _cleanup_stage("acp_client_close_all", acp_client_manager.close_all, 8)
-        except Exception:
-            pass
         if warmers_task is not None:
             warmers_task.cancel()
 
@@ -271,9 +271,10 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
             await _cleanup_stage("optimization_warmers_stop", _stop_warmers, 2)
         try:
             shadow_module = import_module("machina.core.optimization.shadow")
+        except ImportError:
+            shadow_module = None
+        if shadow_module is not None:
             await _cleanup_stage("optimization_shadow_drain", shadow_module.drain_shadow_tasks, 2)
-        except Exception:
-            pass
         if gateway is not None:
             await _cleanup_stage("gateway_close", gateway.close, 10)
         await _cleanup_stage("runtime_shutdown", runtime_services.shutdown, 15)

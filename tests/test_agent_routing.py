@@ -101,7 +101,8 @@ def test_generic_build_and_deploy_stay_with_core_roles():
 
 def test_routing_is_deterministic():
     task = "review security of the auth flow"
-    assert _auto_route_agent(task) == _auto_route_agent(task)
+    assert _auto_route_agent(task) == "security-reviewer"
+    assert _auto_route_agent(task) != _auto_route_agent("build a settings page")
 
 
 def test_bundled_adaptation_header_is_compact_and_keeps_the_tool_map():

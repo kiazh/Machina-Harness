@@ -106,6 +106,7 @@ __all__ = [
     "enable_detected",
     "load_state",
     "resolve_platform",
+    "run_supported",
     "run_task",
     "server_command",
     "state_path",
@@ -1810,6 +1811,10 @@ RUN_PLATFORMS: dict[str, list[str]] = {
     "codex": ["codex", "exec"],
     "hermes": ["hermes", "chat"],  # --query-file - (stdin) + stream-json
     "claude": ["claude", "-p"],
+    # Antigravity is detected and registered, but has no headless run adapter
+    # yet. It keeps the frozen run-interface key set aligned with PLATFORMS;
+    # run_supported() is false and run_task() returns a typed refusal.
+    "antigravity": ["agy"],
 }
 
 _RUN_DESCRIPTIONS: dict[str, str] = {
@@ -1826,12 +1831,26 @@ _RUN_DESCRIPTIONS: dict[str, str] = {
         "claude -p --output-format json --permission-mode dontAsk --max-turns 20 -- "
         "<prompt> — structured print-mode run (prompt after option terminator)"
     ),
+    "antigravity": "Antigravity has no headless run adapter yet; run `agy` directly",
 }
 
 
 def supported_runs() -> dict[str, str]:
-    """Platforms that support ``machina harnesses run``, with a usage hint."""
+    """Platforms in the frozen run interface, with a usage hint.
+
+    Check :func:`run_supported` before offering a platform as runnable;
+    keys such as Antigravity are present for interface shape only.
+    """
     return {key: _RUN_DESCRIPTIONS[key] for key in RUN_PLATFORMS}
+
+
+def run_supported(platform: str) -> bool:
+    """True only when *platform* has an implemented literal prompt mechanism."""
+    key = (platform or "").strip().lower()
+    prefix = RUN_PLATFORMS.get(key)
+    if prefix is None:
+        return False
+    return _literal_prompt_invocation(key, prefix, prefix[0], "") is not None
 
 
 # A provider can retire a model between runs. Hermes prints the replacement

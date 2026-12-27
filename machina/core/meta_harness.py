@@ -757,7 +757,7 @@ def _platform_availability(refresh: bool = False) -> dict[str, dict[str, Any]]:
             return _AVAILABILITY_CACHE[1]
     try:
         summary = interop.state_summary()
-        supported = set(interop.supported_runs())
+        supported = {key for key in interop.supported_runs() if interop.run_supported(key)}
         platforms = summary.get("platforms", {}) if isinstance(summary, dict) else {}
         rows: dict[str, dict[str, Any]] = {}
         for key in _EXTERNAL_KEYS:

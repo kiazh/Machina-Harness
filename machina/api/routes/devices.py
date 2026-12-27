@@ -176,12 +176,17 @@ async def pair_device(req: PairRequest) -> dict[str, Any]:
     owner_user_id = None
     try:
         from machina.control_plane.team_store import team_mode_enabled, team_store
-
-        if team_mode_enabled():
+    except ImportError:
+        raise HTTPException(503, "team store unavailable") from None
+    if team_mode_enabled():
+        try:
             owner = await team_store.ensure_user(record.operator)
             owner_user_id = owner["id"]
-    except Exception:
-        owner_user_id = None
+        except Exception as error:
+            # In team mode an orphaned device token would bypass per-user
+            # ownership, so an owner lookup failure refuses pairing.
+            log_event("mobile.device.pair_owner_failed", error=type(error).__name__)
+            raise HTTPException(503, f"team owner unavailable: {type(error).__name__}") from None
     try:
         device, token = await create_device(
             label=req.label if req.label is not None else record.label,

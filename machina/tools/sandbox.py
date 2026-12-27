@@ -8,7 +8,9 @@ its Firecracker VMM on Linux by the host's Kata runtime configuration.
 
 from __future__ import annotations
 
+import asyncio
 import os
+from contextlib import suppress
 
 HOST_BACKENDS = frozenset({"disabled", "local"})
 CONTAINER_BACKENDS = frozenset({"docker", "gvisor", "kata", "firecracker"})
@@ -61,6 +63,52 @@ def runtime_args(backend: str) -> list[str]:
         return []
     runtime = os.environ.get(_RUNTIME_ENV[value], "").strip() or DEFAULT_RUNTIMES[value]
     return ["--runtime", runtime]
+
+
+class ContainerBackendUnavailable(RuntimeError):
+    """Docker is missing, not running, or failed its bounded preflight."""
+
+
+async def require_docker() -> None:
+    """Probe Docker without blocking the asyncio event loop.
+
+    Both ``terminal`` and ``compute`` share this preflight so a slow or hung
+    Docker CLI cannot stall unrelated sessions for the 3 s deadline.
+    """
+    try:
+        process = await asyncio.create_subprocess_exec(
+            "docker",
+            "info",
+            "--format",
+            "{{.ServerVersion}}",
+            stdin=asyncio.subprocess.DEVNULL,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+    except OSError:
+        raise ContainerBackendUnavailable(
+            "container backend unavailable: Docker is not installed or not running"
+        ) from None
+    try:
+        await asyncio.wait_for(process.communicate(), timeout=3)
+    except TimeoutError:
+        with suppress(ProcessLookupError):
+            process.kill()
+        with suppress(Exception):
+            await process.wait()
+        raise ContainerBackendUnavailable(
+            "container backend unavailable: Docker is not installed or not running"
+        ) from None
+    except asyncio.CancelledError:
+        with suppress(ProcessLookupError):
+            process.kill()
+        with suppress(Exception):
+            await process.wait()
+        raise
+    if process.returncode != 0:
+        raise ContainerBackendUnavailable(
+            "container backend unavailable: Docker daemon is not reachable"
+        )
 
 
 def isolation_required_error(backend: str) -> str:

@@ -785,7 +785,7 @@ async def _interop_harness_rows() -> list[dict[str, Any]]:
         runs = interop.supported_runs()
         rows: list[dict[str, Any]] = []
         for result in results.values():
-            hint = runs.get(result.platform)
+            hint = runs.get(result.platform) if interop.run_supported(result.platform) else None
             rows.append(
                 {
                     "key": result.platform,

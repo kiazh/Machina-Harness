@@ -93,7 +93,9 @@ class JsonFormatter(logging.Formatter):
 
                         text = _redact(text).text
                     except Exception:
-                        pass
+                        # Never pass a potentially secret-bearing value through
+                        # just because the redactor failed.
+                        text = "[redaction unavailable]"
                 elif not isinstance(text, (int, float, bool)):
                     try:
                         text = str(text)

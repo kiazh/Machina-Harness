@@ -70,14 +70,15 @@ def test_auto_route_falls_back_to_harness_when_no_family():
 
 def test_auto_route_is_deterministic():
     task = "debug the failing integration test"
-    assert _auto_route_agent(task) == _auto_route_agent(task)
+    assert _auto_route_agent(task) == "coder"
+    assert _auto_route_agent(task) != _auto_route_agent("hi there")
 
 
 @pytest.mark.parametrize("bad", ["", "   ", None, "auto", "ANY", "best"])
 def test_auto_route_handles_edge_inputs_without_crashing(bad):
     # Empty / None / sentinel targets must degrade to a valid agent, never raise.
-    result = _auto_route_agent(bad if bad not in {"auto", "any", "best"} else "")
-    assert isinstance(result, str) and result
+    result = _auto_route_agent(bad)
+    assert result == "harness"
 
 
 def test_infer_families_tolerates_none_and_non_string_recent():

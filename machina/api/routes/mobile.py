@@ -614,12 +614,14 @@ async def mobile_sessions(
     except Exception as error:
         logger.warning("mobile session list could not load Maki (%s)", type(error).__name__)
 
-    try:
-        access = await team_store.session_access(
-            resident.id, principal=auth.principal, method=_auth_method(auth)
-        )
-    except Exception:
-        access = "manage" if auth.method == "api_key" else "none"
+    access = "none"
+    if resident is not None:
+        try:
+            access = await team_store.session_access(
+                resident.id, principal=auth.principal, method=_auth_method(auth)
+            )
+        except Exception:
+            access = "manage" if auth.method == "api_key" else "none"
     ordered = []
     if resident is not None and team_pure.access_satisfies(access, "read"):
         ordered.append(resident)

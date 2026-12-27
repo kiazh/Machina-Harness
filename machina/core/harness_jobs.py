@@ -497,7 +497,9 @@ def _flush_progress(
 
         text = _redact_output(text)
     except Exception:
-        pass
+        # A progress line can carry a credential; fail closed rather than
+        # emitting the unredacted diagnostic.
+        text = "[redaction unavailable]"
     visible = _visible_output(text)
     lines = [line for line in visible.splitlines() if line.strip()]
     if lines:

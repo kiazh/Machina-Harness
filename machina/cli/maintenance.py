@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import sys
 from pathlib import Path
@@ -1216,9 +1217,9 @@ def _remove_brew_postgres() -> tuple[bool, str]:
 
 def _valid_db_identifier(name: str) -> bool:
     """Conservative identifier check so DROP DATABASE can't escape its quoting."""
-    import re
-
-    return bool(re.match(r"^[A-Za-z_][A-Za-z0-9_]{0,62}$", name or ""))
+    # fullmatch (not ``$``): Python's ``$`` also matches before a trailing
+    # newline, which is not a valid PostgreSQL identifier character.
+    return bool(re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,62}", name or ""))
 
 
 def _split_database_dsn(dsn: str) -> tuple[str, str] | None:

@@ -79,7 +79,9 @@ def _clean_reason(reason: object) -> str:
 
         text = redact_secrets(text).text
     except Exception:
-        pass
+        # Restart reasons can quote user/tool text; fail closed if the
+        # redactor is unavailable instead of persisting or exposing it raw.
+        return "runtime restart requested"
     return text.strip() or "runtime restart requested"
 
 

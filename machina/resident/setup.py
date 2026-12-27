@@ -17,6 +17,7 @@ import tempfile
 import time
 from pathlib import Path
 
+from machina import __version__
 from machina.observability.instrumentation import log_event
 
 APP_NAME = "Maki.app"
@@ -231,8 +232,6 @@ def _compose_bundle(maki_dir: Path, binary: Path, app: Path) -> None:
         folder = maki_dir / asset
         if folder.is_dir():
             shutil.copytree(folder, app / RESOURCES / asset)
-    from machina import __version__
-
     info = {
         "CFBundleName": "Maki",
         "CFBundleDisplayName": "Maki",
@@ -304,8 +303,6 @@ def setup_desktop(
         _ensure_gateway(token_path)
         _retire_legacy()
         info = _bundle_info(app)
-        from machina import __version__
-
         same_version = info.get("CFBundleShortVersionString") == __version__
         if same_version and _bundle_complete(app):
             _open(app)

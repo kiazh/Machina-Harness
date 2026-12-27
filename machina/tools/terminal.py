@@ -19,10 +19,12 @@ from machina.core.exceptions import ToolError, ValidationError
 from machina.observability.diagnostics import record_failure
 from machina.tools.base import registry
 from machina.tools.sandbox import (
+    ContainerBackendUnavailable,
     container_backend,
     is_isolated_backend,
     is_wasm_backend,
     isolation_required_error,
+    require_docker,
     runtime_args,
     validate_backend,
 )
@@ -543,21 +545,13 @@ async def terminal(
 
         # SECURITY.md promises that an unavailable container backend refuses
         # execution. The mode check alone only proved the *setting*; probe the
-        # daemon once per call before building a command that would fail
-        # opaquely (or, worse, be mistaken for an executed command).
+        # daemon once per call (async, so a hung Docker CLI never blocks the
+        # event loop) before building a command that would fail opaquely (or,
+        # worse, be mistaken for an executed command).
         try:
-            preflight = subprocess.run(
-                ["docker", "info", "--format", "{{.ServerVersion}}"],
-                capture_output=True,
-                timeout=3,
-                check=False,
-            )
-        except (OSError, subprocess.TimeoutExpired):
-            raise ValidationError(
-                "container backend unavailable: Docker is not installed or not running"
-            ) from None
-        if preflight.returncode != 0:
-            raise ValidationError("container backend unavailable: Docker daemon is not reachable")
+            await require_docker()
+        except ContainerBackendUnavailable as error:
+            raise ValidationError(str(error)) from None
 
         # Identifiable handle retained for stop/remove on cancellation,
         # timeout, or lease loss (AH-AUDIT-023). --rm removes it on stop.

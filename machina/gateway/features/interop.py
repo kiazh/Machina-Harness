@@ -55,6 +55,9 @@ from machina.interop import (
     enable,
     resolve_platform,
 )
+from machina.interop import (
+    run_supported as _platform_run_supported,
+)
 
 if TYPE_CHECKING:
     from machina.core.models import Session
@@ -329,6 +332,8 @@ async def interop_list(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
     harnesses = []
     for result in results.values():
         hint = runs.get(result.platform)
+        if hint is not None and not _platform_run_supported(result.platform):
+            hint = None
         row = {
             "key": result.platform,
             "label": result.label,

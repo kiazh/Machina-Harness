@@ -454,7 +454,7 @@ class PluginHost:
 
     async def tools(self, manifest: PluginManifest, directory: Path) -> tuple[PluginTool, ...]:
         async with self._lock(manifest.id):
-            process = self._process_for(manifest, directory)
+            process = await self._process_for(manifest, directory)
             await process.start()
             return process.tools
 
@@ -466,7 +466,7 @@ class PluginHost:
         arguments: Mapping[str, Any] | None = None,
     ) -> PluginCallResult:
         async with self._lock(manifest.id):
-            process = self._process_for(manifest, directory)
+            process = await self._process_for(manifest, directory)
             try:
                 return await process.call(tool, arguments or {})
             except PluginRuntimeError:
@@ -474,10 +474,14 @@ class PluginHost:
                 self._processes.pop(manifest.id, None)
                 raise
 
-    def _process_for(self, manifest: PluginManifest, directory: Path) -> PluginProcess:
+    async def _process_for(self, manifest: PluginManifest, directory: Path) -> PluginProcess:
         existing = self._processes.get(manifest.id)
         if existing is not None and existing.manifest.entrypoint != manifest.entrypoint:
-            asyncio.create_task(existing.stop())
+            # A manifest replacement must finish teardown before the new
+            # process is registered under the same id.
+            await existing.stop()
+            if self._processes.get(manifest.id) is existing:
+                self._processes.pop(manifest.id, None)
             existing = None
         if existing is None:
             existing = PluginProcess(manifest, directory)
@@ -504,7 +508,7 @@ class PluginHost:
                 continue
             try:
                 async with self._lock(manifest.id):
-                    process = self._process_for(manifest, plugin_directory)
+                    process = await self._process_for(manifest, plugin_directory)
                     await process.start()
                     if process.hooks:
                         active.append(manifest.id)

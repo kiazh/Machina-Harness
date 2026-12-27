@@ -192,4 +192,9 @@ async def test_chunk_migration_upgrades_an_old_database_and_is_idempotent(
 
 def test_chunk_text_is_deterministic_for_the_same_content() -> None:
     content = "# A\n\ntext\n\n## B\n\nmore text\n"
-    assert chunk_text(content) == chunk_text(content)
+    chunks = chunk_text(content)
+    assert [chunk.heading_path for chunk in chunks] == [("A",), ("A", "B")]
+    assert [chunk.kind for chunk in chunks] == ["markdown", "markdown"]
+    assert "".join(chunk.content for chunk in chunks) == content
+    assert chunk_text(content) == chunks
+    assert chunk_text("") == []

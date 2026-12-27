@@ -5,6 +5,8 @@
 - Maki is now the single desktop UI: Setup provisions the Rust/Tauri `Maki.app` (from the bundled `maki/` sources), `/agent start` opens Maki, and the legacy Swift `MachinaNotch.app` is stopped and removed. No backward-compatible fallback to the old notch app remains.
 - Package source archives now include `maki/` (without Rust build output) and the hosted `web/` sources so package installs can build and launch the new desktop app. The managed service keeps auto-update enabled and checks the published release in the background.
 - Maki no longer honors `MAKI_KEEP_LEGACY`; launching it always retires the legacy notch process.
+- Hardening from the 2026-12-26 mega-audit: secret redaction now fails closed in harness progress, structured log extras, and restart reasons; team-mode device pairing refuses 503 instead of creating an orphaned ownerless device; Docker preflight is one shared async helper so a hung CLI cannot block the event loop; plugin manifest replacement awaits the old process stop; `Database.close()` detaches the pool before awaiting close; trailing-newline DB identifiers are rejected; optional teardown hooks catch only `ImportError`; missing Maki residents no longer trigger an ownership lookup; stderr pipe close drains buffered output before closing its read fd.
+- Strengthened regression tests for edge inputs, self-equality assertions, and zero-assertion history condensation.
 
 
 ## 2.10.20 - 2026-12-23

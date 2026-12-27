@@ -19,7 +19,6 @@ data.
 from __future__ import annotations
 
 import os
-import subprocess
 import sys
 import uuid
 from pathlib import Path
@@ -29,10 +28,12 @@ from machina.core.exceptions import ToolError, ValidationError
 from machina.observability.diagnostics import record_failure
 from machina.tools.base import registry
 from machina.tools.sandbox import (
+    ContainerBackendUnavailable,
     container_backend,
     is_isolated_backend,
     is_wasm_backend,
     isolation_required_error,
+    require_docker,
     runtime_args,
     validate_backend,
 )
@@ -106,25 +107,18 @@ def _resolve_input(input_path: str) -> str:
     return str(resolved)
 
 
-def _container_plan(args: list[str], *, workdir: str, sandbox: str) -> tuple[list[str], str | None]:
+async def _container_plan(
+    args: list[str], *, workdir: str, sandbox: str
+) -> tuple[list[str], str | None]:
     """Wrap *args* in the configured OCI sandbox; refuse wasm/unavailable."""
     from machina.core.config import config
 
     if is_wasm_backend(sandbox):
         raise ValidationError("compute requires a container backend, not wasm")
     try:
-        preflight = subprocess.run(
-            ["docker", "info", "--format", "{{.ServerVersion}}"],
-            capture_output=True,
-            timeout=3,
-            check=False,
-        )
-    except (OSError, subprocess.TimeoutExpired):
-        raise ValidationError(
-            "container backend unavailable: Docker is not installed or not running"
-        ) from None
-    if preflight.returncode != 0:
-        raise ValidationError("container backend unavailable: Docker daemon is not reachable")
+        await require_docker()
+    except ContainerBackendUnavailable as error:
+        raise ValidationError(str(error)) from None
     name = f"machina-compute-{uuid.uuid4().hex[:12]}"
     image = config.get("terminal_image")
     wrapped = [
@@ -360,7 +354,9 @@ async def compute(
 
     container_name: str | None = None
     if is_container:
-        args, container_name = _container_plan(args, workdir=resolved_workdir, sandbox=sandbox)
+        args, container_name = await _container_plan(
+            args, workdir=resolved_workdir, sandbox=sandbox
+        )
     env = _environment(language, resolved_input)
 
     from machina.core.artifacts import artifact_store

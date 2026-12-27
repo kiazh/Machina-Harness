@@ -84,7 +84,9 @@ async def harness_delegate(
     if not _MIN_TIMEOUT <= seconds <= _MAX_TIMEOUT:
         raise ToolError(f"timeout must be between {_MIN_TIMEOUT} and {_MAX_TIMEOUT} seconds")
 
-    supported = interop.supported_runs()
+    supported = {
+        key: value for key, value in interop.supported_runs().items() if interop.run_supported(key)
+    }
     requested = str(platform or "").strip().lower()
     routed = False
     run_text = text

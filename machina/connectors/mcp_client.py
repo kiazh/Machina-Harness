@@ -218,6 +218,7 @@ class _PipeStderr:
         self._read_fd, write_fd = os.pipe()
         self.file = os.fdopen(write_fd, "w", encoding="utf-8", errors="replace")
         self._drainer: asyncio.Task | None = None
+        self._closed = False
 
     def _consume(self, chunk: bytes) -> None:
         text = chunk.decode("utf-8", "replace")
@@ -284,26 +285,38 @@ class _PipeStderr:
             self._drainer = asyncio.ensure_future(self._drain_loop())
 
     async def close(self) -> None:
+        if self._closed:
+            return
+        self._closed = True
+        # ``self.file`` is the WRITE end handed to the child's stderr. Close it
+        # first so the child's writes reach EOF, then let the drainer task
+        # consume buffered bytes and remove its loop reader before the READ
+        # fd (``_read_fd``) closes. Cancelling the drainer first would deadlock
+        # on the still-open write end and drop buffered diagnostics.
         try:
             self.file.close()
         except Exception:
             pass
-        if self._drainer is not None:
-            try:
-                await asyncio.wait_for(asyncio.shield(self._drainer), timeout=2.0)
-            except (TimeoutError, asyncio.CancelledError):
-                self._drainer.cancel()
-                # Let the reader task unwind (it removes its loop reader)
-                # before the fd closes: a reader still registered on a closed
-                # descriptor makes the selector unregister a dead fd.
-                try:
-                    await asyncio.wait_for(asyncio.shield(self._drainer), timeout=1.0)
-                except (TimeoutError, asyncio.CancelledError):
-                    pass
+        drainer = self._drainer
+        self._drainer = None
         try:
-            os.close(self._read_fd)
-        except OSError:
-            pass
+            if drainer is not None:
+                try:
+                    await asyncio.wait_for(asyncio.shield(drainer), timeout=2.0)
+                except (TimeoutError, asyncio.CancelledError):
+                    drainer.cancel()
+                    # Let the reader task unwind (it removes its loop reader)
+                    # before the fd closes: a reader still registered on a
+                    # closed descriptor makes the selector unregister a dead fd.
+                    try:
+                        await asyncio.wait_for(asyncio.shield(drainer), timeout=1.0)
+                    except (TimeoutError, asyncio.CancelledError):
+                        pass
+        finally:
+            try:
+                os.close(self._read_fd)
+            except OSError:
+                pass
 
     def read_text(self) -> str:
         return "".join(self._chunks)

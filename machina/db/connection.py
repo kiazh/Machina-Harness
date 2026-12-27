@@ -454,8 +454,10 @@ class Database:
         """Close the pool."""
         if self._pool is None:
             return
-        await self._pool.close()
-        self._pool = None
+        # Detach the closing pool first so cancellation during await cannot
+        # leave ``connected`` true for a pool that is going away.
+        pool, self._pool = self._pool, None
+        await pool.close()
 
     @property
     def connected(self) -> bool:
