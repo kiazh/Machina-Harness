@@ -148,7 +148,25 @@ fn luma_from_scaled_png(_dir: &std::path::Path, _id: u64) -> Option<Vec<f32>> {
     None
 }
 
+static SCREEN_PERMISSION_LOGGED: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+
+fn screen_capture_available(state: &AppState) -> bool {
+    if crate::native::screen_recording_allowed() {
+        return true;
+    }
+    if SCREEN_PERMISSION_LOGGED.set(()).is_ok() {
+        crate::native::log(
+            state,
+            "screen recording permission unavailable; layout capture skipped (grant Screen Recording in System Settings)",
+        );
+    }
+    false
+}
+
 pub fn capture_grid(state: &AppState) -> Option<ScreenGrid> {
+    if !screen_capture_available(state) {
+        return None;
+    }
     let started = std::time::Instant::now();
     let dir = state.home.join("cache").join("maki-layout");
     let _ = fs::create_dir_all(&dir);
@@ -202,6 +220,9 @@ pub fn capture_grid(state: &AppState) -> Option<ScreenGrid> {
 /// Refresh the screen-detail grid in the background. Cheap enough to call
 /// repeatedly: skipped while fresh or while another capture is running.
 pub fn prefetch(state: &Arc<AppState>) {
+    if !crate::native::screen_recording_allowed() {
+        return;
+    }
     let fresh = {
         let core = state.core.lock().unwrap();
         core.screen_grid

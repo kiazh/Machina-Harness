@@ -913,7 +913,7 @@
         h('div', { class: 'setting-row' },
           h('div', { class: 'setting-text' },
             h('p', { class: 'setting-title' }, 'Desktop input'),
-            h('p', { class: 'setting-note' }, `${formatPlatform(platform)} · ${permissions.desktopReady ? 'ready to click and type' : 'needs system permission'}`),
+            h('p', { class: 'setting-note' }, `${formatPlatform(platform)} · ${permissions.desktopReady ? (permissions.screenRecording ? 'ready to click, type, and capture' : 'click and type ready · screen capture needs permission') : 'needs system permission'}`),
           ),
           textButton('Open settings', 'open-permissions'),
         ),

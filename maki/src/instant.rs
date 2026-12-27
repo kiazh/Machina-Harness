@@ -332,6 +332,54 @@ fn normalize_chord(text: &str) -> Option<String> {
     Some(parts.join("+"))
 }
 
+fn encode_query(value: &str) -> String {
+    let mut out = String::new();
+    for byte in value.as_bytes() {
+        match *byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(*byte as char);
+            }
+            b' ' => out.push('+'),
+            other => out.push_str(&format!("%{:02X}", other)),
+        }
+    }
+    out
+}
+
+fn search_request(raw: &str) -> Option<String> {
+    let trimmed = raw.trim().trim_end_matches(['.', '!', '?']);
+    let lower = trimmed.to_lowercase();
+    let mut query = None;
+    for prefix in [
+        "open google search for ",
+        "open google search ",
+        "open google and search for ",
+        "open google and search ",
+        "search google for ",
+        "search google ",
+        "google search for ",
+        "google search ",
+    ] {
+        if lower.starts_with(prefix) {
+            query = Some(trimmed[prefix.len()..].trim());
+            break;
+        }
+    }
+    let query = query?;
+    let query = query.trim_matches(|c| c == '"' || c == '\'' || c == '“' || c == '”');
+    if query.is_empty() || query.chars().count() > 200 || query.chars().any(|c| c.is_control()) {
+        return None;
+    }
+    let lowered = query.to_lowercase();
+    if [" then ", " and then "].iter().any(|marker| lowered.contains(marker)) {
+        return None;
+    }
+    Some(format!(
+        "https://www.google.com/search?q={}",
+        encode_query(query)
+    ))
+}
+
 fn parse(raw: &str, platform: &str) -> Option<Instant> {
     if raw.trim().is_empty() || raw.contains('\n') || raw.chars().count() > 2000 {
         return None;
@@ -377,6 +425,16 @@ fn parse(raw: &str, platform: &str) -> Option<Instant> {
     }
     if let Some(variant) = chess_board_request(&low) {
         return Some(Instant::ChessBoard { variant });
+    }
+
+    if let Some(target) = search_request(&request) {
+        return Some(Instant::Open { target });
+    }
+    if matches!(
+        low.as_str(),
+        "open google search" | "search google" | "google search"
+    ) {
+        return None;
     }
 
     let open_rest: Option<&str> = if low.starts_with("open up ") {
@@ -896,6 +954,10 @@ mod tests {
         assert_eq!(parse("go to youtube", "darwin"), Some(Instant::Open { target: "https://www.youtube.com".into() }));
         assert_eq!(parse("launch GitHub", "darwin"), Some(Instant::Open { target: "https://github.com".into() }));
         assert_eq!(parse("open Google Drawings", "darwin"), Some(Instant::Open { target: "https://docs.google.com/drawings/".into() }));
+        assert_eq!(parse("open google search youtube", "darwin"), Some(Instant::Open { target: "https://www.google.com/search?q=youtube".into() }));
+        assert_eq!(parse("google search rust async", "darwin"), Some(Instant::Open { target: "https://www.google.com/search?q=rust+async".into() }));
+        assert_eq!(parse("search google for \"maki app\"", "darwin"), Some(Instant::Open { target: "https://www.google.com/search?q=maki+app".into() }));
+        assert_eq!(parse("open google search", "darwin"), None);
         // Drawing a chessboard is a deterministic local workflow on Maki
         // Canvas, not a browser-use worker task or a pasted image.
         assert_eq!(parse("open Google Drawings and draw a realistic chess board", "darwin"), Some(Instant::ChessBoard { variant: "3d" }));

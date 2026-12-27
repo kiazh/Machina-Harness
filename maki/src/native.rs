@@ -45,11 +45,21 @@ extern "system" {
     fn GetCursorPos(point: *mut WinPoint) -> i32;
 }
 
+#[cfg(target_os = "macos")]
+pub fn screen_recording_allowed() -> bool {
+    unsafe { CGPreflightScreenCaptureAccess() }
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn screen_recording_allowed() -> bool {
+    true
+}
+
 pub fn permissions_json() -> Value {
     #[cfg(target_os = "macos")]
     {
         let accessibility = unsafe { AXIsProcessTrusted() };
-        let screen_recording = unsafe { CGPreflightScreenCaptureAccess() };
+        let screen_recording = screen_recording_allowed();
         json!({
             "accessibility": accessibility,
             "screenRecording": screen_recording,

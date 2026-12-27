@@ -84,8 +84,16 @@ fn add_context7(app: AppHandle, state: Arc<AppState>) {
 
 fn open_permissions() {
     if cfg!(target_os = "macos") {
+        let permissions = crate::native::permissions_json();
+        let pane = if permissions.get("accessibility").and_then(|v| v.as_bool()) == Some(true) {
+            "Privacy_ScreenCapture"
+        } else {
+            "Privacy_Accessibility"
+        };
         let _ = Command::new("/usr/bin/open")
-            .arg("x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")
+            .arg(format!(
+                "x-apple.systempreferences:com.apple.preference.security?{pane}"
+            ))
             .spawn();
     } else if cfg!(target_os = "windows") {
         let _ = Command::new("cmd").args(["/C", "start", "ms-settings:privacy"]).spawn();

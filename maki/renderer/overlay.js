@@ -538,11 +538,14 @@
       layout,
       duration,
       delay,
+      hold: options.hold ?? null,
+      fade: options.fade ?? 450,
       pointAt,
-      draw(context, t) {
+      draw(context, t, opacity = 1) {
         const progress = clamp(t, 0, 1);
         const reveal = easeOutCubic(progress);
         const charsToShow = Math.ceil(totalChars * reveal);
+        const alpha = clamp(opacity, 0, 1);
         let consumed = 0;
         context.save();
         context.textBaseline = 'middle';
@@ -564,11 +567,11 @@
           context.beginPath();
           context.rect(left - 6, y - layout.fontSize, Math.max(0, (line.width + 12) * fraction), layout.fontSize * 2.2);
           context.clip();
-          context.globalAlpha = 0.86;
+          context.globalAlpha = 0.86 * alpha;
           context.strokeStyle = C.ink;
           context.lineWidth = Math.max(4.5, layout.fontSize * 0.18);
           context.strokeText(line.text, left, y);
-          context.globalAlpha = 1;
+          context.globalAlpha = alpha;
           context.fillStyle = options.color || C.paper;
           context.fillText(line.text, left, y);
           context.restore();
@@ -577,7 +580,7 @@
             // machine noise instead of wiping in like a slide transition.
             const noise = SCRAMBLE[Math.floor(performance.now() / 55 + i * 3) % SCRAMBLE.length];
             context.save();
-            context.globalAlpha = 0.9;
+            context.globalAlpha = 0.9 * alpha;
             context.fillStyle = options.color === C.vermilion ? C.paper : C.vermilion;
             context.fillText(noise, left + line.width * fraction + layout.fontSize * 0.22, y);
             context.restore();
@@ -1001,6 +1004,10 @@
         maxHeight: Math.max(160, H - 180),
         color: response.failed ? C.alert : C.paper,
         duration: clamp(180 + text.length * 6, 240, 780),
+        // Read time after the reveal, then a short fade out. Responses must
+        // never sit on the glass indefinitely.
+        hold: clamp(1600 + text.length * 45, 2400, 12000),
+        fade: 450,
       }, 0);
       items.push(item);
     } else {
@@ -1056,9 +1063,18 @@
   }
 
   function updateArtworks(now) {
-    if (!state.sketchActive) return;
     const elapsed = now - state.sketchStart;
-    if (elapsed > state.sketchEnd) state.sketchActive = false;
+    state.artworks = state.artworks.filter((item) => {
+      if (item.hold === null || item.hold === undefined) return true;
+      const end = (item.delay || 0) + item.duration + item.hold + (item.fade || 0);
+      return elapsed < end;
+    });
+    state.sketchActive = state.artworks.some((item) => {
+      const revealEnd = (item.delay || 0) + item.duration;
+      if (elapsed < revealEnd) return true;
+      if (item.hold === null || item.hold === undefined) return false;
+      return elapsed < revealEnd + item.hold + (item.fade || 0);
+    });
   }
 
   function drawArtworks(context, now) {
@@ -1067,7 +1083,16 @@
       const start = item.delay || 0;
       if (elapsed < start) continue;
       const t = clamp((elapsed - start) / item.duration, 0, 1);
-      item.draw(context, t);
+      let opacity = 1;
+      if (item.hold !== null && item.hold !== undefined) {
+        const fadeStart = start + item.duration + item.hold;
+        if (elapsed > fadeStart) {
+          const fade = Math.max(1, item.fade || 450);
+          opacity = clamp(1 - (elapsed - fadeStart) / fade, 0, 1);
+        }
+      }
+      if (opacity <= 0) continue;
+      item.draw(context, t, opacity);
     }
   }
 

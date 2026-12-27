@@ -245,7 +245,21 @@ def _compose_bundle(maki_dir: Path, binary: Path, app: Path) -> None:
         "NSHighResolutionCapable": True,
     }
     (app / PLIST).write_bytes(plistlib.dumps(info))
-    signed = _command("/usr/bin/codesign", "--force", "--deep", "--sign", "-", str(app), timeout=60)
+    # Ad-hoc signing normally binds TCC permissions to the binary cdhash, so
+    # every rebuilt Maki loses Accessibility/Screen Recording. An explicit
+    # identifier-based designated requirement keeps the app identity stable
+    # across local rebuilds and Setup upgrades.
+    signed = _command(
+        "/usr/bin/codesign",
+        "--force",
+        "--deep",
+        "--sign",
+        "-",
+        "--requirements",
+        '=designated => identifier "com.machina.maki"',
+        str(app),
+        timeout=60,
+    )
     if signed.returncode:
         raise DesktopSetupError(f"Could not sign Maki: {(signed.stderr or signed.stdout).strip()}")
     if not _bundle_info(app):
