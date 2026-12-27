@@ -851,6 +851,22 @@ def _input_bound(messages: list[dict[str, str]]) -> int:
     return len(json.dumps(messages, ensure_ascii=False).encode()) + 256
 
 
+def _bounded_excerpt(text: str, max_bytes: int) -> str:
+    """Preview an excerpt with both opening and closing text preserved."""
+    encoded = text.encode("utf-8")
+    if len(encoded) <= max_bytes:
+        return text
+    marker = b"\n...\n"
+    if max_bytes < 64:
+        # Tight budgets keep the opening (tests and callers rely on the prefix).
+        return encoded[:max_bytes].decode("utf-8", errors="ignore")
+    tail_bytes = max(4, (max_bytes - len(marker)) * 2 // 3)
+    head_bytes = max_bytes - len(marker) - tail_bytes
+    head = encoded[:head_bytes].decode("utf-8", errors="ignore")
+    tail = encoded[-tail_bytes:].decode("utf-8", errors="ignore")
+    return f"{head}\n...\n{tail}"
+
+
 def _messages(
     projects: list[dict[str, Any]],
     verified_work: dict[str, str],
@@ -938,8 +954,9 @@ def _messages(
     for limit in (None, 320, 160, 80, 40, 24):
         if limit is not None:
             for row in evidence:
-                for field in ("title", "interest", "lastArtifactExcerpt"):
+                for field in ("title", "interest"):
                     row[field] = truncate_utf8(row[field], limit)[0]
+                row["lastArtifactExcerpt"] = _bounded_excerpt(row["lastArtifactExcerpt"], limit)
                 for field in ("nextQuestion", "lastReflection"):
                     row[field] = truncate_utf8(row[field], limit // 2)[0]
             for theme in themes:
@@ -964,14 +981,38 @@ def _messages(
     # most important evidence and a short self-context rather than failing a
     # cycle forever.
     if projection.get("candidateActivities"):
-        projection["candidateActivities"] = projection["candidateActivities"][:2]
+        projection["candidateActivities"] = projection["candidateActivities"][:1]
+        for candidate in projection["candidateActivities"]:
+            for field in ("title", "interest", "rationale", "key"):
+                if candidate.get(field):
+                    candidate[field] = truncate_utf8(str(candidate[field]), 24)[0]
+    if projection.get("suggestedDirection"):
+        direction = projection["suggestedDirection"]
+        for field in ("title", "interest", "rationale"):
+            if direction.get(field):
+                direction[field] = truncate_utf8(str(direction[field]), 24)[0]
+    if projection.get("selfContext"):
+        projection["selfContext"] = truncate_utf8(str(projection["selfContext"]), 240)[0]
+    messages[1]["content"] = json.dumps(projection, ensure_ascii=False)
+    if _input_bound(messages) <= INPUT_BOUND:
+        return messages
+    for row in evidence:
+        row["nextQuestion"] = ""
+        row["lastReflection"] = ""
+        row["lastArtifactName"] = None
+        row["title"] = truncate_utf8(row["title"], 12)[0]
+        row["interest"] = truncate_utf8(row["interest"], 12)[0]
+        row["lastArtifactExcerpt"] = truncate_utf8(row["lastArtifactExcerpt"], 16)[0]
+    messages[1]["content"] = json.dumps(projection, ensure_ascii=False)
+    if _input_bound(messages) <= INPUT_BOUND:
+        return messages
+    if projection.get("selfContext"):
+        projection["selfContext"] = truncate_utf8(str(projection["selfContext"]), 120)[0]
     messages[1]["content"] = json.dumps(projection, ensure_ascii=False)
     if _input_bound(messages) <= INPUT_BOUND:
         return messages
     projection.pop("candidateActivities", None)
     projection.pop("suggestedDirection", None)
-    if projection.get("selfContext"):
-        projection["selfContext"] = truncate_utf8(str(projection["selfContext"]), 240)[0]
     messages[1]["content"] = json.dumps(projection, ensure_ascii=False)
     if _input_bound(messages) <= INPUT_BOUND:
         return messages

@@ -933,7 +933,7 @@ async def test_resident_persona_defaults_and_operator_preferences_are_bounded(
     assert (await store.get_profile())["persona"] == store.DEFAULT_PERSONA
     context = await store.resident_context_block(str(session.id))
     assert "persistent digital companion" in context
-    assert "Talk like a regular person" in context
+    assert "Talk like a real person" in context
     assert "（" not in context
     await store.update_profile(persona="Use understated humor.")
     assert "Use understated humor." in await store.resident_context_block(str(session.id))
@@ -941,7 +941,8 @@ async def test_resident_persona_defaults_and_operator_preferences_are_bounded(
         "screen", "frontmost", {"app": "An old terminal", "selection": "stale output"}
     )
     greeting = await store.resident_context_block(str(session.id), greeting=True)
-    assert "A greeting deserves a greeting" in greeting
+    assert greeting.startswith("# Maki")
+    assert "Operator's persona preferences" not in greeting
     assert "stale output" not in greeting
     assert "stale output" not in await store.resident_context_block(str(session.id))
 

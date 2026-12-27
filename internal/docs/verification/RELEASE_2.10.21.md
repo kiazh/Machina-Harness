@@ -30,5 +30,5 @@ machina update
 
 ## Artifact hashes
 
-- `machina-harness-2.10.21.tgz`: `411c7b9ef0d97d34bd1392b456f63a70056c05745fbe4b263be6ccffaebb1c48`
-- `machina-setup-source-2.10.21.tar.gz`: `efd1407b630cf3a77a78cbdb6c44405373f7807e0b30746fffb0555f59009b7e`
+- `machina-harness-2.10.21.tgz`: `3e560e10218691c73fcfcda66e19190cc7f66a2d8624d90c791eab999cd76201`
+- `machina-setup-source-2.10.21.tar.gz`: `b36f0fe8632c7a386e44c244181f485e661168af933d78d5bf1151fe62ef0139`
