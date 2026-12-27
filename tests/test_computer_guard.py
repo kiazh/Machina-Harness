@@ -55,6 +55,54 @@ def test_batch_validation_is_atomic_and_bounded():
         validate_batch([{"action": "observe"}, {"action": "click"}])
 
 
+def test_native_batch_controls_are_preflighted_and_classified():
+    steps = validate_batch(
+        [
+            {"action": "list_windows", "app": "Finder"},
+            {"action": "double_click", "ref": "@s1:e1"},
+            {"action": "set_value", "ref": "@s1:e2", "text": "hello"},
+            {"action": "select", "ref": "@s1:e3", "text": "Arial"},
+            {"action": "check", "ref": "@s1:e4"},
+            {"action": "scroll", "ref": "@s1:e5", "key": "up", "text": "4"},
+        ],
+        app="Calculator",
+    )
+    assert [step["action"] for step in steps] == [
+        "list_windows",
+        "double_click",
+        "set_value",
+        "select",
+        "check",
+        "scroll",
+    ]
+    assert steps[0]["risk"] == "read"
+    assert steps[1]["risk"] == "input"
+    assert steps[2]["risk"] == "input" and steps[2]["app"] == "Calculator"
+    assert steps[3]["text"] == "Arial"
+    assert steps[5]["key"] == "up" and steps[5]["text"] == "4"
+
+    for invalid in (
+        [{"action": "select", "ref": "@s1:e1"}],
+        [{"action": "select", "ref": "@s1:e1", "text": "a\nb"}],
+        [{"action": "scroll", "ref": "@s1:e1", "key": "sideways"}],
+        [{"action": "scroll", "ref": "@s1:e1", "text": "0"}],
+        [{"action": "double_click"}],
+        [{"action": "set_value", "ref": "@s1:e1", "text": "x" * 501}],
+    ):
+        with pytest.raises(ComputerGuardError):
+            validate_batch(invalid)
+
+
+def test_risk_labels_cover_new_native_controls():
+    assert classify_step({"action": "list_windows"}) == "read"
+    assert classify_step({"action": "scroll", "key": "down"}) == "input"
+    assert classify_step({"action": "check"}) == "input"
+    assert classify_step({"action": "set_value", "text": "Please delete it"}) == "confirm"
+    assert classify_step({"action": "select", "text": "Send invoice"}) == "confirm"
+    assert classify_step({"action": "double_click", "name": "Delete account"}) == "confirm"
+    assert classify_step({"action": "double_click", "name": "Save"}) == "input"
+
+
 def test_risk_labels_flag_irreversible_or_credential_actions():
     assert classify_step({"action": "observe"}) == "read"
     assert classify_step({"action": "click", "name": "Save"}) == "input"

@@ -38,6 +38,71 @@ addresses). Nothing is sent to a real employer or a real mailbox. This matches
 the project acceptance rule in `docs/MAKI_AND_HARNESS_DONE.md`: verify on a
 fixture or test account, confirm one submission and a receipt.
 
+## Universal live-app benchmark (any installed app)
+
+`maki/bench/live_apps.py` is the app-agnostic layer. It drives real macOS apps
+through the same `agent-desktop` accessibility backend Maki's `computer` tool
+uses, with no per-app code path and no hardcoded contacts or button maps in the
+runner. A task is an ordered JSON spec; every control selector resolves against
+a fresh snapshot before acting, and the run passes only after a fresh snapshot
+or window check verifies the postcondition. Runs default to headed real control
+(`--headed` is passed to `agent-desktop`); `--headless` is available for
+semantic-only checks.
+
+```bash
+# Inventory running apps and every installed macOS app bundle
+.venv/bin/python maki/bench/live_apps.py list --installed --json
+
+# Inspect any app's live accessibility tree and write a starter spec
+.venv/bin/python maki/bench/live_apps.py inspect --app com.apple.TextEdit \
+  --spec-out /tmp/textedit-task.json
+
+# Universal no-side-effect smoke task: works for any app name or bundle ID
+.venv/bin/python maki/bench/live_apps.py smoke --app com.hnc.Discord
+
+# Run an arbitrary JSON task spec (selectors, controls, verification)
+.venv/bin/python maki/bench/live_apps.py spec --spec /tmp/task.json --var who=world
+
+# Built-in real-input tasks
+.venv/bin/python maki/bench/live_apps.py calculator --expression "47*19+126"
+.venv/bin/python maki/bench/live_apps.py message --contact Alex --text "hi"
+```
+
+The spec vocabulary covers `launch`, `click`, `double_click`, `right_click`,
+`focus`, `type`, `set_value`, `clear`, `select`, `toggle`, `check`, `uncheck`,
+`scroll`, `scroll_to`, `expand`, `collapse`, `press`, `wait_for`, `wait_gone`,
+`wait_text`, `verify_text`, `verify_value`, `assert_window`, `assert_controls`,
+`wait`, `noop`, and `screenshot`. Selectors accept `role`, `name`,
+`name_contains`, `name_regex`, `value`, `value_contains`, `value_regex`,
+`clickable`, `actionable`, `enabled`, and `index`. Text fields support
+`{{var}}`, `{{env:NAME}}`, `{{uuid}}`, and `{{timestamp}}`. Reports include
+per-action latency, per-step witnesses, the resolved app, wall time, zero-token
+and zero-retry fields, and screenshots.
+
+Verified live on 2026-12-27 (real headed app control, zero tokens, zero retries):
+
+| Task | Result | Wall | Receipt |
+| --- | --- | ---: | --- |
+| Calculator `47*19+126` | PASS | 5.27 s | display verified `1,019`; 25 actions, 12 fresh snapshots |
+| Messages (real contact) | PASS | 9.18 s | bubble verified in fresh full snapshot; 10 actions |
+| Discord open DM conversation | PASS | 2.16 s | window title verified `@<contact> - Discord`; 6 actions |
+| Discord send real DM | PASS | 2.22 s | sent text verified in fresh full snapshot; 9 actions |
+| Smoke: Messages / Discord | PASS | 2.11 s / 7.38 s | window + controls verified, screenshots written |
+| Installed catalog | PASS | — | 100 app bundles enumerated with bundle IDs and paths |
+
+Reports and screenshots live under `~/.machina/maki-bench/live-apps/`. The
+benchmark is deliberately spec-driven: adding another app means writing a JSON
+task, not editing the runner. The Maki `computer` tool exposes the matching
+generic native-app vocabulary (`list_apps`, `list_windows`, `launch`,
+`observe`, `locate`, `click`, `double_click`, `focus`, `type`, `set_value`,
+`press`, `select`, `check`, `uncheck`, `scroll`) with `headed=true` when a
+visible app needs foreground focus; `observe` lists actionable refs and `read`
+includes full static text/values for verification. End to end through the real
+resident coordinator → worker → `computer` path, the prompt “open the calculator
+app, make it show 12 times 12, read the display to confirm, and tell me the
+result” completed with the verified reply “Calculator's open and reads
+12 × 12 = 144.” on 2026-12-27.
+
 ## Requirements (macOS)
 
 - Google Chrome installed (`channel="chrome"`), visible desktop session

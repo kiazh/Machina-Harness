@@ -80,15 +80,20 @@ tools (5,909→6,785) and the capability index/catalog include the new group. Th
 tool (89 tools) and documents `/reload`/`/restart`: capability_index_full
 1,017→1,023, capability_catalog_all 4,759→4,778, and tool_schema_full
 6,785→6,840, while the default surface stays at 11 tools and 997 tokens.
+The 2026-12-27 generic native-app control pass adds `list_windows`,
+`double_click`, `focus`, `set_value`, `select`, `check`/`uncheck`, `scroll`, and
+`headed` to the `computer` tool (kept compact: `capability_catalog_all`
+4,778→4,788, `tool_schema_default` 997→1,011, `tool_schema_full`
+6,840→6,854; still 11 default and 89 full tools).
 
 | Metric | Tokens | Ceiling | What it is |
 |---|---:|---:|---|
 | `core_system_prompt` | 948 | 977 | `machina.core.agent_prompts.SYSTEM_PROMPT` |
 | `capability_compact` | 138 | 143 | `compact_capability_context` at default flags |
 | `capability_index_full` | 1,023 | 1,054 | `capability_index` with every offered tool |
-| `capability_catalog_all` | 4,778 | 4,922 | `catalog("all")` as compact wire JSON |
-| `tool_schema_default` | 997 | 1,027 | default agent's active tool schema surface (11 tools) |
-| `tool_schema_full` | 6,840 | 7,046 | every registered tool, compacted for the wire (89 tools) |
+| `capability_catalog_all` | 4,788 | 4,932 | `catalog("all")` as compact wire JSON |
+| `tool_schema_default` | 1,011 | 1,042 | default agent's active tool schema surface (11 tools) |
+| `tool_schema_full` | 6,854 | 7,060 | every registered tool, compacted for the wire (89 tools) |
 | `transcript_50_before` | 2,310 | 2,380 | fixed 50-turn synthetic transcript |
 | `transcript_50_after` | 1,203 | 1,240 | same transcript after deterministic receipt/ledger compaction + checkpoint (verbatim task brief included) |
 | `memory_digest_sample` | 148 | 153 | fixed query-conditioned memory digest |
@@ -112,9 +117,9 @@ Derived details (not separate ceilings):
   3 recent turns preserved.
 - Memory digest: **6 of 8** facts selected, 2 omitted, 471 characters.
 - Default agent surface: 11 tool schemas; full registry surface: 89.
-- Tool search defers extension schemas: default surface **997** tokens vs
-  **6,840** for the full registry (85.4% smaller).
-- Capability catalog: 22,493 characters; full capability index: 4,529.
+- Tool search defers extension schemas: default surface **1,011** tokens vs
+  **6,854** for the full registry (85.3% smaller).
+- Capability catalog: 22,525 characters; full capability index: 4,529.
 - Playbooks: every checklist is at most **162** tokens; the harness selects
   one by task class instead of loading a skill workflow.
 

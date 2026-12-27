@@ -65,7 +65,7 @@ Maki talks only to the local Machina gateway (`http://127.0.0.1:8000`) with the 
 
 ## Dexterity benchmarks
 
-`maki/bench/` holds live, fixture-backed real-cursor benchmarks beyond Maki Paint: a job application (6 text fields, resume picker modal, 3 radio groups, textarea, consent, submit, server receipt) and an email triage inbox (read all 10 messages, apply labels/stars/archive by rule, verify final mailbox state). Both drive Chrome through the same real `MakiInput` helper and verify server-side outcomes; model tokens = 0 and retries = 0.
+`maki/bench/` holds live, fixture-backed real-cursor benchmarks beyond Maki Paint: a job application (6 text fields, resume picker modal, 3 radio groups, textarea, consent, submit, server receipt) and an email triage inbox (read all 10 messages, apply labels/stars/archive by rule, verify final mailbox state). Both drive Chrome through the same real `MakiInput` helper and verify server-side outcomes; model tokens = 0 and retries = 0. `maki/bench/live_apps.py` extends the same receipt discipline to **any real installed app** through `agent-desktop`: `list --installed`, `inspect --app`, universal `smoke --app`, arbitrary JSON `spec --spec`, and built-in `calculator` / `message` tasks (default headed real control, fresh snapshot per selector, zero model tokens). See `maki/bench/README.md` for the spec vocabulary and verified live receipts (Calculator, Messages, Discord).
 
 ```bash
 .venv/bin/python maki/bench/dexterity.py all --out ~/.machina/maki-bench

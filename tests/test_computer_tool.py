@@ -323,6 +323,76 @@ else:
 
 
 @pytest.mark.asyncio
+async def test_native_launch_headed_controls_and_error_guidance(
+    native_driver, tmp_path, monkeypatch
+):
+    log = tmp_path / "calls.jsonl"
+    monkeypatch.setenv("MACHINA_COMPUTER_LOCK", str(tmp_path / "computer.lock"))
+    native_driver(
+        f"""import json, sys
+from pathlib import Path
+args = sys.argv[1:]
+if '--headed' in args:
+    args.remove('--headed')
+cmd = args[0]
+record = {{'cmd': cmd, 'argv': sys.argv[1:], 'stdin': sys.stdin.read() if '--stdin' in args else ''}}
+with Path({str(log)!r}).open('a', encoding='utf-8') as fh:
+    fh.write(json.dumps(record) + '\\n')
+if cmd == 'snapshot':
+    print(json.dumps({{'ok': True, 'data': {{'tree': {{'role': 'statictext', 'name': 'Ready', 'value': 'Ready'}}, 'snapshot_id': 's1'}}}}))
+elif cmd == 'list-windows':
+    print(json.dumps({{'ok': True, 'data': [{{'app_name': 'Calculator', 'title': 'Calculator', 'visible': True, 'is_focused': True, 'bounds': {{'x': 1, 'y': 2, 'width': 3, 'height': 4}}}}]}}))
+elif cmd == 'type' and 'deny' in record['argv']:
+    print(json.dumps({{'ok': False, 'error': {{'code': 'TARGET_NOT_ACTIONABLE', 'message': 'Target is not actionable', 'suggestion': 'Use --headed for focus fallback.'}}}}))
+else:
+    print(json.dumps({{'ok': True, 'data': {{}}}}))
+"""
+    )
+
+    assert await computer("launch", app="Calculator") == "launched"
+    assert await computer("launch", app="Calculator", headed=True) == "launched"
+    assert await computer("type", ref="@s1:e1", text="hello", headed=True) == "typed"
+    assert await computer("set_value", ref="@s1:e2", text="value") == "value set"
+    assert await computer("focus", ref="@s1:e3") == "focused"
+    assert await computer("select", ref="@s1:e5", text="Arial", headed=True) == "selected"
+    assert await computer("check", ref="@s1:e7") == "checked"
+    assert await computer("uncheck", ref="@s1:e8") == "unchecked"
+    assert await computer("scroll", ref="@s1:e9", key="up", text="5") == "scrolled"
+    assert await computer("double_click", ref="@s1:e10", headed=True) == "double-clicked"
+    assert "Ready" in await computer("observe", app="Calculator")
+    assert "Ready" in await computer("read", app="Calculator")
+    windows = await computer("list_windows", app="Calculator")
+    assert "Calculator | Calculator | visible=True | focused=True" in windows
+
+    calls = [json.loads(line) for line in log.read_text().splitlines() if line.strip()]
+    by_cmd: dict[str, list[dict]] = {}
+    for call in calls:
+        by_cmd.setdefault(call["cmd"], []).append(call)
+    first_launch, second_launch = by_cmd["launch"]
+    assert "--activate" not in first_launch["argv"] and "--headed" not in first_launch["argv"]
+    assert "--activate" in second_launch["argv"] and "--headed" in second_launch["argv"]
+    typed = by_cmd["type"][0]
+    assert typed["stdin"] == "hello" and "--headed" in typed["argv"]
+    assert by_cmd["set-value"][0]["stdin"] == "value"
+    assert ["select", "@s1:e5", "Arial"] == by_cmd["select"][0]["argv"][:3]
+    assert "--direction" in by_cmd["scroll"][0]["argv"]
+    assert "up" in by_cmd["scroll"][0]["argv"] and "5" in by_cmd["scroll"][0]["argv"]
+    assert "--headed" in by_cmd["double-click"][0]["argv"]
+    observe_argv = by_cmd["snapshot"][0]["argv"]
+    read_argv = by_cmd["snapshot"][1]["argv"]
+    assert "--interactive-only" in observe_argv
+    assert "--interactive-only" not in read_argv
+
+    with pytest.raises(ToolError, match="Use --headed for focus fallback"):
+        await computer("type", ref="deny", text="blocked")
+
+    with pytest.raises(ToolError, match="scroll direction"):
+        await computer("scroll", ref="@s1:e9", key="sideways")
+    with pytest.raises(ToolError, match="scroll amount"):
+        await computer("scroll", ref="@s1:e9", text="0")
+
+
+@pytest.mark.asyncio
 async def test_locate_instant_and_guarded_batch_verify_fresh_observation(
     native_driver, tmp_path, monkeypatch
 ):

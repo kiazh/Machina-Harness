@@ -41,10 +41,60 @@ URL_SCHEME = re.compile(r"^https?://", re.I)
 # Actions accepted in one bounded `run` batch. `desktop` is intentionally not
 # nested: reviewed native sequences have their own approval and one-shot queue.
 RUN_ACTIONS = frozenset(
-    {"observe", "read", "locate", "click", "type", "press", "wait", "launch", "browser", "open_url"}
+    {
+        "observe",
+        "read",
+        "locate",
+        "list_apps",
+        "list_windows",
+        "click",
+        "double_click",
+        "focus",
+        "type",
+        "set_value",
+        "press",
+        "select",
+        "check",
+        "uncheck",
+        "scroll",
+        "wait",
+        "launch",
+        "browser",
+        "open_url",
+    }
 )
-MUTATING_ACTIONS = frozenset({"click", "type", "press", "launch", "browser", "open_url"})
-READ_ACTIONS = frozenset({"observe", "read", "locate"})
+MUTATING_ACTIONS = frozenset(
+    {
+        "click",
+        "double_click",
+        "focus",
+        "type",
+        "set_value",
+        "press",
+        "select",
+        "check",
+        "uncheck",
+        "scroll",
+        "launch",
+        "browser",
+        "open_url",
+    }
+)
+READ_ACTIONS = frozenset({"observe", "read", "locate", "list_apps", "list_windows"})
+REF_ACTIONS = frozenset(
+    {
+        "click",
+        "double_click",
+        "focus",
+        "type",
+        "set_value",
+        "select",
+        "check",
+        "uncheck",
+        "scroll",
+    }
+)
+CLICK_ACTIONS = frozenset({"click", "double_click"})
 RISK_WORDS = re.compile(
     r"\b(?:send|submit|delete|remove|erase|destroy|buy|pay|purchase|checkout|order|"
     r"transfer|post|publish|confirm|approve|allow|sign\s*in|log\s*in|password|"
@@ -84,20 +134,26 @@ def classify_step(step: dict[str, Any]) -> str:
         return "read"
     if action == "wait":
         return "wait"
-    if action in {"type", "press"}:
+    if action in {"type", "set_value", "select"}:
         joined = " ".join(str(step.get(k) or "") for k in ("text", "key", "name", "role"))
+        text_value = str(step.get("text") or "")
+        if RISK_WORDS.search(joined) or "\n" in text_value:
+            return "confirm"
+        return "input"
+    if action == "press":
         key = str(step.get("key") or "").casefold()
-        quit_like = action == "press" and (
+        joined = " ".join(str(step.get(k) or "") for k in ("text", "key", "name", "role"))
+        quit_like = (
             re.search(r"(?:^|\+)(?:q|w|delete|backspace|power)$", key) is not None
             and ("cmd" in key or "ctrl" in key or "primary" in key or "alt" in key)
             or key in {"cmd+alt+escape", "ctrl+alt+delete"}
         )
-        if RISK_WORDS.search(joined) or "\n" in str(step.get("text") or "") or quit_like:
-            return "confirm"
-        return "input"
-    if action == "click":
+        return "confirm" if RISK_WORDS.search(joined) or quit_like else "input"
+    if action in CLICK_ACTIONS:
         if RISK_WORDS.search(str(step.get("name") or step.get("role") or "")):
             return "confirm"
+        return "input"
+    if action in {"focus", "check", "uncheck", "scroll"}:
         return "input"
     if action in {"launch", "browser", "open_url"}:
         return "navigate"
@@ -138,6 +194,7 @@ def validate_batch(steps: Any, *, app: str = "") -> list[dict[str, Any]]:
             "name",
             "role",
             "waitMs",
+            "timeout",
         }
         extra = set(raw) - allowed - {"action"}
         if extra:
@@ -148,7 +205,7 @@ def validate_batch(steps: Any, *, app: str = "") -> list[dict[str, Any]]:
             step["app"] = _text(raw, "app", 160)
         elif app:
             step["app"] = app
-        if action in {"click", "type"}:
+        if action in REF_ACTIONS:
             ref = _text(raw, "ref", 160)
             if not ref:
                 raise ComputerGuardError(f"step {index} ({action}) requires a snapshot ref")
@@ -158,11 +215,34 @@ def validate_batch(steps: Any, *, app: str = "") -> list[dict[str, Any]]:
             if not name:
                 raise ComputerGuardError(f"step {index} (locate) requires a control label")
             step["text"] = name
-        if action == "type":
+        if action in {"type", "set_value", "select"}:
             text = str(raw.get("text") or "")
-            if not text or len(text) > MAX_TYPE_CHARS:
+            if action == "type" and (not text or len(text) > MAX_TYPE_CHARS):
                 raise ComputerGuardError(f"step {index} (type) needs 1-{MAX_TYPE_CHARS} characters")
-            step["text"] = text
+            if action == "set_value" and len(text) > MAX_TYPE_CHARS:
+                raise ComputerGuardError(
+                    f"step {index} (set_value) exceeds {MAX_TYPE_CHARS} characters"
+                )
+            if action == "select" and (
+                not text.strip() or len(text.strip()) > MAX_TYPE_CHARS or "\n" in text
+            ):
+                raise ComputerGuardError(
+                    f"step {index} (select) needs one option up to {MAX_TYPE_CHARS} characters"
+                )
+            step["text"] = text.strip() if action == "select" else text
+        if action == "scroll":
+            way = str(raw.get("key") or "down").strip().lower()
+            if way not in {"up", "down", "left", "right"}:
+                raise ComputerGuardError(f"step {index} direction must be up|down|left|right")
+            raw_amount = raw.get("text", "3")
+            try:
+                amount = int(str(raw_amount).strip() or "3")
+            except ValueError:
+                amount = 0
+            if not 1 <= amount <= 100:
+                raise ComputerGuardError(f"step {index} scroll amount must be an integer 1..100")
+            step["key"] = way
+            step["text"] = str(amount)
         if action == "press":
             key = _text(raw, "key", MAX_KEY_CHARS)
             if not key or not SAFE_KEY.fullmatch(key):
@@ -429,10 +509,12 @@ class ChangeGate:
 
 __all__ = [
     "ChangeGate",
+    "CLICK_ACTIONS",
     "ComputerBusy",
     "ComputerGuardError",
     "MUTATING_ACTIONS",
     "READ_ACTIONS",
+    "REF_ACTIONS",
     "RUN_ACTIONS",
     "acting_lock",
     "classify_step",

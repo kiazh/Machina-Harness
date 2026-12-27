@@ -16,16 +16,16 @@
       "ceiling": 1054
     },
     "capability_catalog_all": {
-      "baseline": 4789,
-      "ceiling": 4929
+      "baseline": 4788,
+      "ceiling": 4932
     },
     "tool_schema_default": {
-      "baseline": 985,
-      "ceiling": 1015
+      "baseline": 1011,
+      "ceiling": 1042
     },
     "tool_schema_full": {
-      "baseline": 6828,
-      "ceiling": 7033
+      "baseline": 6854,
+      "ceiling": 7060
     },
     "transcript_50_before": {
       "baseline": 2310,

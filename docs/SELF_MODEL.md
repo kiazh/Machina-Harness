@@ -127,7 +127,7 @@ The live registry defines 89 built-in tools in 16 groups. A tool's name is not a
 | `web_verify` | `exec, net` | Start a temporary loopback static server for a built web artifact and run a real headless-browser check. |
 | `web_form_inspect` | `net` | Inspect static HTTPS forms on one public page. |
 | `web_form_submit` | `net` | Submit one reviewed static HTTPS form. |
-| `computer` | `desktop, net, exec` | One computer-use surface. Native apps: list_apps, observe/read, locate, click, type, press, launch via accessibility. |
+| `computer` | `desktop, net, exec` | One computer-use surface. Any native app: list_apps/list_windows, launch, observe/read, locate, then click/double_click, focus, type/set_value, press… |
 | **docs and RAG** | | |
 | `index_document` | `fs.read, rag.write` | Index a document into the RAG pipeline for semantic search. |
 | `search_documents` | `rag.read` | Search indexed documents using hybrid search (PostgreSQL full-text ranking + dense vector + RRF fusion). |
