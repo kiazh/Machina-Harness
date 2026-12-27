@@ -3500,7 +3500,10 @@ def main() -> int:
          interop.RUNNING_TIMEOUT_SECONDS == 5.0 and
          interop.MAX_OUTPUT_CHARS == 32_000 and interop.MAX_STDERR_CHARS == 8_000 and
          interop.MAX_VERSION_CHARS == 200 and interop.MAX_DETAIL_CHARS == 500 and
-         set(interop.RUN_PLATFORMS) == {"opencode", "codex", "hermes", "claude"} and
+         set(interop.RUN_PLATFORMS) == {"opencode", "codex", "hermes", "claude", "antigravity"} and
+         interop.run_supported("opencode") and interop.run_supported("codex") and
+         interop.run_supported("hermes") and interop.run_supported("claude") and
+         not interop.run_supported("antigravity") and
          interop.PLATFORMS["claude"].auth_args == ("auth", "status") and
          interop._MODEL_FAMILY == "deepseek" and
          len(interop._CREDIT_FAILURE_HINTS) == 8)
