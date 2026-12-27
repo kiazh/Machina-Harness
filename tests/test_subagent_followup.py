@@ -188,6 +188,53 @@ def test_reusable_child_score_matches_related_followups_and_failed_retries():
     assert retry >= 0.25, "failed worker retries resume the existing chat"
 
 
+def test_reusable_child_score_ignores_maki_delegation_boilerplate() -> None:
+    from machina.core.orchestrator import reusable_child_score
+
+    calculator_task = (
+        'The operator asked: "open the calculator app and make it show 12 times 12, '
+        "then tell me the result\".\n\nUse the computer tool on the operator's Mac. Find "
+        "the Calculator app (list_apps / list_windows), launch it with headed=true if "
+        "needed, then enter 12 × 12 so the display shows the result. Read the display via "
+        "observe/read to verify what it shows, and report the exact displayed result."
+    )
+    discord_task = (
+        'The operator asked: "open discord send bloofi hi chud".\n\nUse the computer tool '
+        "on the operator's Mac to work in the Discord app (native app, so use list_apps / "
+        "launch / observe / read with headed=true as needed; do not use the browser). If "
+        "the Discord app is already running, focus/observe its accessibility tree. Find "
+        'the user "bloofi", open the DM conversation, and send the exact message: hi chud. '
+        "After sending, read the conversation to verify the message appears, and report "
+        "exactly what happened. Do not send anything else or to anyone else."
+    )
+    unrelated = reusable_child_score(
+        discord_task,
+        last_task=calculator_task,
+        title='harness: The operator asked: "open the calculator app and make it show 12 times 12"',
+        last_response="Calculator is open and showing 12 × 12 = 144. Verified via the display read.",
+        last_status="complete",
+    )
+    assert unrelated < 0.25
+    assert (
+        reusable_child_score(
+            "open settings",
+            last_task=calculator_task,
+            title="harness: calculator",
+            last_response="12 × 12 = 144",
+            last_status="complete",
+        )
+        < 0.25
+    ), "generic open/computer boilerplate alone is not a follow-up"
+    followup = reusable_child_score(
+        "send bloofi another message saying bye",
+        last_task=discord_task,
+        title="harness: open discord send bloofi hi chud",
+        last_response='Sent "hi chud" to Bloofi in the Discord DM.',
+        last_status="complete",
+    )
+    assert followup >= 0.25
+
+
 @pytest.mark.asyncio
 async def test_find_reusable_child_prefers_related_idle_child(monkeypatch):
     from machina.core import orchestrator as module

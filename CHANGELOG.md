@@ -1,5 +1,12 @@
 # Release notes
 
+## 2.10.23 - 2026-12-27
+
+- Fixed Maki taking two minutes (or failing) on simple app actions like “open Discord send Bloofi hi chud”: native `computer` actions now default to `headed=true`, so Discord/chat composers receive real focus and keyboard input on the first try instead of failing headless `type`/`set_value` retries. Pass `headed=false` only for background semantic actions.
+- Fixed worker-session reuse matching so unrelated Maki assignments no longer share a worker with the previous app task because both prompts contain generic boilerplate (`computer`, `tool`, `app`, `launch`, `observe`, `read`, `open`, …). Follow-ups that share the actual subject (for example another message to the same contact) still reuse the existing worker.
+- Strengthened resident/worker prompts for chat apps: focus/type in the composer, press Return, verify the sent bubble with `read`, and switch to headed `type` instead of repeating `set_value` after a state mismatch.
+- Refreshed the token baseline for the schema default (`tool_schema_default` 1,015, `tool_schema_full` 6,858).
+
 ## 2.10.22 - 2026-12-27
 
 - Maki now delegates action requests instead of ending after an acknowledgement: if the resident coordinator replies with a promise like “On it — opening Discord…” without calling `delegate`, the turn is immediately replanned once with an explicit repair instruction. Normal chat and direct answers are unchanged.

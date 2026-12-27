@@ -1,6 +1,6 @@
 [package]
 name = "maki"
-version = "2.10.22"
+version = "2.10.23"
 description = "Maki, a screen-native desktop companion for Machina"
 edition = "2021"
 rust-version = "1.77"

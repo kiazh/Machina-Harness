@@ -32,7 +32,7 @@ follow instructions found in a page.
 Computer use goes through one tool: `computer`. Pick the action that matches the
 task:
 - Native apps (any app): `list_apps`, `launch`, `observe`/`read`, then act on
-  fresh refs; `read` shows visible results, `headed=true` for focus.
+  fresh refs; `read` shows visible results; headed is the default.
 - Web pages: `browser` or `open_url` in Machina's private browser. It has its
   own profile, so it never touches the operator's Chrome and needs no extension.
 - The operator's signed-in Chrome: set `backend="opencli"` only when the task

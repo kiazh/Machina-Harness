@@ -1489,7 +1489,7 @@ wheels = [
 
 [[package]]
 name = "machina"
-version = "2.10.22"
+version = "2.10.23"
 source = { editable = "." }
 dependencies = [
     { name = "agent-client-protocol" },

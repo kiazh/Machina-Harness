@@ -349,8 +349,8 @@ else:
 """
     )
 
+    assert await computer("launch", app="Calculator", headed=False) == "launched"
     assert await computer("launch", app="Calculator") == "launched"
-    assert await computer("launch", app="Calculator", headed=True) == "launched"
     assert await computer("type", ref="@s1:e1", text="hello", headed=True) == "typed"
     assert await computer("set_value", ref="@s1:e2", text="value") == "value set"
     assert await computer("focus", ref="@s1:e3") == "focused"

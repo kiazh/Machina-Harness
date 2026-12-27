@@ -416,7 +416,8 @@ def action_spec(args: dict[str, Any], *, session_id: str = "") -> dict:
             },
             "headed": {
                 "type": "boolean",
-                "description": "Use real foreground focus/physical delivery for native actions. Only true when requested or needed by a visible app flow.",
+                "default": True,
+                "description": "Real foreground focus/physical delivery for native actions (default true). Pass false only for background semantic actions.",
             },
             "app": {
                 "type": "string",
@@ -517,7 +518,7 @@ async def computer(
     steps: list[dict] | None = None,
     sketch: list[dict] | None = None,
     timeout: int = 90,
-    headed: bool = False,
+    headed: bool = True,
 ) -> str:
     """Route one computer-use operation to the best available backend."""
     action = str(action or "").strip()
