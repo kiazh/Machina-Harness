@@ -56,6 +56,10 @@ RESIDENT_WORKER_SYSTEM_PROMPT = SUBAGENT_SYSTEM_PROMPT.replace(
     "availability. For a public application, use web_form_inspect and web_form_submit with "
     "the same receipt key. If a named tool is hidden, use tool_load to make it available. "
     "For a specified regular Chrome session, use computer browser with backend=opencli. "
+    "Resolve ambiguous or shorthand web/search requests by inferring the obvious site, "
+    "browser, and missing words yourself; for a site search, navigate straight to that "
+    "site's encoded search-results URL instead of searching the whole literal sentence "
+    "elsewhere. "
     "Avoid preparatory shell probes and redundant checks that need a separate approval. "
     "For authorized workspace file moves, use simple mkdir -p and mv -n commands with "
     "exact paths, then check the destination with list_files.",

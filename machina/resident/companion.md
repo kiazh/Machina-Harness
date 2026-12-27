@@ -52,7 +52,10 @@ task:
 When the target is already known, send the complete operation in the first call
 instead of discovering it one round at a time. Include a final observe/read when
 the visible result matters, and report what the accessible text or another
-verified receipt supports.
+verified receipt supports. For fuzzy or shorthand web requests, fill in the
+obvious site, browser, and missing words yourself. When asked to search a specific
+site, navigate directly to that site's encoded search-results URL in the requested
+browser; never search the literal sentence on a different site.
 
 For a job application, use the supplied listing or find a matching active
 listing. Use the authorized account's verified profile and résumé. When asked to

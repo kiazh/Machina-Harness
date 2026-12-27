@@ -332,224 +332,6 @@ fn normalize_chord(text: &str) -> Option<String> {
     Some(parts.join("+"))
 }
 
-fn encode_query(value: &str) -> String {
-    let mut out = String::new();
-    for byte in value.as_bytes() {
-        match *byte {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
-                out.push(*byte as char);
-            }
-            b' ' => out.push('+'),
-            other => out.push_str(&format!("%{:02X}", other)),
-        }
-    }
-    out
-}
-
-fn strip_ascii_prefix<'a>(text: &'a str, prefix: &str) -> Option<&'a str> {
-    let lower = text.to_ascii_lowercase();
-    let boundary = prefix.len();
-    if lower.starts_with(prefix) && text.len() >= boundary && text.is_char_boundary(boundary) {
-        Some(text[boundary..].trim_start())
-    } else {
-        None
-    }
-}
-
-fn normalize_clauses(raw: &str) -> String {
-    let mut cleaned = String::with_capacity(raw.len());
-    for ch in raw.chars() {
-        if matches!(ch, ',' | ';') {
-            cleaned.push(' ');
-        } else {
-            cleaned.push(ch);
-        }
-    }
-    cleaned.split_whitespace().collect::<Vec<_>>().join(" ")
-}
-
-fn strip_connectors(mut text: &str) -> &str {
-    loop {
-        let mut changed = false;
-        for connector in ["and then ", "then ", "and ", "to "] {
-            if let Some(rest) = strip_ascii_prefix(text, connector) {
-                text = rest;
-                changed = true;
-                break;
-            }
-        }
-        if !changed {
-            break;
-        }
-    }
-    text
-}
-
-fn clean_search_query(raw: &str) -> Option<String> {
-    let mut query = raw.trim().trim_end_matches(['.', '!', '?']).trim();
-    loop {
-        let mut stripped = false;
-        for prefix in ["for ", "and ", "about ", "to "] {
-            if let Some(rest) = strip_ascii_prefix(query, prefix) {
-                query = rest.trim();
-                stripped = true;
-                break;
-            }
-        }
-        if !stripped {
-            break;
-        }
-    }
-    let query = query
-        .trim_matches(|c| c == '"' || c == '\'' || c == '“' || c == '”')
-        .trim();
-    if query.is_empty() || query.chars().count() > 200 || query.chars().any(|c| c.is_control()) {
-        return None;
-    }
-    let lowered = query.to_lowercase();
-    if [" then ", " and then "].iter().any(|marker| lowered.contains(marker)) {
-        return None;
-    }
-    Some(query.to_string())
-}
-
-fn site_search_target(site: &str, query: &str) -> String {
-    match site {
-        "youtube" => format!(
-            "https://www.youtube.com/results?search_query={}",
-            encode_query(query)
-        ),
-        _ => format!("https://www.google.com/search?q={}", encode_query(query)),
-    }
-}
-
-fn leading_site(text: &str) -> Option<(&'static str, &str)> {
-    for (word, site) in [("youtube", "youtube"), ("you tube", "youtube"), ("google", "google")] {
-        if let Some(rest) = strip_ascii_prefix(text, &format!("{word} ")) {
-            return Some((site, rest));
-        }
-    }
-    None
-}
-
-fn trailing_site(text: &str) -> Option<(&'static str, &str)> {
-    let lower = text.to_ascii_lowercase();
-    for (suffix, site) in [(" on youtube", "youtube"), (" on google", "google")] {
-        if lower.ends_with(suffix) && text.len() > suffix.len() {
-            let cut = text.len() - suffix.len();
-            if text.is_char_boundary(cut) {
-                return Some((site, text[..cut].trim_end()));
-            }
-        }
-    }
-    None
-}
-
-/// Strip a leading search verb and report whether a leading site name should
-/// be treated as the target site (true for "search youtube ...") instead of
-/// query text (false for "search for ...", "look up ...", "find ...").
-fn strip_search_verb(text: &str) -> Option<(bool, &str)> {
-    for (prefix, direct_site) in [
-        ("search for ", false),
-        ("search up ", false),
-        ("search ", true),
-        ("look up ", false),
-        ("look for ", false),
-        ("find ", false),
-    ] {
-        if let Some(rest) = strip_ascii_prefix(text, prefix) {
-            return Some((direct_site, rest.trim_start()));
-        }
-    }
-    None
-}
-
-fn query_for_site(site: &str, rest: &str, extra_connectors: bool) -> Option<String> {
-    let mut rest = rest.trim();
-    if extra_connectors {
-        rest = strip_connectors(rest);
-    }
-    if let Some((trail_site, before)) = trailing_site(rest) {
-        if let Some(query) = clean_search_query(before) {
-            return Some(site_search_target(trail_site, &query));
-        }
-    }
-    let query = clean_search_query(rest)?;
-    Some(site_search_target(site, &query))
-}
-
-fn search_request(raw: &str) -> Option<String> {
-    let normalized = normalize_clauses(raw);
-    let mut text = normalized.trim().trim_end_matches(['.', '!', '?']).trim().to_string();
-    let mut chrome_wrapped = false;
-    for wrapper in [
-        "open google chrome and then ",
-        "open google chrome and ",
-        "open google chrome ",
-        "open chrome and then ",
-        "open chrome and ",
-        "open chrome then ",
-        "open chrome ",
-        "go to chrome and ",
-        "go to chrome ",
-        "in chrome ",
-    ] {
-        if let Some(rest) = strip_ascii_prefix(&text, wrapper) {
-            text = strip_connectors(rest).to_string();
-            chrome_wrapped = true;
-            break;
-        }
-    }
-    if text.is_empty() {
-        return None;
-    }
-
-    // "open youtube and search for mc mod" / "open google search cats".
-    // Require an explicit search verb after the site so multi-step requests
-    // such as "open Google Drawings and write a poem" still reach the model.
-    if let Some(after_open) = strip_ascii_prefix(&text, "open ") {
-        let after_open = strip_connectors(after_open);
-        if let Some((site, rest)) = leading_site(after_open) {
-            let rest = strip_connectors(rest);
-            if let Some((_, query_rest)) = strip_search_verb(rest) {
-                return query_for_site(site, query_rest, false);
-            }
-            return None;
-        }
-    }
-
-    // Direct leading site: "youtube mc mod", "google search rust async".
-    if let Some((site, rest)) = leading_site(&text) {
-        if let Some((_, query_rest)) = strip_search_verb(rest) {
-            return query_for_site(site, query_rest, false);
-        }
-        if !rest.trim().is_empty() {
-            return query_for_site(site, rest, true);
-        }
-        return None;
-    }
-
-    // Direct search verb: "search youtube and mc mod", "find cats on youtube".
-    if let Some((direct_site, rest)) = strip_search_verb(&text) {
-        if direct_site {
-            if let Some((site, after_site)) = leading_site(rest) {
-                return query_for_site(site, after_site, true);
-            }
-        }
-        if let Some((trail_site, before)) = trailing_site(rest) {
-            if let Some(query) = clean_search_query(before) {
-                return Some(site_search_target(trail_site, &query));
-            }
-        }
-        if chrome_wrapped {
-            if let Some(query) = clean_search_query(rest) {
-                return Some(site_search_target("google", &query));
-            }
-        }
-    }
-    None
-}
-
 fn parse(raw: &str, platform: &str) -> Option<Instant> {
     if raw.trim().is_empty() || raw.contains('\n') || raw.chars().count() > 2000 {
         return None;
@@ -595,16 +377,6 @@ fn parse(raw: &str, platform: &str) -> Option<Instant> {
     }
     if let Some(variant) = chess_board_request(&low) {
         return Some(Instant::ChessBoard { variant });
-    }
-
-    if let Some(target) = search_request(&request) {
-        return Some(Instant::Open { target });
-    }
-    if matches!(
-        low.as_str(),
-        "open google search" | "search google" | "google search"
-    ) {
-        return None;
     }
 
     let open_rest: Option<&str> = if low.starts_with("open up ") {
@@ -659,6 +431,19 @@ fn parse(raw: &str, platform: &str) -> Option<Instant> {
             return None;
         }
         if ["tab", "window", "it", "this", "that", "up", "a new tab", "new tab"].contains(&lower_name.as_str()) {
+            return None;
+        }
+        // Natural-language browse/search phrasing goes to the model so it can
+        // resolve an ambiguous site, browser, query, or multi-step intent.
+        let words: Vec<&str> = lower_name.split_whitespace().collect();
+        let search_word = words.iter().any(|word| {
+            matches!(
+                *word,
+                "search" | "find" | "look" | "lookup" | "browse" | "play" | "watch"
+                    | "browser" | "website" | "online" | "web" | "youtube" | "google" | "chrome"
+            )
+        });
+        if search_word && !matches!(lower_name.as_str(), "chrome" | "google chrome") {
             return None;
         }
         return Some(Instant::Open { target: name });
@@ -1124,62 +909,24 @@ mod tests {
         assert_eq!(parse("go to youtube", "darwin"), Some(Instant::Open { target: "https://www.youtube.com".into() }));
         assert_eq!(parse("launch GitHub", "darwin"), Some(Instant::Open { target: "https://github.com".into() }));
         assert_eq!(parse("open Google Drawings", "darwin"), Some(Instant::Open { target: "https://docs.google.com/drawings/".into() }));
-        assert_eq!(parse("open google search youtube", "darwin"), Some(Instant::Open { target: "https://www.google.com/search?q=youtube".into() }));
-        assert_eq!(parse("google search rust async", "darwin"), Some(Instant::Open { target: "https://www.google.com/search?q=rust+async".into() }));
-        assert_eq!(parse("search google for \"maki app\"", "darwin"), Some(Instant::Open { target: "https://www.google.com/search?q=maki+app".into() }));
-        assert_eq!(parse("open google search", "darwin"), None);
-        assert_eq!(
-            parse("open chrome and search youtube and mc mod", "darwin"),
-            Some(Instant::Open { target: "https://www.youtube.com/results?search_query=mc+mod".into() })
-        );
-        assert_eq!(
-            parse("open youtube and search for minecraft mods", "darwin"),
-            Some(Instant::Open { target: "https://www.youtube.com/results?search_query=minecraft+mods".into() })
-        );
-        assert_eq!(
-            parse("search youtube for mc mod", "darwin"),
-            Some(Instant::Open { target: "https://www.youtube.com/results?search_query=mc+mod".into() })
-        );
-        assert_eq!(
-            parse("search for cats on youtube", "darwin"),
-            Some(Instant::Open { target: "https://www.youtube.com/results?search_query=cats".into() })
-        );
-        assert_eq!(
-            parse("open chrome and search google for rust async", "darwin"),
-            Some(Instant::Open { target: "https://www.google.com/search?q=rust+async".into() })
-        );
-        assert_eq!(
-            parse("open chrome and search for cats", "darwin"),
-            Some(Instant::Open { target: "https://www.google.com/search?q=cats".into() })
-        );
-        assert_eq!(
-            parse("open chrome, search youtube, mc mod", "darwin"),
-            Some(Instant::Open { target: "https://www.youtube.com/results?search_query=mc+mod".into() })
-        );
-        assert_eq!(
-            parse("open chrome search youtube mc mod", "darwin"),
-            Some(Instant::Open { target: "https://www.youtube.com/results?search_query=mc+mod".into() })
-        );
-        assert_eq!(
-            parse("open chrome and search mc mod on youtube", "darwin"),
-            Some(Instant::Open { target: "https://www.youtube.com/results?search_query=mc+mod".into() })
-        );
-        assert_eq!(
-            parse("open chrome and find minecraft mods on youtube", "darwin"),
-            Some(Instant::Open { target: "https://www.youtube.com/results?search_query=minecraft+mods".into() })
-        );
-        assert_eq!(
-            parse("open chrome and look up cats on youtube", "darwin"),
-            Some(Instant::Open { target: "https://www.youtube.com/results?search_query=cats".into() })
-        );
-        assert_eq!(
-            parse("youtube mc mod", "darwin"),
-            Some(Instant::Open { target: "https://www.youtube.com/results?search_query=mc+mod".into() })
-        );
-        assert_eq!(
-            parse("open google drawings and write a poem", "darwin"),
-            None
-        );
+        // Natural-language search and multi-step browse requests stay out of
+        // the deterministic grammar and go to the resident LLM, which resolves
+        // sites, browsers, and implied words itself.
+        for request in [
+            "open google search youtube",
+            "search google for \"maki app\"",
+            "open chrome and search youtube and mc mod",
+            "open chrome, search youtube, mc mod",
+            "open chrome search youtube mc mod",
+            "open youtube and search for minecraft mods",
+            "search youtube for mc mod",
+            "search for cats on youtube",
+            "open chrome and search mc mod on youtube",
+            "youtube mc mod",
+            "open google drawings and write a poem",
+        ] {
+            assert_eq!(parse(request, "darwin"), None, "should go to LLM: {request}");
+        }
         // Drawing a chessboard is a deterministic local workflow on Maki
         // Canvas, not a browser-use worker task or a pasted image.
         assert_eq!(parse("open Google Drawings and draw a realistic chess board", "darwin"), Some(Instant::ChessBoard { variant: "3d" }));
