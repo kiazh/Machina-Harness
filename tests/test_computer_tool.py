@@ -358,7 +358,7 @@ else:
     assert await computer("select", ref="@s1:e5", text="Arial", headed=True) == "selected"
     assert await computer("check", ref="@s1:e7") == "checked"
     assert await computer("uncheck", ref="@s1:e8") == "unchecked"
-    assert await computer("scroll", ref="@s1:e9", key="up", text="5") == "scrolled"
+    assert await computer("scroll", ref="@s1:e9", direction="up", amount=5) == "scrolled"
     assert await computer("double_click", ref="@s1:e10", headed=True) == "double-clicked"
     assert "Ready" in await computer("observe", app="Calculator")
     assert "Ready" in await computer("read", app="Calculator")
@@ -388,9 +388,45 @@ else:
         await computer("type", ref="deny", text="blocked")
 
     with pytest.raises(ToolError, match="scroll direction"):
-        await computer("scroll", ref="@s1:e9", key="sideways")
+        await computer("scroll", ref="@s1:e9", direction="sideways")
     with pytest.raises(ToolError, match="scroll amount"):
-        await computer("scroll", ref="@s1:e9", text="0")
+        await computer("scroll", ref="@s1:e9", amount=0)
+
+
+def test_snapshot_summary_text_only_filters_controls_and_keeps_tail():
+    children = [
+        {"role": "button", "name": "Reaction button", "ref_id": "@s1:e1"},
+        *[
+            {"role": "statictext", "name": f"line {index}", "value": f"line {index}"}
+            for index in range(300)
+        ],
+        {"role": "statictext", "name": "hi from bloofi", "value": "hi from bloofi"},
+        {
+            "role": "textfield",
+            "name": "Message @Bloofi",
+            "ref_id": "@s1:e999",
+            "available_actions": ["SetValue", "SetFocus"],
+        },
+    ]
+    payload = {
+        "ok": True,
+        "data": {
+            "app": "Discord",
+            "snapshot_id": "s1",
+            "ref_count": 2,
+            "complete": True,
+            "tree": {"role": "window", "name": "@Bloofi - Discord", "children": children},
+        },
+    }
+    full = _snapshot_text(payload)
+    assert "Reaction button" in full
+    text_only = _snapshot_text(payload, text_only=True)
+    assert "text_only=true" in text_only
+    assert "Reaction button" not in text_only
+    assert "lines omitted" in text_only
+    assert "hi from bloofi" in text_only  # newest messages survive the cap
+    assert "@s1:e999 | textfield | Message @Bloofi" in text_only  # composer survives too
+    assert len(text_only) <= 24_000
 
 
 @pytest.mark.asyncio
@@ -441,7 +477,7 @@ for line in sys.stdin:
             app="FakeApp",
             steps=[
                 {"action": "click", "ref": "@s1:e2"},
-                {"action": "type", "ref": "@s1:e3", "text": "hi"},
+                {"action": "type", "text": "hi"},
                 {"action": "press", "key": "return"},
             ],
         )
@@ -462,9 +498,13 @@ for line in sys.stdin:
     assert driver_cmds.count("get") == 3  # single type + two batch bounds lookups
 
     fast_calls = [
-        json.loads(line)
-        for line in fast_log.read_text(encoding="utf-8").splitlines()
-        if line.strip()
+        call
+        for call in (
+            json.loads(line)
+            for line in fast_log.read_text(encoding="utf-8").splitlines()
+            if line.strip()
+        )
+        if call.get("action") != "frontmost"
     ]
     assert [call["action"] for call in fast_calls] == [
         "global_key",  # press return

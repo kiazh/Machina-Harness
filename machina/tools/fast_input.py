@@ -113,12 +113,12 @@ class FastInput:
         with self._lock:
             self._stop()
 
-    def _send(self, payload: dict[str, Any]) -> bool:
+    def _request(self, payload: dict[str, Any]) -> dict[str, Any] | None:
         if not fast_input_enabled():
-            return False
+            return None
         with self._lock:
             if not self._ensure():
-                return False
+                return None
             proc = self._proc
             assert proc is not None and proc.stdin is not None and proc.stdout is not None
             try:
@@ -128,23 +128,48 @@ class FastInput:
                 if not ready:
                     self._stop()
                     self._failed_at = time.monotonic()
-                    return False
+                    return None
                 line = proc.stdout.readline()
                 if not line:
                     self._stop()
                     self._failed_at = time.monotonic()
-                    return False
+                    return None
                 response = json.loads(line)
             except (BrokenPipeError, OSError, ValueError):
                 self._stop()
                 self._failed_at = time.monotonic()
-                return False
-            if response.get("outcome") in {"ok", "pressed"}:
-                return True
+                return None
             # Any action-level refusal (permission / unknown chord) is not a
             # transport failure; let the caller fall back without poisoning
             # the persistent helper.
+            return response if isinstance(response, dict) else None
+
+    def _send(self, payload: dict[str, Any]) -> bool:
+        response = self._request(payload)
+        return bool(response and response.get("outcome") in {"ok", "pressed"})
+
+    def frontmost(self) -> dict[str, str] | None:
+        """Return the current frontmost app's localized name and bundle id."""
+        response = self._request({"action": "frontmost"})
+        if not response or response.get("outcome") != "ok":
+            return None
+        name = str(response.get("name") or "")
+        bundle_id = str(response.get("bundle_id") or "")
+        if not name and not bundle_id:
+            return None
+        return {"name": name, "bundle_id": bundle_id}
+
+    def is_frontmost(self, app: str) -> bool:
+        wanted = str(app or "").strip().casefold()
+        if not wanted:
             return False
+        current = self.frontmost()
+        if current is None:
+            return False
+        return wanted in {
+            current["name"].strip().casefold(),
+            current["bundle_id"].strip().casefold(),
+        }
 
     def move(self, x: float, y: float) -> bool:
         return self._send(

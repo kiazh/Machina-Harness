@@ -109,13 +109,19 @@ key round trip for every action:
   uses physical contact → composer → type → Return, with verification through
   one fresh full snapshot.
 
-Measured on the Mac test machine before the display locked: the Calculator
-keypad prototype (launch, one bounds snapshot, 11 physical clicks, verification
-snapshot) completed in **1.15 s** versus **5.27 s** for the old per-click
-snapshot/agent-desktop path — a **4.6×** reduction. The same fast path is
-exercised for clicks, typing, key presses, cached snapshots, and skeleton smoke
-checks in `tests/test_fast_input.py`; without the helper the runner falls back
-to `agent-desktop` transparently.
+Live measurements on the Mac test machine after the fast path landed (control
+wall excludes the evidence screenshot; totals in parentheses):
+
+| Task | Old (2.10.22) | New (2.10.24+) | Reduction |
+| --- | ---: | ---: | ---: |
+| Calculator `47*19+126` (launch, snapshot, clear, 11 clicks, verify) | 5.27 s | **1.03 s** (1.14 s) | **5.1× faster** |
+| Universal smoke — Messages (skeleton snapshot + verify) | 2.11 s | **0.944 s** (1.11 s) | **55% faster** |
+| Universal smoke — Discord | 7.38 s | **0.312 s** (0.57 s) | **95.8% faster** |
+
+The same fast path is exercised for clicks, typing, key presses, cached
+snapshots, frontmost detection, and skeleton smoke checks in
+`tests/test_fast_input.py`; without the helper the runner falls back to
+`agent-desktop` transparently.
 
 Reports and screenshots live under `~/.machina/maki-bench/live-apps/`. The
 benchmark is deliberately spec-driven: adding another app means writing a JSON

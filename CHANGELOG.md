@@ -1,5 +1,11 @@
 # Release notes
 
+## 2.10.25 - 2026-12-27
+
+- First-try native app control: `read` now returns a compact visible-text view (messages, headings, text fields, newest/last lines + composer survive the cap) instead of a huge full-control dump that triggered artifact paging; terminal `press`/`type` skip window focus when MakiInput reports the app already frontmost; `scroll` has natural `direction`/`amount` parameters again; later steps in a `computer run` batch can omit `ref` to reuse `$last` automatically.
+- Worker reuse only considers workers active in the last 15 minutes with <=20k context tokens, so stale/bloated Discord chats no longer get reused for unrelated app tasks. Worker-completion reports wake the delivery loop immediately (0s coalesce + nudge) instead of waiting up to 15 seconds, and chat prompts say to stop once `read` shows the sent bubble.
+- Live timings after the pass: Calculator keypad **1.03 s** control loop (5.27 s before, 5.1× faster); Messages smoke **0.944 s** control wall (2.11 s before, 55% faster); Discord smoke **0.312 s** (7.38 s before, 95.8% faster); `press end` in Discord **34 ms** (was 385–8000 ms); text-only `read` **255 ms** with no artifact paging. A fresh Discord read-only task completed in **6.8 s** with two tool calls and zero errors.
+
 ## 2.10.24 - 2026-12-27
 
 - Cut headed native app control time by more than half. The `computer` tool and universal live-app benchmark now resolve element bounds once and drive clicks, typing, and key presses through Maki's persistent `MakiInput --server` helper (~20–60 ms per action instead of ~200–450 ms per agent-desktop ref action), with automatic fallback to agent-desktop when the helper is unavailable.

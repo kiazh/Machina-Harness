@@ -83,6 +83,9 @@ def _binary() -> str | None:
 
 async def _focus_native_window(app: str) -> bool:
     """Bring a native app window forward for physical delivery."""
+    fast = default_fast_input()
+    if fast.available and fast.is_frontmost(app):
+        return True
     try:
         await _run_agent_desktop(
             ["focus-window", "--app", app.strip(), "--timeout-ms", "5000"],
@@ -199,23 +202,47 @@ async def _run_agent_desktop(
     return payload
 
 
-def _snapshot_text(payload: dict[str, Any]) -> str:
+def _snapshot_text(payload: dict[str, Any], *, text_only: bool = False) -> str:
     data = payload.get("data") or {}
     if not isinstance(data, dict):
         return _safe_text(json.dumps(payload), _MAX_SNAPSHOT_CHARS)
     lines: list[str] = []
-    count = 0
+    text_roles = {
+        "statictext",
+        "textfield",
+        "textarea",
+        "text area",
+        "searchfield",
+        "combobox",
+        "heading",
+        "label",
+        "link",
+        "title",
+        "cell",
+    }
 
     def walk(node: Any) -> None:
-        nonlocal count
-        if count >= _MAX_SNAPSHOT_LINES or not isinstance(node, dict):
+        if not isinstance(node, dict):
             return
         ref = node.get("ref_id")
         role = str(node.get("role") or "")
         name = str(node.get("name") or "")
         value = str(node.get("value") or "")
         actions = node.get("available_actions") or []
-        if ref or name:
+        role_key = role.casefold()
+        if text_only:
+            if role_key in {"window", "dialog", "sheet"} and name:
+                lines.append(f"- | {role} | {name}")
+            elif role_key in text_roles and (name or value):
+                line = f"{ref or '-'} | {role}"
+                if name:
+                    line += f" | {name[:180]}"
+                if value and value != name:
+                    line += f" | value={value[:240]}"
+                if ref and actions:
+                    line += f" | actions={','.join(str(a) for a in actions)[:80]}"
+                lines.append(line)
+        elif ref or name:
             line = f"{ref or '-'} | {role}"
             if name:
                 line += f" | {name[:140]}"
@@ -224,20 +251,35 @@ def _snapshot_text(payload: dict[str, Any]) -> str:
             if actions:
                 line += f" | actions={','.join(str(a) for a in actions)[:140]}"
             lines.append(line)
-            count += 1
         for child in node.get("children") or []:
             walk(child)
-            if count >= _MAX_SNAPSHOT_LINES:
-                return
 
     walk(data.get("tree"))
+    total = len(lines)
+    if total > _MAX_SNAPSHOT_LINES:
+        head = 60 if text_only else 80
+        tail = _MAX_SNAPSHOT_LINES - head - 1
+        lines = [
+            *lines[:head],
+            f"... ({total - head - tail} lines omitted) ...",
+            *lines[-tail:],
+        ]
     header = (
         f"app={_safe_text(data.get('app'), 80)} "
         f"snapshot={_safe_text(data.get('snapshot_id'), 80)} "
         f"refs={data.get('ref_count')} complete={data.get('complete')}"
+        + (" text_only=true" if text_only else "")
     )
     body = "\n".join(lines)
-    return (header + ("\n" + body if body else "\n(no interactive elements)"))[:_MAX_SNAPSHOT_CHARS]
+    text = header + ("\n" + body if body else "\n(no matching text)")
+    if len(text) > _MAX_SNAPSHOT_CHARS:
+        half = (_MAX_SNAPSHOT_CHARS - 120) // 2
+        text = (
+            text[:half]
+            + "\n... (text truncated; middle omitted) ...\n"
+            + text[-(_MAX_SNAPSHOT_CHARS - half - 40) :]
+        )
+    return text[:_MAX_SNAPSHOT_CHARS]
 
 
 def _apps_text(payload: dict[str, Any]) -> str:
@@ -452,6 +494,15 @@ def action_spec(args: dict[str, Any], *, session_id: str = "") -> dict:
                 "default": True,
                 "description": "Real foreground focus/physical delivery for native actions (default true). Pass false only for background semantic actions.",
             },
+            "direction": {
+                "type": "string",
+                "enum": ["up", "down", "left", "right"],
+            },
+            "amount": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 100,
+            },
             "app": {
                 "type": "string",
                 "description": "Application name or bundle ID for native AX actions.",
@@ -552,6 +603,8 @@ async def computer(
     sketch: list[dict] | None = None,
     timeout: int = 90,
     headed: bool = True,
+    direction: str = "",
+    amount: int | None = None,
 ) -> str:
     """Route one computer-use operation to the best available backend."""
     action = str(action or "").strip()
@@ -641,10 +694,11 @@ async def computer(
             argv = ["snapshot"]
             if action == "observe":
                 argv.append("--interactive-only")
-            argv.extend(["--compact", "--timeout-ms", "5000"])
+            argv.extend(["--compact", "--include-bounds", "--timeout-ms", "5000"])
             if app.strip():
                 argv.extend(["--app", app.strip()])
-            return _snapshot_text(await _run_agent_desktop(argv))
+            payload = await _run_agent_desktop(argv)
+            return _snapshot_text(payload, text_only=action == "read")
         if action in {"click", "double_click", "focus", "check", "uncheck"}:
             if not ref.strip():
                 raise _error(f"{action} requires a snapshot ref")
@@ -702,16 +756,21 @@ async def computer(
         if action == "scroll":
             if not ref.strip():
                 raise _error("scroll requires a snapshot ref")
-            way = str(key or "down").strip().lower()
+            way = str(direction or key or "down").strip().lower()
             if way not in _SCROLL_DIRECTIONS:
-                raise _error("scroll direction must be up, down, left, or right (pass in key)")
-            raw_amount = str(text or "3").strip() or "3"
-            try:
-                scroll_amount = int(raw_amount)
-            except ValueError:
-                raise _error("scroll amount in text must be an integer from 1 to 100") from None
+                raise _error("scroll direction must be up, down, left, or right")
+            if amount is not None:
+                if isinstance(amount, bool) or not isinstance(amount, int):
+                    raise _error("scroll amount must be an integer from 1 to 100")
+                scroll_amount = amount
+            else:
+                raw_amount = str(text or "3").strip() or "3"
+                try:
+                    scroll_amount = int(raw_amount)
+                except ValueError:
+                    raise _error("scroll amount must be an integer from 1 to 100") from None
             if not 1 <= scroll_amount <= 100:
-                raise _error("scroll amount in text must be an integer from 1 to 100")
+                raise _error("scroll amount must be an integer from 1 to 100")
             await _run_agent_desktop(
                 [
                     "scroll",
@@ -859,6 +918,8 @@ async def _run_batch(
                     ensure_ascii=False,
                 )
             call["ref"] = last_ref
+        if call.get("ref"):
+            last_ref = str(call["ref"])
         if action == "locate" and not verify_app and call.get("app"):
             verify_app = str(call["app"])
         try:
@@ -911,6 +972,8 @@ async def _run_batch(
                     backend=str(call.get("backend") or "auto"),
                     timeout=int(call.get("timeout") or timeout),
                     headed=headed,
+                    direction=str(call.get("direction") or ""),
+                    amount=int(call.get("amount") or 0),
                 )
         except Exception as error:
             results.append(

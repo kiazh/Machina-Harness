@@ -63,7 +63,7 @@ def test_native_batch_controls_are_preflighted_and_classified():
             {"action": "set_value", "ref": "@s1:e2", "text": "hello"},
             {"action": "select", "ref": "@s1:e3", "text": "Arial"},
             {"action": "check", "ref": "@s1:e4"},
-            {"action": "scroll", "ref": "@s1:e5", "key": "up", "text": "4"},
+            {"action": "scroll", "ref": "@s1:e5", "direction": "up", "amount": 4},
         ],
         app="Calculator",
     )
@@ -79,13 +79,31 @@ def test_native_batch_controls_are_preflighted_and_classified():
     assert steps[1]["risk"] == "input"
     assert steps[2]["risk"] == "input" and steps[2]["app"] == "Calculator"
     assert steps[3]["text"] == "Arial"
-    assert steps[5]["key"] == "up" and steps[5]["text"] == "4"
+    assert steps[5]["direction"] == "up" and steps[5]["amount"] == 4
+    chained = validate_batch(
+        [
+            {"action": "click", "ref": "@s1:e1"},
+            {"action": "type", "text": "hello"},
+            {"action": "press", "key": "return"},
+        ]
+    )
+    assert chained[1]["ref"] == "$last"
+    assert chained[1]["text"] == "hello"
+    located = validate_batch(
+        [
+            {"action": "locate", "text": "Message"},
+            {"action": "click", "ref": "$last"},
+            {"action": "type", "text": "hi"},
+        ]
+    )
+    assert located[1]["ref"] == "$last"
+    assert located[2]["ref"] == "$last"
 
     for invalid in (
         [{"action": "select", "ref": "@s1:e1"}],
         [{"action": "select", "ref": "@s1:e1", "text": "a\nb"}],
-        [{"action": "scroll", "ref": "@s1:e1", "key": "sideways"}],
-        [{"action": "scroll", "ref": "@s1:e1", "text": "0"}],
+        [{"action": "scroll", "ref": "@s1:e1", "direction": "sideways"}],
+        [{"action": "scroll", "ref": "@s1:e1", "amount": 0}],
         [{"action": "double_click"}],
         [{"action": "set_value", "ref": "@s1:e1", "text": "x" * 501}],
     ):

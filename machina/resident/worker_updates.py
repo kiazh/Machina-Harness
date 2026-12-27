@@ -13,8 +13,9 @@ from typing import Any
 from machina.core.transcript import INTERNAL_WORKER_REPORT_MARKER
 from machina.observability.diagnostics import record_failure
 
-WORKER_REPORT_COALESCE_SECONDS = 10
-_POLL_SECONDS = 5
+WORKER_REPORT_COALESCE_SECONDS = 0
+_POLL_SECONDS = 1
+_WAKE = asyncio.Event()
 _RETRY_SECONDS = 60
 _MAX_ATTEMPTS = 3
 _BATCH_LIMIT = 6
@@ -200,10 +201,22 @@ def start(gateway: Any) -> None:
         )
 
 
+def nudge() -> None:
+    """Wake the delivery loop immediately after a worker completion is saved."""
+    _WAKE.set()
+
+
 async def _run(gateway: Any) -> None:
     while not gateway.closing:
         try:
             await deliver_once(gateway)
         except Exception as error:
             record_failure("resident.worker_updates", error)
-        await asyncio.sleep(_POLL_SECONDS)
+        if _WAKE.is_set():
+            _WAKE.clear()
+            continue
+        try:
+            await asyncio.wait_for(_WAKE.wait(), timeout=_POLL_SECONDS)
+        except TimeoutError:
+            pass
+        _WAKE.clear()

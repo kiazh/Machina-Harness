@@ -236,6 +236,30 @@ def test_reusable_child_score_ignores_maki_delegation_boilerplate() -> None:
 
 
 @pytest.mark.asyncio
+async def test_find_reusable_child_filters_stale_or_bloated_workers(monkeypatch):
+    from machina.core import orchestrator as module
+    from machina.core.orchestrator import Orchestrator
+
+    captured: list[str] = []
+
+    class FakeDb:
+        connected = True
+
+        async def fetch(self, sql, *_args):
+            captured.append(sql)
+            return []
+
+    monkeypatch.setattr(module, "db", FakeDb())
+    assert (
+        await Orchestrator().find_reusable_child(uuid.uuid4(), "harness", "open calculator") is None
+    )
+    query = captured[-1]
+    assert "latest.created_at > now() - interval '15 minutes'" in query
+    assert "SUM(c.token_count)" in query
+    assert "<= 20_000" in query
+
+
+@pytest.mark.asyncio
 async def test_find_reusable_child_prefers_related_idle_child(monkeypatch):
     from machina.core import orchestrator as module
     from machina.core.orchestrator import Orchestrator

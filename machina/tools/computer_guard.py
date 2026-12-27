@@ -170,6 +170,7 @@ def validate_batch(steps: Any, *, app: str = "") -> list[dict[str, Any]]:
     if not isinstance(steps, list) or not 1 <= len(steps) <= MAX_BATCH_STEPS:
         raise ComputerGuardError(f"run requires 1-{MAX_BATCH_STEPS} ordered steps")
     normalized: list[dict[str, Any]] = []
+    have_ref = False
     for index, raw in enumerate(steps, start=1):
         if not isinstance(raw, dict):
             raise ComputerGuardError(f"step {index} must be an object")
@@ -195,6 +196,8 @@ def validate_batch(steps: Any, *, app: str = "") -> list[dict[str, Any]]:
             "role",
             "waitMs",
             "timeout",
+            "direction",
+            "amount",
         }
         extra = set(raw) - allowed - {"action"}
         if extra:
@@ -208,13 +211,21 @@ def validate_batch(steps: Any, *, app: str = "") -> list[dict[str, Any]]:
         if action in REF_ACTIONS:
             ref = _text(raw, "ref", 160)
             if not ref:
-                raise ComputerGuardError(f"step {index} ({action}) requires a snapshot ref")
+                if have_ref:
+                    # Inside one batch, a later action without an explicit ref
+                    # naturally targets the last control used/located ($last).
+                    ref = "$last"
+                else:
+                    raise ComputerGuardError(f"step {index} ({action}) requires a snapshot ref")
             step["ref"] = ref
+            if ref != "$last":
+                have_ref = True
         if action == "locate":
             name = _text(raw, "text", MAX_LABEL_CHARS) or _text(raw, "name", MAX_LABEL_CHARS)
             if not name:
                 raise ComputerGuardError(f"step {index} (locate) requires a control label")
             step["text"] = name
+            have_ref = True
         if action in {"type", "set_value", "select"}:
             text = str(raw.get("text") or "")
             if action == "type" and (not text or len(text) > MAX_TYPE_CHARS):
@@ -231,18 +242,23 @@ def validate_batch(steps: Any, *, app: str = "") -> list[dict[str, Any]]:
                 )
             step["text"] = text.strip() if action == "select" else text
         if action == "scroll":
-            way = str(raw.get("key") or "down").strip().lower()
+            way = str(raw.get("direction") or raw.get("key") or "down").strip().lower()
             if way not in {"up", "down", "left", "right"}:
                 raise ComputerGuardError(f"step {index} direction must be up|down|left|right")
-            raw_amount = raw.get("text", "3")
-            try:
-                amount = int(str(raw_amount).strip() or "3")
-            except ValueError:
+            raw_amount = raw.get("amount", raw.get("text", 3))
+            if isinstance(raw_amount, str):
+                try:
+                    amount = int(raw_amount.strip() or "3")
+                except ValueError:
+                    amount = 0
+            elif type(raw_amount) is int:
+                amount = raw_amount
+            else:
                 amount = 0
             if not 1 <= amount <= 100:
                 raise ComputerGuardError(f"step {index} scroll amount must be an integer 1..100")
-            step["key"] = way
-            step["text"] = str(amount)
+            step["direction"] = way
+            step["amount"] = amount
         if action == "press":
             key = _text(raw, "key", MAX_KEY_CHARS)
             if not key or not SAFE_KEY.fullmatch(key):

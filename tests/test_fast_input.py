@@ -30,7 +30,10 @@ for line in sys.stdin:
         continue
     request = json.loads(line)
     entry = {"pid": os.getpid(), "request": request}
-    if request.get("chord") == "boguskey":
+    if request.get("action") == "frontmost":
+        entry["outcome"] = "ok"
+        reply = {"outcome": "ok", "name": "FakeApp", "bundle_id": "com.example.FakeApp"}
+    elif request.get("chord") == "boguskey":
         entry["outcome"] = "unavailable"
         reply = {"outcome": "unavailable", "detail": "unknown key"}
     else:
@@ -111,14 +114,27 @@ def test_fast_input_reuses_one_persistent_helper(tmp_path, monkeypatch):
     assert client.key("return") is True
     assert client.key("boguskey") is False
     assert client.move(5, 6) is True
+    assert client.is_frontmost("FakeApp") is True
+    assert client.is_frontmost("com.example.FakeApp") is True
+    assert client.is_frontmost("OtherApp") is False
     client.close()
     rows = _json_lines(log)
-    assert [row["outcome"] for row in rows] == ["ok", "ok", "ok", "unavailable", "ok"]
+    assert [row["outcome"] for row in rows] == [
+        "ok",
+        "ok",
+        "ok",
+        "unavailable",
+        "ok",
+        "ok",
+        "ok",
+        "ok",
+    ]
     assert len({row["pid"] for row in rows}) == 1, "all calls must reuse one helper process"
     assert rows[0]["request"] == {"action": "global_click", "x": 10.0, "y": 20.0, "count": 1}
     assert rows[1]["request"] == {"action": "global_type", "text": "hello"}
     assert rows[2]["request"] == {"action": "global_key", "chord": "return"}
     assert rows[4]["request"]["action"] == "global_move"
+    assert [row["request"] for row in rows[5:]] == [{"action": "frontmost"}] * 3
 
 
 def test_fast_input_honors_disable_switch_and_default_singleton(tmp_path, monkeypatch):

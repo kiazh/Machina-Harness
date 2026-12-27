@@ -100,6 +100,9 @@ func serverRequest(_ object: [String: Any]) -> [String: Any] {
     case "global_type":
         guard let text = object["text"] as? String, !text.isEmpty, sendText(text) else { return ["outcome": "unavailable", "detail": "bad text"] }
         return ["outcome": "ok"]
+    case "frontmost":
+        guard let app = NSWorkspace.shared.frontmostApplication else { return ["outcome": "unavailable", "detail": "no frontmost application"] }
+        return ["outcome": "ok", "name": app.localizedName ?? "", "bundle_id": app.bundleIdentifier ?? ""]
     default:
         return ["outcome": "unavailable", "detail": "unknown action"]
     }

@@ -204,6 +204,9 @@ class LiveAppRunner:
             return False
         if self._active_app == app:
             return True
+        if self.fast is not None and self.fast.available and self.fast.is_frontmost(app):
+            self._active_app = app
+            return True
         try:
             self._run(
                 ["focus-window", "--app", app],
@@ -530,10 +533,20 @@ class LiveAppRunner:
                     "",
                 )
             if window_id:
+                capture_id = window_id[2:] if window_id.startswith("w-") else window_id
                 started = time.perf_counter()
                 try:
                     completed = subprocess.run(
-                        ["/usr/sbin/screencapture", "-x", "-l", window_id, str(path)],
+                        [
+                            "/usr/sbin/screencapture",
+                            "-x",
+                            "-o",
+                            "-T",
+                            "0",
+                            "-l",
+                            capture_id,
+                            str(path),
+                        ],
                         capture_output=True,
                         timeout=5.0,
                         check=False,
@@ -1085,6 +1098,7 @@ def run_spec(
     steps = _render_templates(raw_steps, values)
     out_dir.mkdir(parents=True, exist_ok=True)
     started_at = time.perf_counter()
+    evidence_ms = 0.0
     error = ""
     witnesses: list[dict[str, Any]] = []
     try:
@@ -1106,12 +1120,15 @@ def run_spec(
                     }
                 )
                 raise
+            step_ms = (time.perf_counter() - step_started) * 1000.0
+            if str(step.get("op") or "").strip().lower() == "screenshot":
+                evidence_ms += step_ms
             witnesses.append(
                 {
                     "index": index,
                     "op": str(step.get("op") or ""),
                     "ok": True,
-                    "ms": round((time.perf_counter() - step_started) * 1000.0, 1),
+                    "ms": round(step_ms, 1),
                     "actions": len(runner.actions) - step_log_start,
                     "result": result,
                 }
@@ -1124,7 +1141,8 @@ def run_spec(
             if isinstance(failure, ActionFailed)
             else (f"{type(failure).__name__}: {failure}")
         )
-    wall_s = time.perf_counter() - started_at
+    total_wall_s = time.perf_counter() - started_at
+    wall_s = max(0.0, total_wall_s - evidence_ms / 1000.0)
     actions = runner.actions
     report: dict[str, Any] = {
         "scenario": name,
@@ -1141,6 +1159,8 @@ def run_spec(
         "helper_ms": round(runner.helper_ms, 1),
         "wall_ms": round(wall_s * 1000.0, 1),
         "wall_s": round(wall_s, 3),
+        "total_wall_s": round(total_wall_s, 3),
+        "evidence_ms": round(evidence_ms, 1),
         "ms_per_action": round(runner.helper_ms / len(actions), 1) if actions else 0.0,
         "actions_per_s": round(len(actions) / wall_s, 2) if wall_s > 0 else 0.0,
         "action_log": actions,
