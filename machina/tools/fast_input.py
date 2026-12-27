@@ -29,14 +29,16 @@ __all__ = ["FastInput", "default_fast_input", "fast_input_enabled"]
 
 
 def fast_input_enabled() -> bool:
-    if sys.platform != "darwin":
-        return False
-    return os.environ.get("MACHINA_FAST_INPUT", "1").strip().lower() not in {
+    if os.environ.get("MACHINA_FAST_INPUT", "1").strip().lower() in {
         "0",
         "false",
         "off",
         "no",
-    }
+    }:
+        return False
+    if os.environ.get("MACHINA_MAKI_INPUT", "").strip():
+        return True
+    return sys.platform == "darwin"
 
 
 def _helper_path() -> Path | None:
