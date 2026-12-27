@@ -34,7 +34,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import re
 import uuid
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from dataclasses import dataclass, field
@@ -43,6 +42,12 @@ from typing import TYPE_CHECKING, Any
 from machina.core.agent_support import LoopTerminal as _LoopTerminal
 from machina.core.agent_support import assistant_chunk as _assistant_chunk
 from machina.core.background_tasks import joined_teardown
+from machina.core.delegation_claims import (
+    _claims_unbacked_delegation,
+    _coordinator_acknowledges_without_action,
+    _nudge_coordinator_action,
+    _nudge_unbacked_delegation,
+)
 from machina.core.exceptions import UsageBudgetExceededError
 from machina.core.model_response import finish_model_response, record_stream_usage
 from machina.core.model_step import prepare_model_request
@@ -459,9 +464,6 @@ async def run_tool_step(
         result.replanned = True
 
 
-_QUEUED_WORKER_CLAIM = re.compile(r"\bqueued\b[^\n]{0,80}\b[0-9a-f]{8}\b", re.IGNORECASE)
-
-
 async def _recover_empty_tool_answer(
     agent: Any,
     state: Any,
@@ -489,30 +491,6 @@ async def _recover_empty_tool_answer(
             tool_calls=len(recovery.tool_calls),
         )
     return recovery, recovery.content or ""
-
-
-async def _nudge_unbacked_delegation(agent: Any, state: Any, content: str) -> None:
-    """Force one retry when prose claims a worker the turn never queued."""
-    await agent._append_repair_nudge(
-        session_id=state.session_id,
-        content=content,
-        text=(
-            "You wrote a queued-worker claim but did not call the delegate tool in "
-            "this turn. Do not invent a worker id. If the task still needs doing, "
-            "call delegate now with the full task. Otherwise say plainly that "
-            "nothing is running."
-        ),
-        messages=state.messages,
-        pending_chunks=state.pending_chunks,
-        event="agent_unbacked_delegation",
-    )
-
-
-def _claims_unbacked_delegation(content: str, tool_calls_made: list[dict[str, Any]]) -> bool:
-    """True when prose claims a queued worker but no delegate call happened."""
-    if not content or not _QUEUED_WORKER_CLAIM.search(content):
-        return False
-    return not any(str(entry.get("tool") or "") == "delegate" for entry in tool_calls_made)
 
 
 async def _recover_tool_syntax_final(
@@ -640,10 +618,15 @@ async def finish_answer(
             state.advance_iteration()
             result.replanned = True
             return
-        if _claims_unbacked_delegation(content, state.tool_calls_made) and (
-            state.repair_nudges < 1
-        ):
-            await _nudge_unbacked_delegation(agent, state, content)
+        unbacked_claim = _claims_unbacked_delegation(content, state.tool_calls_made)
+        unbacked_coordinator = _coordinator_acknowledges_without_action(
+            agent, content, user_message, state.tool_calls_made
+        )
+        if (unbacked_claim or unbacked_coordinator) and state.repair_nudges < 1:
+            if unbacked_claim:
+                await _nudge_unbacked_delegation(agent, state, content)
+            else:
+                await _nudge_coordinator_action(agent, state, content)
             state.note_repair_nudge()
             state.advance_iteration()
             result.replanned = True
