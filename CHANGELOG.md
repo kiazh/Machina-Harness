@@ -1,5 +1,15 @@
 # Release notes
 
+## 2.10.22 - 2026-12-27
+
+- Maki now delegates action requests instead of ending after an acknowledgement: if the resident coordinator replies with a promise like “On it — opening Discord…” without calling `delegate`, the turn is immediately replanned once with an explicit repair instruction. Normal chat and direct answers are unchanged.
+- Natural-language and ambiguous browser/search requests now go to the resident LLM instead of the deterministic instant parser; prompts infer the obvious site and missing words and open the site's encoded search-results URL directly in the requested browser.
+- Fixed Maki desktop permissions and overlay behavior: stable `com.machina.maki` code-signing requirement so TCC grants survive rebuilds; Settings opens the relevant macOS permission pane; hover no longer triggers screen-capture permission prompts when Screen Recording is unavailable; overlay reply text fades out after a read-time hold.
+- The `computer` tool now exposes generic native-app actions for any installed app: `list_windows`, `double_click`, `focus`, `set_value`, `select`, `check`/`uncheck`, `scroll`, `headed`, and a full-tree `read` for static text/values alongside actionable `observe`. Headless `launch` no longer sends the policy-denied `--activate` flag; visible/foreground tasks pass `headed=true`.
+- Added `maki/bench/live_apps.py`, a universal spec-driven live-app benchmark: `list --installed`, `inspect --app`, `smoke --app` for any app, arbitrary JSON `spec`, plus built-in `calculator` and `message` tasks. Every selector resolves from a fresh accessibility snapshot and passes only after a fresh verification. Live-verified: Calculator `47*19+126 = 1,019`, Messages send, Discord DM open/send, and universal smoke/catalog.
+- Verified end to end through Maki's resident coordinator → worker → `computer` path: “open the calculator app, make it show 12 times 12, read the display to confirm, and tell me the result” returned “Calculator's open and reads 12 × 12 = 144.”
+- Refreshed the checked-in deterministic token baseline for the compact generic computer schema: `tool_schema_default` 1,011, `tool_schema_full` 6,854, `capability_catalog_all` 4,788 (11 default / 89 full tools).
+
 ## 2.10.21 - 2026-12-26
 
 - Maki is now the single desktop UI: Setup provisions the Rust/Tauri `Maki.app` (from the bundled `maki/` sources), `/agent start` opens Maki, and the legacy Swift `MachinaNotch.app` is stopped and removed. No backward-compatible fallback to the old notch app remains.
