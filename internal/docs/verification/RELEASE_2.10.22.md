@@ -61,5 +61,5 @@ machina update
 
 ## Artifact hashes
 
-- `machina-harness-2.10.22.tgz`: `eef53f2f0068ec880342bc0e7a50a8a60e8c13fc1b691ca6fa95f329496a01d1`
-- `machina-setup-source-2.10.22.tar.gz`: `5187b61a818bbae5e9db2ddfdb53c0f6b00634e3e1225c3a212c5c879e8b538b`
+- `machina-harness-2.10.22.tgz`: `c030975366c394e757d31ab2b8ea1501ae266d5ab3dc914de3a716c55b7bedf8`
+- `machina-setup-source-2.10.22.tar.gz`: `b1d6a2734cbef8c58bcb11352efc1b7265a63d0bba60d3ad9071b18676f3326d`
