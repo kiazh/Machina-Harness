@@ -76,6 +76,11 @@ from pathlib import Path
 from typing import Any
 
 ROOT = Path(__file__).resolve().parents[2]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from machina.tools.fast_input import FastInput  # noqa: E402
+
 DEFAULT_OUT = Path.home() / ".machina" / "maki-bench" / "live-apps"
 DEFAULT_APP = "com.apple.MobileSMS"
 DEFAULT_CALCULATOR = "com.apple.calculator"
@@ -151,14 +156,64 @@ class ActionFailed(RuntimeError):
 
 
 class LiveAppRunner:
-    """Run timed ``agent-desktop`` commands against any app."""
+    """Run timed native app control using agent-desktop plus the fast input helper."""
 
-    def __init__(self, binary: str, *, headed: bool = True, timeout: float = 30.0) -> None:
+    def __init__(
+        self,
+        binary: str,
+        *,
+        headed: bool = True,
+        timeout: float = 30.0,
+        fast_input: bool = True,
+    ) -> None:
         self.binary = binary
         self.headed = headed
         self.timeout = timeout
         self.actions: list[dict[str, Any]] = []
         self.helper_ms = 0.0
+        self.fast = FastInput() if fast_input and headed else None
+        self._active_app = ""
+        self._window_ids: dict[str, str] = {}
+        self._snapshot_cache: dict[str, tuple[float, dict[str, Any]]] = {}
+
+    def close(self) -> None:
+        if self.fast is not None:
+            self.fast.close()
+
+    def _record_fast(self, command: str, label: str, started: float) -> bool:
+        elapsed = (time.perf_counter() - started) * 1000.0
+        self.helper_ms += elapsed
+        self.actions.append(
+            {
+                "label": label,
+                "ms": round(elapsed, 1),
+                "ok": True,
+                "command": command,
+                "fast": True,
+            }
+        )
+        return True
+
+    def _fast_ready(self) -> bool:
+        return bool(self.headed and self.fast is not None and self.fast.available)
+
+    def ensure_front(self, app: str, *, label: str = "") -> bool:
+        """Bring an app forward once before physical input; cached per run."""
+        app = str(app or "").strip()
+        if not app or not self.headed or not self._fast_ready():
+            return False
+        if self._active_app == app:
+            return True
+        try:
+            self._run(
+                ["focus-window", "--app", app],
+                label=label or f"focus-window {app}",
+                timeout=5.0,
+            )
+        except ActionFailed:
+            return False
+        self._active_app = app
+        return True
 
     def _run(
         self,
@@ -226,12 +281,15 @@ class LiveAppRunner:
         app: str,
         *,
         interactive_only: bool = True,
+        skeleton: bool = False,
         label: str = "snapshot",
     ) -> dict[str, Any]:
         args = ["snapshot"]
         if interactive_only:
             args.append("--interactive-only")
-        args.extend(["--compact", "--timeout-ms", "5000"])
+        if skeleton:
+            args.append("--skeleton")
+        args.extend(["--compact", "--include-bounds", "--timeout-ms", "5000"])
         if app:
             args.extend(["--app", app])
         envelope = self._run(args, label=label)
@@ -240,12 +298,15 @@ class LiveAppRunner:
             raise ActionFailed("accessibility snapshot was incomplete")
         elements: list[dict[str, Any]] = []
         _flatten(data.get("tree"), elements)
-        return {
+        snapshot = {
             "app": str(data.get("app") or app),
             "snapshot_id": str(data.get("snapshot_id") or ""),
             "elements": elements,
             "complete": bool(data.get("complete", True)),
         }
+        if interactive_only and not skeleton:
+            self._snapshot_cache[app] = (time.monotonic(), snapshot)
+        return snapshot
 
     def list_apps(self) -> list[dict[str, Any]]:
         envelope = self._run(["list-apps", "--timeout-ms", "5000"], label="list apps")
@@ -261,27 +322,119 @@ class LiveAppRunner:
         data = envelope.get("data") or []
         if isinstance(data, dict):
             data = data.get("windows") or []
-        return [item for item in data or [] if isinstance(item, dict)]
+        windows = [item for item in data or [] if isinstance(item, dict)]
+        if app.strip():
+            for window in windows:
+                if window.get("id"):
+                    self._window_ids[app.strip()] = str(window["id"])
+                    break
+        return windows
 
     def launch(self, program: str, *, activate: bool = False) -> dict[str, Any]:
         args = ["launch", program, "--timeout", "30000"]
         if activate and self.headed:
             args.insert(2, "--activate")
-        return self._run(args, label=f"launch {program}", timeout=35.0)
+        envelope = self._run(args, label=f"launch {program}", timeout=35.0)
+        data = envelope.get("data") or {}
+        window = data.get("window") if isinstance(data, dict) else None
+        if isinstance(window, dict):
+            if window.get("id"):
+                self._window_ids[program] = str(window["id"])
+            if activate and self.headed and window.get("is_focused"):
+                self._active_app = program
+            elif self._active_app == program:
+                self._active_app = ""
+        return envelope
+
+    @staticmethod
+    def _center(element: dict[str, Any] | None) -> tuple[float, float] | None:
+        if not isinstance(element, dict):
+            return None
+        bounds = element.get("bounds")
+        if not isinstance(bounds, dict):
+            return None
+        try:
+            x = float(bounds["x"])
+            y = float(bounds["y"])
+            width = float(bounds["width"])
+            height = float(bounds["height"])
+        except (KeyError, TypeError, ValueError):
+            return None
+        if width <= 0 or height <= 0:
+            return None
+        return x + width / 2.0, y + height / 2.0
+
+    def _fast_click(
+        self,
+        app: str,
+        element: dict[str, Any] | None,
+        label: str,
+        *,
+        button: str = "left",
+        count: int = 1,
+        command: str = "click",
+    ) -> bool:
+        point = self._center(element)
+        if point is None or not self._fast_ready():
+            return False
+        if app and not self.ensure_front(app):
+            return False
+        started = time.perf_counter()
+        if not self.fast.click(point[0], point[1], button=button, count=count):
+            return False
+        return self._record_fast(command, label, started)
 
     def _ref_action(self, command: str, ref: str, label: str) -> dict[str, Any]:
         return self._run([command, ref, "--timeout-ms", "5000"], label=label)
 
-    def click(self, ref: str, label: str) -> dict[str, Any]:
+    def click(
+        self,
+        ref: str,
+        label: str,
+        *,
+        app: str = "",
+        element: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        if self._fast_click(app, element, label, command="click"):
+            return {"ok": True}
         return self._ref_action("click", ref, label)
 
-    def double_click(self, ref: str, label: str) -> dict[str, Any]:
+    def double_click(
+        self,
+        ref: str,
+        label: str,
+        *,
+        app: str = "",
+        element: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        if self._fast_click(app, element, label, count=2, command="double_click"):
+            return {"ok": True}
         return self._ref_action("double-click", ref, label)
 
-    def right_click(self, ref: str, label: str) -> dict[str, Any]:
+    def right_click(
+        self,
+        ref: str,
+        label: str,
+        *,
+        app: str = "",
+        element: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        if self._fast_click(app, element, label, button="right", command="right_click"):
+            return {"ok": True}
         return self._ref_action("right-click", ref, label)
 
-    def focus(self, ref: str, label: str) -> dict[str, Any]:
+    def focus(
+        self,
+        ref: str,
+        label: str,
+        *,
+        app: str = "",
+        element: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        role = str((element or {}).get("role") or "").casefold()
+        if role in {"textfield", "textarea", "text area", "searchfield", "combobox"}:
+            if self._fast_click(app, element, label, command="focus"):
+                return {"ok": True}
         return self._ref_action("focus", ref, label)
 
     def clear(self, ref: str, label: str) -> dict[str, Any]:
@@ -305,7 +458,25 @@ class LiveAppRunner:
     def collapse(self, ref: str, label: str) -> dict[str, Any]:
         return self._ref_action("collapse", ref, label)
 
-    def type_text(self, ref: str, text: str, label: str) -> dict[str, Any]:
+    def type_text(
+        self,
+        ref: str,
+        text: str,
+        label: str,
+        *,
+        app: str = "",
+        element: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        point = self._center(element)
+        if point is not None and self._fast_ready() and (not app or self.ensure_front(app)):
+            started = time.perf_counter()
+            if self.fast.click(point[0], point[1]):
+                if self.fast.type_text(text):
+                    self._record_fast("type", label, started)
+                    return {"ok": True}
+                if not text:
+                    self._record_fast("type", label, started)
+                    return {"ok": True}
         return self._run(["type", ref, "--stdin"], label=label, input_text=text)
 
     def set_value(self, ref: str, text: str, label: str) -> dict[str, Any]:
@@ -315,6 +486,11 @@ class LiveAppRunner:
         return self._run(["select", ref, value, "--timeout-ms", "5000"], label=label)
 
     def press(self, combo: str, app: str, label: str) -> dict[str, Any]:
+        if app.strip() and self._fast_ready() and self.ensure_front(app):
+            started = time.perf_counter()
+            if self.fast.key(combo):
+                self._record_fast("press", label, started)
+                return {"ok": True}
         args = ["press", combo]
         if app.strip():
             args.extend(["--app", app.strip()])
@@ -342,6 +518,41 @@ class LiveAppRunner:
 
     def screenshot(self, path: Path, app: str = "") -> dict[str, Any]:
         path.parent.mkdir(parents=True, exist_ok=True)
+        if sys.platform == "darwin" and Path("/usr/sbin/screencapture").exists():
+            window_id = self._window_ids.get(app.strip()) if app.strip() else ""
+            if not window_id and app.strip():
+                try:
+                    windows = self.list_windows(app)
+                except ActionFailed:
+                    windows = []
+                window_id = next(
+                    (str(w.get("id")) for w in windows if w.get("id") and w.get("visible")),
+                    "",
+                )
+            if window_id:
+                started = time.perf_counter()
+                try:
+                    completed = subprocess.run(
+                        ["/usr/sbin/screencapture", "-x", "-l", window_id, str(path)],
+                        capture_output=True,
+                        timeout=5.0,
+                        check=False,
+                    )
+                except (OSError, subprocess.TimeoutExpired):
+                    completed = None
+                if completed is not None and completed.returncode == 0 and path.is_file():
+                    elapsed = (time.perf_counter() - started) * 1000.0
+                    self.helper_ms += elapsed
+                    self.actions.append(
+                        {
+                            "label": f"screenshot {path.name}",
+                            "ms": round(elapsed, 1),
+                            "ok": True,
+                            "command": "screenshot",
+                            "fast": True,
+                        }
+                    )
+                    return {"ok": True, "data": {"path": str(path)}}
         args = ["screenshot"]
         if app.strip():
             args.extend(["--app", app.strip()])
@@ -371,17 +582,19 @@ def _flatten(node: Any, out: list[dict[str, Any]]) -> None:
     states = [str(item) for item in (node.get("states") or [])]
     actions = [str(item) for item in (node.get("available_actions") or [])]
     if ref or name or value or role:
-        out.append(
-            {
-                "ref": ref,
-                "role": role,
-                "name": name,
-                "value": value,
-                "actions": actions,
-                "states": states,
-                "enabled": "disabled" not in {state.casefold() for state in states},
-            }
-        )
+        entry: dict[str, Any] = {
+            "ref": ref,
+            "role": role,
+            "name": name,
+            "value": value,
+            "actions": actions,
+            "states": states,
+            "enabled": "disabled" not in {state.casefold() for state in states},
+        }
+        bounds = node.get("bounds")
+        if isinstance(bounds, dict):
+            entry["bounds"] = bounds
+        out.append(entry)
     for child in node.get("children") or []:
         _flatten(child, out)
 
@@ -452,25 +665,45 @@ def _matching_controls(
     return [element for element in elements if element.get("ref") and _matches(element, selector)]
 
 
+def _pick_match(matches: list[dict[str, Any]], selector: dict[str, Any]) -> dict[str, Any] | None:
+    if not matches:
+        return None
+    index = int(selector.get("index", 0))
+    if len(matches) == 1 and index == 0:
+        return matches[0]
+    if 0 <= index < len(matches):
+        return matches[index]
+    return None
+
+
 def _resolve(
     runner: LiveAppRunner,
     app: str,
     selector: dict[str, Any],
     *,
     timeout_ms: int = 5000,
+    cache: bool = False,
+    cache_age: float = 2.0,
+    interactive_only: bool = True,
 ) -> dict[str, Any]:
+    if cache:
+        cached = runner._snapshot_cache.get(app)
+        if cached is not None and time.monotonic() - cached[0] <= cache_age:
+            picked = _pick_match(_matching_controls(cached[1]["elements"], selector), selector)
+            if picked is not None:
+                return picked
     deadline = time.monotonic() + timeout_ms / 1000.0
     last_error = ""
     while True:
+        matches: list[dict[str, Any]] = []
         try:
-            snapshot = runner.snapshot(app, interactive_only=True, label="snapshot")
+            snapshot = runner.snapshot(app, interactive_only=interactive_only, label="snapshot")
             matches = _matching_controls(snapshot["elements"], selector)
+            picked = _pick_match(matches, selector)
+            if picked is not None:
+                return picked
             if matches:
                 index = int(selector.get("index", 0))
-                if len(matches) == 1 and index == 0:
-                    return matches[0]
-                if 0 <= index < len(matches):
-                    return matches[index]
                 last_error = (
                     f"selector {_selector_label(selector)} matched {len(matches)} elements; "
                     f"index {index} is out of range"
@@ -479,7 +712,6 @@ def _resolve(
                 last_error = f"selector not found: {_selector_label(selector)}"
         except ActionFailed as error:
             last_error = str(error)
-            matches = []
         if time.monotonic() >= deadline:
             detail = f" ({_describe_matches(matches)})" if matches else ""
             raise ActionFailed(f"{last_error}{detail}")
@@ -576,6 +808,50 @@ def _assert_window(
         time.sleep(0.12)
 
 
+def _ensure_window(
+    runner: LiveAppRunner,
+    app: str,
+    step: dict[str, Any],
+) -> dict[str, Any]:
+    """Reuse an existing app window; launch only when the app is not open."""
+    title_contains = str(step.get("title_contains") or "")
+    require_visible = bool(step.get("visible", False))
+    timeout_ms = int(step.get("timeout_ms") or 8000)
+    deadline = time.monotonic() + timeout_ms / 1000.0
+    activate = bool(step.get("activate", True))
+    launched = False
+    last: list[dict[str, Any]] = []
+    while True:
+        try:
+            last = _windows_from(runner, app)
+        except ActionFailed:
+            last = []
+        matches = [
+            window
+            for window in last
+            if _window_matches(window, title_contains=title_contains, visible=require_visible)
+        ]
+        if matches:
+            return {
+                "windows": len(matches),
+                "titles": [window.get("title") for window in matches],
+                "launched": launched,
+            }
+        if not launched and not last:
+            launched = True
+            try:
+                runner.launch(app, activate=activate)
+            except ActionFailed:
+                pass
+            continue
+        if time.monotonic() >= deadline:
+            raise ActionFailed(
+                f"no matching window for {app!r} after {timeout_ms} ms "
+                f"(title_contains={title_contains!r}, visible={require_visible}, saw={len(last)})"
+            )
+        time.sleep(0.12)
+
+
 def _assert_controls(
     runner: LiveAppRunner,
     app: str,
@@ -584,10 +860,13 @@ def _assert_controls(
     minimum = int(step.get("min_count") or 1)
     timeout_ms = int(step.get("timeout_ms") or 8000)
     deadline = time.monotonic() + timeout_ms / 1000.0
+    skeleton = bool(step.get("skeleton", False))
     last = 0
     while True:
         try:
-            snapshot = runner.snapshot(app, interactive_only=True, label="snapshot")
+            snapshot = runner.snapshot(
+                app, interactive_only=True, skeleton=skeleton, label="snapshot"
+            )
             last = len(_matching_controls(snapshot["elements"], {}))
         except ActionFailed:
             last = 0
@@ -645,19 +924,41 @@ def _run_step(
         selector = _selector(step)
         if not selector:
             raise ActionFailed(f"{op} requires a selector")
-        target = _resolve(runner, app, selector, timeout_ms=timeout_ms)
+        target = _resolve(
+            runner,
+            app,
+            selector,
+            timeout_ms=timeout_ms,
+            cache=bool(step.get("reuse_snapshot")),
+        )
         method = getattr(runner, SIMPLE_ACTIONS[op])
-        method(target["ref"], label or f"{op} {target['name'][:60]}")
+        action_label = label or f"{op} {target['name'][:60]}"
+        if SIMPLE_ACTIONS[op] in {"click", "double_click", "right_click", "focus"}:
+            method(target["ref"], action_label, app=app, element=target)
+        else:
+            method(target["ref"], action_label)
         return target
     if op in {"type", "set_value"}:
         selector = _selector(step)
         if not selector:
             raise ActionFailed(f"{op} requires a selector")
-        target = _resolve(runner, app, selector, timeout_ms=timeout_ms)
+        target = _resolve(
+            runner,
+            app,
+            selector,
+            timeout_ms=timeout_ms,
+            cache=bool(step.get("reuse_snapshot")),
+        )
         text = str(step.get("text") or "")
         mode = str(step.get("mode") or "").strip().lower()
         if op == "type" and mode != "set":
-            runner.type_text(target["ref"], text, label or f"type {target['name'][:60]}")
+            runner.type_text(
+                target["ref"],
+                text,
+                label or f"type {target['name'][:60]}",
+                app=app,
+                element=target,
+            )
         else:
             runner.set_value(target["ref"], text, label or f"set {target['name'][:60]}")
         return target
@@ -733,6 +1034,8 @@ def _run_step(
                 f"value mismatch for {target.get('name')!r}: expected {expected!r}, got {actual!r}"
             )
         return {"expected": expected, "actual": actual}
+    if op == "ensure_window":
+        return _ensure_window(runner, app, step)
     if op == "assert_window":
         return _assert_window(runner, app, step)
     if op == "assert_controls":
@@ -856,9 +1159,13 @@ def smoke_spec(
     timeout_ms: int = 8000,
 ) -> dict[str, Any]:
     steps: list[dict[str, Any]] = [
-        {"op": "launch", "program": app, "activate": activate},
-        {"op": "assert_window", "timeout_ms": timeout_ms},
-        {"op": "assert_controls", "min_count": min_controls, "timeout_ms": timeout_ms},
+        {"op": "ensure_window", "timeout_ms": timeout_ms, "activate": activate},
+        {
+            "op": "assert_controls",
+            "min_count": min_controls,
+            "skeleton": True,
+            "timeout_ms": timeout_ms,
+        },
     ]
     if expect_text:
         steps.append({"op": "verify_text", "text": expect_text})
@@ -932,8 +1239,8 @@ def calculator_spec(
             button = _CALCULATOR_BUTTONS.get(char)
             if button is None:
                 raise ActionFailed(f"unsupported calculator character: {char!r}")
-        steps.append({"op": "click", "role": "button", "name": button})
-    steps.append({"op": "click", "role": "button", "name": "Equals"})
+        steps.append({"op": "click", "role": "button", "name": button, "reuse_snapshot": True})
+    steps.append({"op": "click", "role": "button", "name": "Equals", "reuse_snapshot": True})
     steps.append({"op": "verify_text", "text": result, "min_count": 1})
     steps.append({"op": "screenshot", "path": f"calculator-{slug(cleaned)}.png"})
     return {
@@ -1030,17 +1337,26 @@ def run_message(
             {"name_contains": contact, "clickable": True},
             timeout_ms=8000,
         )
-        runner.click(row["ref"], f"click contact {contact}")
-        composer = _resolve(
-            runner,
-            app,
-            {"role": "textfield", "name": composer_name},
-            timeout_ms=5000,
-        )
-        before_snapshot = runner.snapshot(app, interactive_only=False, label="baseline snapshot")
-        baseline = runner.count_text(before_snapshot["elements"], text)
-        runner.focus(composer["ref"], "focus message composer")
-        runner.type_text(composer["ref"], text, "type message")
+        runner.click(row["ref"], f"click contact {contact}", app=app, element=row)
+        composer: dict[str, Any] | None = None
+        deadline = time.monotonic() + 5.0
+        while composer is None:
+            snapshot = runner.snapshot(app, interactive_only=False, label="snapshot")
+            matches = _matching_controls(
+                snapshot["elements"], {"role": "textfield", "name": composer_name}
+            )
+            picked = _pick_match(matches, {})
+            if picked is not None:
+                composer = picked
+                baseline = runner.count_text(snapshot["elements"], text)
+                break
+            if time.monotonic() >= deadline:
+                raise ActionFailed(
+                    f"selector not found: {_selector_label({'role': 'textfield', 'name': composer_name})}"
+                )
+            time.sleep(0.12)
+        runner.focus(composer["ref"], "focus message composer", app=app, element=composer)
+        runner.type_text(composer["ref"], text, "type message", app=app, element=composer)
         runner.press("return", app, "send message")
         verified_count = _wait_for_text(runner, app, text, min_count=baseline + 1, timeout_ms=5000)
         passed = True

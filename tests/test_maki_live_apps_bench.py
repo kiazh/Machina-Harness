@@ -290,6 +290,7 @@ def _install_fake(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path
     log = tmp_path / "calls.jsonl"
     monkeypatch.setenv("LIVE_FAKE_STATE", str(state))
     monkeypatch.setenv("LIVE_FAKE_LOG", str(log))
+    monkeypatch.setenv("MACHINA_FAST_INPUT", "0")
     return executable, state, log
 
 

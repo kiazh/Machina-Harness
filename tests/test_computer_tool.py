@@ -190,6 +190,7 @@ def native_driver(tmp_path, monkeypatch):
         executable.chmod(0o755)
 
     monkeypatch.setenv("MACHINA_AGENT_DESKTOP_BIN", str(executable))
+    monkeypatch.setenv("MACHINA_FAST_INPUT", "0")
     return install
 
 
@@ -390,6 +391,96 @@ else:
         await computer("scroll", ref="@s1:e9", key="sideways")
     with pytest.raises(ToolError, match="scroll amount"):
         await computer("scroll", ref="@s1:e9", text="0")
+
+
+@pytest.mark.asyncio
+async def test_fast_native_input_uses_makiinput_and_preserves_batch_observations(
+    native_driver, tmp_path, monkeypatch
+):
+    driver_log = tmp_path / "driver.jsonl"
+    fast_log = tmp_path / "fast.jsonl"
+    native_driver(
+        f"""import json, sys
+from pathlib import Path
+args = sys.argv[1:]
+if '--headed' in args:
+    args.remove('--headed')
+cmd = args[0]
+with Path({str(driver_log)!r}).open('a', encoding='utf-8') as fh:
+    fh.write(json.dumps({{'cmd': cmd, 'argv': args}}) + '\\n')
+if cmd == 'get':
+    print(json.dumps({{'ok': True, 'data': {{'value': {{'x': 100, 'y': 200, 'width': 40, 'height': 20}}}}}}))
+elif cmd == 'snapshot':
+    print(json.dumps({{'ok': True, 'data': {{'tree': {{'role': 'statictext', 'name': 'Ready', 'value': 'Ready'}}, 'snapshot_id': 's1'}}}}))
+else:
+    print(json.dumps({{'ok': True, 'data': {{}}}}))
+"""
+    )
+    helper = tmp_path / "MakiInput"
+    helper.write_text(
+        f"""#!{sys.executable}
+import json, sys
+from pathlib import Path
+for line in sys.stdin:
+    request = json.loads(line)
+    with Path({str(fast_log)!r}).open('a', encoding='utf-8') as fh:
+        fh.write(json.dumps(request) + '\\n')
+    print(json.dumps({{'outcome': 'ok'}}), flush=True)
+""",
+        encoding="utf-8",
+    )
+    helper.chmod(0o755)
+    monkeypatch.setenv("MACHINA_FAST_INPUT", "1")
+    monkeypatch.setenv("MACHINA_MAKI_INPUT", str(helper))
+
+    assert await computer("press", key="return", app="FakeApp") == "pressed"
+    assert await computer("type", ref="@s1:e1", text="hello", app="FakeApp") == "typed"
+    result = json.loads(
+        await computer(
+            "run",
+            app="FakeApp",
+            steps=[
+                {"action": "click", "ref": "@s1:e2"},
+                {"action": "type", "ref": "@s1:e3", "text": "hi"},
+                {"action": "press", "key": "return"},
+            ],
+        )
+    )
+    assert result["ok"] is True and result["completed"] == 3
+
+    driver_cmds = [
+        json.loads(line)["cmd"]
+        for line in driver_log.read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    ]
+    assert "press" not in driver_cmds
+    assert "type" not in driver_cmds
+    assert "click" not in driver_cmds
+    assert driver_cmds.count("focus-window") == 3
+    # Every batch input still gets a fresh post-action observation.
+    assert driver_cmds.count("snapshot") == 3
+    assert driver_cmds.count("get") == 3  # single type + two batch bounds lookups
+
+    fast_calls = [
+        json.loads(line)
+        for line in fast_log.read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    ]
+    assert [call["action"] for call in fast_calls] == [
+        "global_key",  # press return
+        "global_click",  # focus/click the text field
+        "global_type",
+        "global_click",  # batch click
+        "global_click",  # batch type focuses its field
+        "global_type",
+        "global_key",  # batch press return
+    ]
+    assert fast_calls[0]["chord"] == "return"
+    assert all(
+        call.get("x") == 120.0 and call.get("y") == 210.0
+        for call in fast_calls
+        if call["action"] == "global_click"
+    )
 
 
 @pytest.mark.asyncio

@@ -1,0 +1,200 @@
+"""Persistent macOS input helper for low-latency native actions.
+
+``agent-desktop`` remains the accessibility/observation authority. Once a
+target's screen bounds are known, real pointer and keyboard delivery can go
+through Maki's Swift ``MakiInput --server`` helper instead of paying a fresh
+process and accessibility-lease round trip for every click or key. That helper
+already powers Maki Paint and the dexterity benchmarks; this module exposes a
+tiny thread-safe client for the computer tool and live-app benchmark.
+
+The helper is optional: when unavailable or disabled (``MACHINA_FAST_INPUT=0``),
+callers fall back to ``agent-desktop``.
+"""
+
+from __future__ import annotations
+
+import atexit
+import json
+import os
+import select
+import shutil
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+from typing import Any
+
+__all__ = ["FastInput", "default_fast_input", "fast_input_enabled"]
+
+
+def fast_input_enabled() -> bool:
+    if sys.platform != "darwin":
+        return False
+    return os.environ.get("MACHINA_FAST_INPUT", "1").strip().lower() not in {
+        "0",
+        "false",
+        "off",
+        "no",
+    }
+
+
+def _helper_path() -> Path | None:
+    configured = os.environ.get("MACHINA_MAKI_INPUT", "").strip()
+    if configured:
+        candidate = Path(configured).expanduser()
+        return candidate if candidate.is_file() and os.access(candidate, os.X_OK) else None
+    home = Path(os.environ.get("MACHINA_HOME") or Path.home() / ".machina")
+    candidate = home / "maki-bin" / "MakiInput"
+    if candidate.is_file() and os.access(candidate, os.X_OK):
+        return candidate
+    found = shutil.which("MakiInput")
+    return Path(found) if found else None
+
+
+class FastInput:
+    """Line-delimited JSON client for ``MakiInput --server``."""
+
+    def __init__(self, helper: Path | str | None = None, *, timeout: float = 2.0) -> None:
+        self.helper = Path(helper).expanduser() if helper else _helper_path()
+        self.timeout = float(timeout)
+        self._proc: subprocess.Popen[str] | None = None
+        self._lock = threading.Lock()
+        self._failed_at = 0.0
+
+    @property
+    def available(self) -> bool:
+        return bool(
+            fast_input_enabled()
+            and self.helper is not None
+            and self.helper.is_file()
+            and os.access(self.helper, os.X_OK)
+        )
+
+    def _ensure(self) -> bool:
+        if self._proc is not None and self._proc.poll() is None:
+            return True
+        if not self.available:
+            return False
+        if self._failed_at and time.monotonic() - self._failed_at < 5.0:
+            return False
+        try:
+            self._proc = subprocess.Popen(
+                [str(self.helper), "--server"],
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                text=True,
+                bufsize=1,
+            )
+        except OSError:
+            self._proc = None
+            self._failed_at = time.monotonic()
+            return False
+        return True
+
+    def _stop(self) -> None:
+        proc, self._proc = self._proc, None
+        if proc is None:
+            return
+        try:
+            if proc.stdin is not None:
+                proc.stdin.close()
+            proc.wait(timeout=1.0)
+        except Exception:
+            try:
+                proc.kill()
+            except Exception:
+                pass
+
+    def close(self) -> None:
+        with self._lock:
+            self._stop()
+
+    def _send(self, payload: dict[str, Any]) -> bool:
+        if not fast_input_enabled():
+            return False
+        with self._lock:
+            if not self._ensure():
+                return False
+            proc = self._proc
+            assert proc is not None and proc.stdin is not None and proc.stdout is not None
+            try:
+                proc.stdin.write(json.dumps(payload, ensure_ascii=False) + "\n")
+                proc.stdin.flush()
+                ready, _, _ = select.select([proc.stdout], [], [], self.timeout)
+                if not ready:
+                    self._stop()
+                    self._failed_at = time.monotonic()
+                    return False
+                line = proc.stdout.readline()
+                if not line:
+                    self._stop()
+                    self._failed_at = time.monotonic()
+                    return False
+                response = json.loads(line)
+            except (BrokenPipeError, OSError, ValueError):
+                self._stop()
+                self._failed_at = time.monotonic()
+                return False
+            if response.get("outcome") in {"ok", "pressed"}:
+                return True
+            # Any action-level refusal (permission / unknown chord) is not a
+            # transport failure; let the caller fall back without poisoning
+            # the persistent helper.
+            return False
+
+    def move(self, x: float, y: float) -> bool:
+        return self._send(
+            {"action": "global_move", "x": round(float(x), 2), "y": round(float(y), 2)}
+        )
+
+    def click(
+        self,
+        x: float,
+        y: float,
+        *,
+        button: str = "left",
+        count: int = 1,
+    ) -> bool:
+        payload: dict[str, Any] = {
+            "action": "global_click",
+            "x": round(float(x), 2),
+            "y": round(float(y), 2),
+            "count": max(1, min(2, int(count))),
+        }
+        if button and button != "left":
+            payload["button"] = button
+        return self._send(payload)
+
+    def type_text(self, text: str) -> bool:
+        if not text:
+            return True
+        return self._send({"action": "global_type", "text": text})
+
+    def key(self, chord: str) -> bool:
+        token = str(chord or "").strip()
+        if not token:
+            return False
+        return self._send({"action": "global_key", "chord": token})
+
+    def scroll(self, dy: int, dx: int = 0) -> bool:
+        return self._send({"action": "global_scroll", "dy": int(dy), "dx": int(dx)})
+
+
+_default: FastInput | None = None
+_default_lock = threading.Lock()
+
+
+def default_fast_input() -> FastInput:
+    """Process-wide persistent helper client (safe to share across threads)."""
+    global _default
+    with _default_lock:
+        helper = _helper_path()
+        if _default is not None and _default.helper != helper:
+            _default.close()
+            _default = None
+        if _default is None:
+            _default = FastInput(helper)
+            atexit.register(_default.close)
+        return _default

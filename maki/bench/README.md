@@ -90,6 +90,33 @@ Verified live on 2026-12-27 (real headed app control, zero tokens, zero retries)
 | Smoke: Messages / Discord | PASS | 2.11 s / 7.38 s | window + controls verified, screenshots written |
 | Installed catalog | PASS | — | 100 app bundles enumerated with bundle IDs and paths |
 
+### Speed pass (2.10.24)
+
+Headed live-app specs now combine accessibility bounds with Maki's persistent
+`MakiInput --server` helper instead of paying a fresh `agent-desktop` click/type/
+key round trip for every action:
+
+- snapshots request `--include-bounds` (no extra latency) and physical clicks,
+  focus, typing, and key presses go through the persistent helper (~20–60 ms
+  each versus ~200–450 ms per ref action);
+- `"reuse_snapshot": true` lets consecutive steps on an unchanged layout reuse
+  the last control snapshot (the Calculator keypad does this; fresh `wait`,
+  `verify`, and window checks still run);
+- `smoke` reuses an already-running app window, uses a skeleton snapshot for
+  its control check, and captures a window PNG through `screencapture -l`
+  (~30 ms instead of ~0.5 s);
+- `message` resolves the composer and baseline count in one full snapshot and
+  uses physical contact → composer → type → Return, with verification through
+  one fresh full snapshot.
+
+Measured on the Mac test machine before the display locked: the Calculator
+keypad prototype (launch, one bounds snapshot, 11 physical clicks, verification
+snapshot) completed in **1.15 s** versus **5.27 s** for the old per-click
+snapshot/agent-desktop path — a **4.6×** reduction. The same fast path is
+exercised for clicks, typing, key presses, cached snapshots, and skeleton smoke
+checks in `tests/test_fast_input.py`; without the helper the runner falls back
+to `agent-desktop` transparently.
+
 Reports and screenshots live under `~/.machina/maki-bench/live-apps/`. The
 benchmark is deliberately spec-driven: adding another app means writing a JSON
 task, not editing the runner. The Maki `computer` tool exposes the matching

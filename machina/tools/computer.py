@@ -32,6 +32,7 @@ from machina.tools.computer_guard import (
     locate_control,
     validate_batch,
 )
+from machina.tools.fast_input import default_fast_input, fast_input_enabled
 from machina.tools.opencli import action_spec as opencli_action_spec
 from machina.tools.opencli import opencli
 from machina.tools.resident import _run_desktop_action
@@ -78,6 +79,38 @@ def _binary() -> str | None:
     if configured:
         return configured if os.path.exists(configured) else None
     return shutil.which("agent-desktop")
+
+
+async def _focus_native_window(app: str) -> bool:
+    """Bring a native app window forward for physical delivery."""
+    try:
+        await _run_agent_desktop(
+            ["focus-window", "--app", app.strip(), "--timeout-ms", "5000"],
+            timeout=6,
+            headed=True,
+        )
+        return True
+    except Exception:
+        return False
+
+
+async def _ref_center(ref: str) -> tuple[float, float] | None:
+    """Resolve a snapshot ref to its on-screen center (points)."""
+    try:
+        payload = await _run_agent_desktop(["get", ref.strip(), "--property", "bounds"])
+    except Exception:
+        return None
+    value = (payload.get("data") or {}).get("value")
+    if not isinstance(value, dict):
+        return None
+    try:
+        x, y = float(value["x"]), float(value["y"])
+        width, height = float(value["width"]), float(value["height"])
+    except (KeyError, TypeError, ValueError):
+        return None
+    if width <= 0 or height <= 0:
+        return None
+    return x + width / 2.0, y + height / 2.0
 
 
 def _safe_text(value: Any, limit: int) -> str:
@@ -629,6 +662,18 @@ async def computer(
         if action == "type":
             if not ref.strip():
                 raise _error("type requires a snapshot ref")
+            if headed and app.strip() and text and fast_input_enabled():
+                fast = default_fast_input()
+                if fast.available:
+                    point = await _ref_center(ref)
+                    if point and await _focus_native_window(app):
+                        if fast.click(point[0], point[1]):
+                            if fast.type_text(text):
+                                return "typed"
+                            raise _error(
+                                "Fast typing failed after focusing the target; "
+                                "observe before retrying."
+                            )
             await _run_agent_desktop(
                 ["type", ref.strip(), "--stdin", "--timeout-ms", "5000"],
                 stdin_text=_typed_stdin(text),
@@ -684,6 +729,10 @@ async def computer(
         if action == "press":
             if not key.strip():
                 raise _error("press requires a key combo")
+            if headed and app.strip() and fast_input_enabled():
+                fast = default_fast_input()
+                if fast.available and await _focus_native_window(app) and fast.key(key.strip()):
+                    return "pressed"
             argv = ["press", key.strip()]
             if app.strip():
                 argv.extend(["--app", app.strip()])
@@ -763,7 +812,11 @@ async def _run_batch(
     results: list[dict[str, Any]] = []
     last_ref = ""
     baseline: str | None = None
-    verify_app = app.strip()
+    verify_app = app.strip() or next(
+        (str(step.get("app") or "") for step in plan if step.get("app")), ""
+    )
+    fast = default_fast_input() if headed and verify_app and fast_input_enabled() else None
+    fast_ready = False
     input_actions = {
         "click",
         "double_click",
@@ -809,21 +862,56 @@ async def _run_batch(
         if action == "locate" and not verify_app and call.get("app"):
             verify_app = str(call["app"])
         try:
-            output = await computer(
-                action=action,
-                app=str(call.get("app") or ""),
-                ref=str(call.get("ref") or ""),
-                text=str(call.get("text") or ""),
-                key=str(call.get("key") or ""),
-                url=str(call.get("url") or ""),
-                site=str(call.get("site") or "browser"),
-                command=str(call.get("command") or ""),
-                args=list(call.get("args") or []),
-                session=str(call.get("session") or ""),
-                backend=str(call.get("backend") or "auto"),
-                timeout=int(call.get("timeout") or timeout),
-                headed=headed,
-            )
+            handled = False
+            output = ""
+            if (
+                fast is not None
+                and action in {"click", "double_click", "type", "press"}
+                and str(call.get("app") or verify_app) == verify_app
+            ):
+                if not fast_ready:
+                    fast_ready = await _focus_native_window(verify_app)
+                    if not fast_ready:
+                        fast = None
+                if fast is not None:
+                    if action == "press":
+                        chord = str(call.get("key") or "")
+                        if chord and fast.key(chord):
+                            output = "pressed"
+                            handled = True
+                    elif action == "type":
+                        point = await _ref_center(str(call.get("ref") or ""))
+                        if point and fast.click(point[0], point[1]):
+                            if fast.type_text(str(call.get("text") or "")):
+                                output = "typed"
+                                handled = True
+                            else:
+                                raise _error(
+                                    "Fast typing failed after focusing the target; "
+                                    "observe before retrying."
+                                )
+                    elif action in {"click", "double_click"}:
+                        point = await _ref_center(str(call.get("ref") or ""))
+                        count = 2 if action == "double_click" else 1
+                        if point and fast.click(point[0], point[1], count=count):
+                            output = "double-clicked" if count == 2 else "clicked"
+                            handled = True
+            if not handled:
+                output = await computer(
+                    action=action,
+                    app=str(call.get("app") or ""),
+                    ref=str(call.get("ref") or ""),
+                    text=str(call.get("text") or ""),
+                    key=str(call.get("key") or ""),
+                    url=str(call.get("url") or ""),
+                    site=str(call.get("site") or "browser"),
+                    command=str(call.get("command") or ""),
+                    args=list(call.get("args") or []),
+                    session=str(call.get("session") or ""),
+                    backend=str(call.get("backend") or "auto"),
+                    timeout=int(call.get("timeout") or timeout),
+                    headed=headed,
+                )
         except Exception as error:
             results.append(
                 {

@@ -1,5 +1,12 @@
 # Release notes
 
+## 2.10.24 - 2026-12-27
+
+- Cut headed native app control time by more than half. The `computer` tool and universal live-app benchmark now resolve element bounds once and drive clicks, typing, and key presses through Maki's persistent `MakiInput --server` helper (~20–60 ms per action instead of ~200–450 ms per agent-desktop ref action), with automatic fallback to agent-desktop when the helper is unavailable.
+- `computer run` batches now focus the app once and execute clicks/typing/keys through the fast helper while keeping fresh post-action observations; single `type`/`press` actions use the same path. Added `reuse_snapshot` for unchanged layouts, skeleton smoke checks, and `screencapture -l` window captures (~30 ms vs ~0.5 s).
+- Worker prompts now direct known multi-step app sequences into one `computer run` batch, cutting LLM round trips.
+- Measured Calculator benchmark control loop: **1.15 s** vs **5.27 s** before (4.6× faster); `live_apps.py` message/smoke/discord flows use the same fast click/type/key/snapshot path. Includes the 2.10.23 headed-default, worker-reuse, and chat-app fixes.
+
 ## 2.10.23 - 2026-12-27
 
 - Fixed Maki taking two minutes (or failing) on simple app actions like “open Discord send Bloofi hi chud”: native `computer` actions now default to `headed=true`, so Discord/chat composers receive real focus and keyboard input on the first try instead of failing headless `type`/`set_value` retries. Pass `headed=false` only for background semantic actions.
