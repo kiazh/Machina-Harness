@@ -12,7 +12,7 @@ from maki.bench.blackbox import (
 
 def test_catalog_is_large_unique_and_black_box() -> None:
     tasks = catalog()
-    assert len(tasks) >= 50
+    assert len(tasks) >= 60
     ids = [task.id for task in tasks]
     assert len(ids) == len(set(ids))
     categories = {task.category for task in tasks}
@@ -24,6 +24,10 @@ def test_catalog_is_large_unique_and_black_box() -> None:
         "discord",
         "browser_read",
         "cookie",
+        "files",
+        "download",
+        "search",
+        "app_interact",
         "app_smoke",
     } <= categories
     for task in tasks:

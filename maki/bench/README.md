@@ -141,11 +141,13 @@ result” completed with the verified reply “Calculator's open and reads
 `maki/bench/blackbox.py` exercises the complete user-facing path: plain
 language prompt → resident coordinator → worker → `computer` tool → real app or
 private browser. Prompts contain no selectors, refs, coordinates, or control
-locations; the runtime discovers everything against live state. The catalog
-covers Calculator arithmetic, native macOS dialogs and permission prompts,
-System Settings appearance reading, Finder navigation and counting, Discord
-message reading, real public web pages in the private browser, cookie/consent
-banner accept/reject prompts, and opening real installed apps.
+locations; the runtime discovers everything against live state. The 63-task
+catalog covers Calculator arithmetic, native macOS dialogs and permission
+prompts, System Settings appearance reading, Finder navigation and counting,
+Discord message reading, real public web pages in the private browser,
+cookie/consent banner accept/reject prompts, file create/move/copy/delete
+operations, a real PDF download, natural-language site search, in-app searches
+in Maps and Weather, and opening real installed apps.
 
 ```bash
 # List tasks without running them
@@ -167,8 +169,9 @@ MACHINA_PRIVATE_BROWSER_PROFILE=/tmp/maki-bench-profile \
 
 Pass/fail comes from external evidence (Calculator display, osascript dialog
 return value, Finder window status text, visible app windows, page-title facts,
-or browser prompt receipts plus cookie-store deltas), never from trusting the
-assistant's prose alone. Each task record logs end-to-end latency, whether a
+actual files and downloaded PDF bytes, Maps/Weather window text, or browser
+prompt receipts plus cookie-store deltas), never from trusting the assistant's
+prose alone. Each task record logs end-to-end latency, whether a
 worker was delegated, worker tool-call/error counts, the final reply, and
 evidence. Reports are written as timestamped JSON and Markdown under
 `~/.machina/maki-bench/`, with `latest.json` pointing at the newest run.

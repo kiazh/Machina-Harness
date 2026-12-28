@@ -29,15 +29,18 @@ from machina.core.task_run import (
     TASK_RUN_FORCE_EDIT_NUDGE,
     TASK_RUN_JOB_NUDGE,
     TASK_RUN_NETWORK_NUDGE,
+    TASK_RUN_OBSERVATION_LOOP_TEXT,
     TASK_RUN_RECALL_LIMIT_TEXT,
     TASK_RUN_REPEAT_ACTION_TEXT,
     TASK_RUN_REPEAT_TEXT,
+    TASK_RUN_WEB_BLOCK_TEXT,
     TASK_RUN_WRAP_UP_NUDGE,
     ExplorationPolicy,
     TaskRunPolicy,
     looks_like_tool_call_text,
     repair_network_blocked,
     set_repair_network_blocked,
+    task_run_limits,
 )
 
 REPAIR = "Fix the failing test in the repository."
@@ -1274,3 +1277,89 @@ def test_varied_edits_to_different_files_are_not_churn() -> None:
 
     assert policy.churn is False
     assert TASK_RUN_CHURN_TEXT not in _collect_nudges(policy)
+
+
+def _observation(ref: str, app: str = "Maps") -> dict:
+    return {
+        "tool": "computer",
+        "args": {"action": "read", "app": app, "ref": ref},
+        "outcome": "completed",
+        "result_preview": "window | Ontario — Canada | heading | Ottawa, Capital · Canada",
+    }
+
+
+def _blocked_page(url: str = "https://html.duckduckgo.com/html/?q=x") -> dict:
+    return {
+        "tool": "computer",
+        "args": {"action": "browser", "command": "open", "args": [url]},
+        "outcome": "completed",
+        "result_preview": "If this persists, please email us. Our support email address includes an error code.",
+    }
+
+
+def test_observation_only_loop_nudges_then_forces_a_bounded_answer() -> None:
+    policy = TaskRunPolicy(CHAT)
+    for index in range(4):
+        policy.observe([_observation(f"@s{index}:e1")])
+
+    assert policy.observation_loop is True
+    assert policy.begin_deadline_answer() is False
+    assert TASK_RUN_OBSERVATION_LOOP_TEXT in _collect_nudges(policy)
+
+    for index in range(4, 7):
+        policy.observe([_observation(f"@s{index}:e2")])
+    assert policy.begin_deadline_answer() is True
+    assert policy.final_answer_taken is True
+
+    # An actual input action breaks the observation streak.
+    reset = TaskRunPolicy(CHAT)
+    reset.observe([_observation("@s1:e1")])
+    reset.observe([_observation("@s2:e1")])
+    reset.observe([{"tool": "computer", "args": {"action": "click", "app": "Maps"}}])
+    for index in range(3):
+        reset.observe([_observation(f"@s{index + 3}:e1")])
+    assert reset.observation_loop is False
+
+
+def test_observation_loop_is_scoped_to_one_app_or_browser_read() -> None:
+    policy = TaskRunPolicy(CHAT)
+    policy.observe([_observation("@s1:e1", app="Maps")])
+    policy.observe([_observation("@s2:e1", app="Finder")])
+    policy.observe([_observation("@s3:e1", app="Calculator")])
+    policy.observe([_observation("@s4:e1", app="Clock")])
+    assert policy.observation_loop is False
+
+
+def test_blocked_website_loop_nudges_and_forces_a_clear_blocker_report() -> None:
+    policy = TaskRunPolicy(CHAT)
+    policy.observe([_blocked_page("https://html.duckduckgo.com/html/?q=a")])
+    policy.observe([_blocked_page("https://html.duckduckgo.com/html/?q=b")])
+    assert policy.web_block_loop is True
+    assert TASK_RUN_WEB_BLOCK_TEXT in _collect_nudges(policy)
+
+    policy.observe([_blocked_page("https://html.duckduckgo.com/html/?q=c")])
+    policy.observe([_blocked_page("https://html.duckduckgo.com/html/?q=d")])
+    assert policy.begin_deadline_answer() is True
+
+    # A long normal article mentioning "blocked"/"captcha" is not a block page.
+    article = {
+        "tool": "computer",
+        "args": {"action": "browser", "command": "open", "args": ["https://news.example/a"]},
+        "outcome": "completed",
+        "result_preview": ("A long article about a blocked bill and captcha policy. " * 40),
+    }
+    calm = TaskRunPolicy(CHAT)
+    calm.observe([article])
+    calm.observe([article])
+    assert calm.web_block_loop is False
+
+
+def test_task_run_limits_context_bounds_delegated_turns_only() -> None:
+    default = TaskRunPolicy(CHAT)
+    assert default.max_turns == 500
+    with task_run_limits(max_turns=24, max_tool_calls=32):
+        bounded = TaskRunPolicy(CHAT)
+        assert bounded.max_turns == 24
+        assert bounded.max_tool_calls == 32
+    after = TaskRunPolicy(CHAT)
+    assert after.max_turns == 500

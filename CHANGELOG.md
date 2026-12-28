@@ -1,5 +1,12 @@
 # Release notes
 
+## 2.10.27 - 2026-12-27
+
+- **Everyday workflows:** Maki can now create, move, copy, and delete files from plain-language requests, download real files to Downloads, search a site and look up facts, and run in-app searches (Maps, Weather) — in addition to Calculator, dialogs, Settings, Finder, Discord, web reading, cookie banners and app launches.
+- **No runaway loops:** workers now break out of repeated read-only observation streaks (e.g. re-reading Maps) and repeated website block/captcha pages, nudging once and then forcing a bounded final answer. Desktop workers are capped at 24 turns / 32 tool calls; browser prompt clicks fall back to a direct DOM click when a re-rendered banner moves between scan and click, and retries stop on blocked sites. Timed-out benchmark prompts are cancelled with `resident.prompt.cancel` so a stuck worker cannot block the next task.
+- **Decimals & browser verification:** Calculator guidance specifies normal decimal digit order (`12.5` = 1, 2, ., 5), URL navigation requests cannot be answered from memory without a worker, and browser-read checks require an actual private-browser tool result.
+- **Benchmark suite expanded to 63 black-box tasks:** added file operations (4), real PDF download (1), natural-language site search (2), and Maps/Weather app search (2). Quick validation: new 9/9 clean first try (median 11.4 s); regression subset 13/13 clean first try (median 12.8 s). First full 63-task pass: 61/63 (median 17.6 s), both failures Calculator decimals; after the decimal/order guard fixes the targeted rerun was 3/3 clean. Details in `internal/docs/verification/RELEASE_2.10.27.md`.
+
 ## 2.10.26 - 2026-12-27
 
 - **On-screen prompt handling:** `computer action="prompt"` lists or clicks native dialogs/alerts/sheets by named choice and verifies whether the prompt was dismissed. Private-browser `browser command="prompt"` accepts `reject`/`accept`/`close` or a label, matches only real consent controls (not news headlines), returns `clicked`/`matched`/`dismissed`, and uses a 12 s element timeout instead of waiting 90 s on a bad selector.

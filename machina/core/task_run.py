@@ -23,6 +23,7 @@ import json
 import os
 import re
 import time
+from contextlib import contextmanager
 from contextvars import ContextVar
 from pathlib import Path
 from typing import Any
@@ -36,6 +37,24 @@ from machina.core.token_budget import bounded_env_int
 _REPAIR_NETWORK_BLOCKED: ContextVar[bool] = ContextVar(
     "machina_repair_network_blocked", default=False
 )
+_TASK_MAX_TURNS_OVERRIDE: ContextVar[int | None] = ContextVar(
+    "machina_task_turn_override", default=None
+)
+_TASK_MAX_TOOL_CALLS_OVERRIDE: ContextVar[int | None] = ContextVar(
+    "machina_task_tool_call_override", default=None
+)
+
+
+@contextmanager
+def task_run_limits(*, max_turns: int | None = None, max_tool_calls: int | None = None):
+    """Temporarily bound a delegated turn (e.g. a live desktop worker)."""
+    turn_token = _TASK_MAX_TURNS_OVERRIDE.set(max_turns)
+    tool_token = _TASK_MAX_TOOL_CALLS_OVERRIDE.set(max_tool_calls)
+    try:
+        yield
+    finally:
+        _TASK_MAX_TURNS_OVERRIDE.reset(turn_token)
+        _TASK_MAX_TOOL_CALLS_OVERRIDE.reset(tool_token)
 
 
 def set_repair_network_blocked(value: bool) -> None:
@@ -143,6 +162,65 @@ TASK_RUN_REPEAT_ACTION_TEXT = (
     "or new coverage. Pause and ask whether it is moving you toward the goal; if not, "
     "change approach. This is a prompt to rethink, not a stop."
 )
+TASK_RUN_OBSERVATION_LOOP_TEXT = (
+    "Reflection: you have made several read-only observations in a row without acting. "
+    "You already have the evidence you need; answer from it now or take a concrete "
+    "action instead of reading the same app/window again."
+)
+TASK_RUN_WEB_BLOCK_TEXT = (
+    "Reflection: the site is blocking automated browsing (access denied, captcha, or bot "
+    "check). Stop retrying that site; report the blocker clearly or use a different "
+    "source/tool."
+)
+_OBSERVATION_COMPUTER_ACTIONS = frozenset(
+    {"read", "observe", "list_windows", "list_apps", "locate"}
+)
+_OBSERVATION_BROWSER_COMMANDS = frozenset({"state", "get", "find", "extract", "wait"})
+_WEB_BLOCK_RE = re.compile(
+    r"(?:access denied|just a moment\.\.\.|verify you are human|captcha|unusual traffic|"
+    r"if this persists, please email us|403 forbidden|error 418|bot or not|request blocked|"
+    r"locator\.inner_text: timeout|locator\.click: timeout)",
+    re.IGNORECASE,
+)
+
+
+def _is_observation_entry(entry: dict[str, Any]) -> bool:
+    if entry.get("tool") != "computer":
+        return False
+    args = entry.get("args") if isinstance(entry.get("args"), dict) else {}
+    action = str(args.get("action") or "").strip().lower()
+    if action == "browser":
+        return str(args.get("command") or "").strip().lower() in _OBSERVATION_BROWSER_COMMANDS
+    return action in _OBSERVATION_COMPUTER_ACTIONS
+
+
+def _observation_signature(entry: dict[str, Any]) -> str:
+    args = entry.get("args") if isinstance(entry.get("args"), dict) else {}
+    action = str(args.get("action") or "").strip().lower()
+    app = str(args.get("app") or "").strip().casefold()
+    if action == "browser":
+        command = str(args.get("command") or "").strip().lower()
+        first = ""
+        values = args.get("args") if isinstance(args.get("args"), list) else []
+        if command in {"get", "find"} and values:
+            first = str(values[0])
+        return f"browser:{command}:{first}:{args.get('backend') or ''}"
+    return f"computer:{action}:{app}"
+
+
+def _is_web_block_entry(entry: dict[str, Any]) -> bool:
+    tool = str(entry.get("tool") or "")
+    if tool not in {"computer", "browser", "web_browse", "web_extract", "web_search", "open_url"}:
+        return False
+    text = str(entry.get("result_preview") or entry.get("result") or "")[:2000]
+    if not _WEB_BLOCK_RE.search(text):
+        return False
+    # Ordinary news/article pages can mention these words; a real block page is
+    # short or is a failed/timed-out browser call.
+    failed = bool(entry.get("outcome") in {"failed", "denied"}) or bool(entry.get("error"))
+    return failed or len(text) <= 700
+
+
 TASK_RUN_REPEATED_EDIT_NUDGE = (
     "The same terminal edit has run several times without a passing verification. "
     "Stop applying that command. Read the affected file as it exists now, reproduce the "
@@ -192,14 +270,14 @@ TASK_RUN_CHECKPOINT_NUDGE = (
     "and finish the task; there is no hard step limit while you are advancing."
 )
 TASK_RUN_FINAL_ANSWER_DIRECTIVE = (
-    "This turn's task-run budget or run deadline is exhausted. Do not call any "
-    "tools, and do not output XML, DSML, or any other tool-call syntax. Write plain "
-    "prose under 200 words: the best final answer from the evidence already gathered, "
-    "naming what you verified, what remains unchecked, and the source links or file "
-    "paths you actually saw. Do not paste code or file contents; any deliverable is "
-    "already on disk or was not written. Do not invent results, do not ask whether "
-    "to continue, and do not restate the request. The report will be treated as a "
-    "bounded checkpoint."
+    "This turn's task-run budget, run deadline, or repeated-loop guard is exhausted. "
+    "Do not call any tools, and do not output XML, DSML, or any other tool-call syntax. "
+    "Write plain prose under 200 words: the best final answer from the evidence "
+    "already gathered, naming what you verified, what remains unchecked, and the "
+    "source links or file paths you actually saw. Do not paste code or file contents; "
+    "any deliverable is already on disk or was not written. Do not invent results, "
+    "do not ask whether to continue, and do not restate the request. The report will "
+    "be treated as a bounded checkpoint."
 )
 TASK_RUN_FINAL_ANSWER_MARKER = (
     "[Budget checkpoint: this report was finalized at the per-turn limit. "
@@ -607,12 +685,22 @@ class TaskRunPolicy:
         )
         self._prompt = intent.casefold()
         self.repo_wide_exploration = _wants_repo_wide_exploration(intent)
+        override_turns = _TASK_MAX_TURNS_OVERRIDE.get()
+        override_tools = _TASK_MAX_TOOL_CALLS_OVERRIDE.get()
         if max_turns is None:
-            self.max_turns = variant_values.get("max_turns", configured_max_turns())
+            self.max_turns = (
+                override_turns
+                if override_turns is not None
+                else variant_values.get("max_turns", configured_max_turns())
+            )
         else:
             self.max_turns = max(0, max_turns)
         if max_tool_calls is None:
-            self.max_tool_calls = variant_values.get("max_tool_calls", configured_max_tool_calls())
+            self.max_tool_calls = (
+                override_tools
+                if override_tools is not None
+                else variant_values.get("max_tool_calls", configured_max_tool_calls())
+            )
         else:
             self.max_tool_calls = max(0, max_tool_calls)
         # Soft reflection checkpoint (default 60): nudge once, never stop.
@@ -688,6 +776,12 @@ class TaskRunPolicy:
         self.turns_without_source_edit = 0
         self.repeated_failure = False
         self.repeated_action = False
+        self.observation_loop = False
+        self.web_block_loop = False
+        self._obs_signature = ""
+        self._obs_streak = 0
+        self._web_block_streak = 0
+        self._force_final_answer = False
         self.recall_loop = False
         self.recall_calls = 0
         self.exploration_loop = False
@@ -724,6 +818,8 @@ class TaskRunPolicy:
         self._repeated_action_nudged = False
         self._recall_loop_nudged = False
         self._exploration_loop_nudged = False
+        self._observation_loop_nudged = False
+        self._web_block_loop_nudged = False
 
     @property
     def near_limit(self) -> bool:
@@ -758,7 +854,7 @@ class TaskRunPolicy:
         over_turns = self.max_turns > 0 and turns >= self.max_turns
         over_tools = self.max_tool_calls > 0 and tool_calls >= self.max_tool_calls
         deadline_reached = self.deadline_epoch is not None and time.time() >= self.deadline_epoch
-        if not (over_turns or over_tools or deadline_reached):
+        if not (over_turns or over_tools or deadline_reached or self._force_final_answer):
             return False
         self.final_answer_taken = True
         self.deliverables.note_final_answer()
@@ -775,7 +871,9 @@ class TaskRunPolicy:
             or self.exploration_loop
         ):
             return False
-        if self.deadline_epoch is None or time.time() < self.deadline_epoch:
+        if not self._force_final_answer and (
+            self.deadline_epoch is None or time.time() < self.deadline_epoch
+        ):
             return False
         self.final_answer_taken = True
         self.deliverables.note_final_answer()
@@ -949,6 +1047,31 @@ class TaskRunPolicy:
                 if count >= self.max_repeats:
                     self.repeated_failure = True
 
+        entries = [entry for entry in batch or [] if isinstance(entry, dict)]
+        if entries:
+            if all(_is_observation_entry(entry) for entry in entries):
+                signature = _observation_signature(entries[0])
+                if signature == self._obs_signature:
+                    self._obs_streak += len(entries)
+                else:
+                    self._obs_signature = signature
+                    self._obs_streak = len(entries)
+            else:
+                self._obs_signature = ""
+                self._obs_streak = 0
+            if self._obs_streak >= 4:
+                self.observation_loop = True
+            if self._obs_streak >= 7:
+                self._force_final_answer = True
+            for entry in entries:
+                if _is_web_block_entry(entry):
+                    self._web_block_streak += 1
+                else:
+                    self._web_block_streak = 0
+                if self._web_block_streak >= 2:
+                    self.web_block_loop = True
+                if self._web_block_streak >= 4:
+                    self._force_final_answer = True
         if edited_this_turn:
             self.edited = True
             self.turns_without_edit = 0
@@ -1059,6 +1182,12 @@ class TaskRunPolicy:
         if not self._repeated_action_nudged and self.repeated_action:
             self._repeated_action_nudged = True
             return TASK_RUN_REPEAT_ACTION_TEXT
+        if not self._observation_loop_nudged and self.observation_loop:
+            self._observation_loop_nudged = True
+            return TASK_RUN_OBSERVATION_LOOP_TEXT
+        if not self._web_block_loop_nudged and self.web_block_loop:
+            self._web_block_loop_nudged = True
+            return TASK_RUN_WEB_BLOCK_TEXT
         if not self._recall_loop_nudged and self.recall_loop:
             self._recall_loop_nudged = True
             return TASK_RUN_RECALL_LIMIT_TEXT

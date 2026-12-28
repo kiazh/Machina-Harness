@@ -73,6 +73,7 @@ class Task:
 @dataclass
 class TurnResult:
     prompt: str
+    turn_id: str = ""
     final: str = ""
     delegated: bool = False
     timeout: bool = False
@@ -177,6 +178,21 @@ class MakiBenchClient:
         except Exception as error:  # noqa: BLE001
             return False, f"{type(error).__name__}: {error}"
 
+    def cancel_prompt(self, turn_id: str) -> tuple[bool, str]:
+        """Cancel a timed-out resident turn/worker so the next task starts clean."""
+        if not turn_id:
+            return False, "missing turn id"
+        if not self.session_id:
+            self.status()
+        try:
+            self.rpc(
+                "resident.prompt.cancel",
+                {"sessionId": self.session_id, "turnId": turn_id},
+            )
+            return True, ""
+        except Exception as error:  # noqa: BLE001
+            return False, f"{type(error).__name__}: {error}"
+
     def history(self, session_id: str = "", limit: int = 100) -> list[dict[str, Any]]:
         if not session_id and not self.session_id:
             self.status()
@@ -250,9 +266,11 @@ class MakiBenchClient:
         submitted_dt = datetime.now(UTC)
         started = time.monotonic()
         submit_error = ""
+        submitted_turn_id = ""
         for attempt in range(3):
             try:
-                self.rpc("resident.prompt", {"text": prompt}, timeout=30.0)
+                response = self.rpc("resident.prompt", {"text": prompt}, timeout=30.0)
+                submitted_turn_id = str(response.get("turnId") or "")
                 submit_error = ""
                 break
             except urllib.error.HTTPError as error:
@@ -358,8 +376,11 @@ class MakiBenchClient:
             )
         else:
             latency_s = wall_s
+        if timeout_hit and submitted_turn_id:
+            self.cancel_prompt(submitted_turn_id)
         result = TurnResult(
             prompt=prompt,
+            turn_id=submitted_turn_id,
             final=str((final_entry or {}).get("content") or ""),
             delegated=delegated,
             timeout=timeout_hit,
@@ -495,6 +516,35 @@ def _collect_texts(node: Any, out: list[str]) -> None:
                 out.append(text)
     for child in node.get("children") or []:
         _collect_texts(child, out)
+
+
+def _collect_all_text(node: Any, out: list[str]) -> None:
+    if not isinstance(node, dict):
+        return
+    for key in ("name", "value"):
+        text = str(node.get(key) or "").strip()
+        if text:
+            out.append(text)
+    for child in node.get("children") or []:
+        _collect_all_text(child, out)
+
+
+def _app_snapshot_texts(app: str) -> list[str]:
+    for candidate in (app, app.casefold()):
+        try:
+            payload = _agent_desktop(
+                "snapshot", "--app", candidate, "--compact", "--timeout-ms", "4000"
+            )
+        except Exception:
+            continue
+        tree = (payload.get("data") or {}).get("tree")
+        if not isinstance(tree, dict):
+            continue
+        texts: list[str] = []
+        _collect_all_text(tree, texts)
+        if texts:
+            return texts
+    return []
 
 
 def _reset_calculator() -> bool:
@@ -884,6 +934,157 @@ def _app_smoke_tasks() -> list[Task]:
     ]
 
 
+def _file_tasks() -> list[Task]:
+    return [
+        Task(
+            id="file-create-nested",
+            category="files",
+            prompt=(
+                "In my Documents folder, create a folder called MakiBenchEveryday, "
+                "and inside it create a file called hello.txt containing exactly: "
+                "hello from Maki. Tell me when it's done."
+            ),
+            kind="file_op",
+            params={
+                "op": "create",
+                "expect_files": {"hello.txt": "hello from Maki"},
+                "expect_missing": [],
+                "final_terms": ["hello.txt"],
+            },
+            timeout=80.0,
+        ),
+        Task(
+            id="file-move-rename",
+            category="files",
+            prompt=(
+                "In my Documents folder, inside MakiBenchEveryday, move inbox/report.txt "
+                "into a new folder called archive and rename it to final-report.txt. "
+                "Tell me when it's done."
+            ),
+            kind="file_op",
+            params={
+                "op": "move",
+                "initial_files": {"inbox/report.txt": "Quarterly report draft"},
+                "expect_files": {"archive/final-report.txt": "Quarterly report draft"},
+                "expect_missing": ["inbox/report.txt"],
+                "final_terms": ["final-report.txt"],
+            },
+            timeout=80.0,
+        ),
+        Task(
+            id="file-copy",
+            category="files",
+            prompt=(
+                "In my Documents folder, inside MakiBenchEveryday, copy notes.txt into a "
+                "new folder called backups as notes-backup.txt, then tell me when it's done."
+            ),
+            kind="file_op",
+            params={
+                "op": "copy",
+                "initial_files": {"notes.txt": "alpha", "todo.txt": "beta"},
+                "expect_files": {
+                    "notes.txt": "alpha",
+                    "backups/notes-backup.txt": "alpha",
+                },
+                "expect_missing": [],
+                "final_terms": ["notes-backup.txt"],
+            },
+            timeout=80.0,
+        ),
+        Task(
+            id="file-delete",
+            category="files",
+            prompt=(
+                "In my Documents folder, inside MakiBenchEveryday, delete trash.txt but "
+                "keep keep.txt. Tell me when it's done."
+            ),
+            kind="file_op",
+            params={
+                "op": "delete",
+                "initial_files": {"trash.txt": "remove me", "keep.txt": "keep me"},
+                "expect_files": {"keep.txt": "keep me"},
+                "expect_missing": ["trash.txt"],
+                "final_terms": ["trash.txt"],
+            },
+            timeout=80.0,
+        ),
+    ]
+
+
+def _download_tasks() -> list[Task]:
+    return [
+        Task(
+            id="download-pdf",
+            category="download",
+            prompt=(
+                "Download the PDF at "
+                "https://www.w3.org/WAI/ER/tests/xhtml/testfiles/resources/pdf/dummy.pdf "
+                "into my Downloads folder, then tell me the file name."
+            ),
+            kind="download",
+            params={"filename": "dummy.pdf"},
+            timeout=80.0,
+        )
+    ]
+
+
+def _search_tasks() -> list[Task]:
+    return [
+        Task(
+            id="search-wikipedia-canada",
+            category="search",
+            prompt=(
+                "Open Wikipedia in Machina's private browser, search for Canada, and "
+                "tell me the article title you land on."
+            ),
+            kind="browser_search",
+            params={"keywords": ["Canada"], "require_browser": True},
+            timeout=75.0,
+        ),
+        Task(
+            id="search-wikipedia-canberra",
+            category="search",
+            prompt=(
+                "Use Wikipedia in Machina's private browser to look up the capital of "
+                "Australia and tell me the city."
+            ),
+            kind="browser_search",
+            params={"keywords": ["Canberra"], "require_browser": True},
+            timeout=75.0,
+        ),
+    ]
+
+
+def _app_interaction_tasks() -> list[Task]:
+    return [
+        Task(
+            id="app-maps-ottawa",
+            category="app_interact",
+            prompt=("Open Maps, search for Ottawa, and tell me which city or place the map shows."),
+            kind="app_interaction",
+            params={
+                "app": "Maps",
+                "expect_window_terms": ["Ottawa"],
+                "expect_final_terms": ["Ottawa"],
+            },
+            timeout=80.0,
+        ),
+        Task(
+            id="app-weather-toronto",
+            category="app_interact",
+            prompt="Open Weather, look up Toronto, and tell me what temperature it shows.",
+            kind="app_interaction",
+            params={
+                "app": "Weather",
+                "expect_window_terms": ["Toronto"],
+                "expect_final_terms": ["Toronto"],
+                "expect_temperature": True,
+            },
+            timeout=90.0,
+        ),
+    ]
+
+
 def catalog() -> list[Task]:
     tasks: list[Task] = []
     tasks.extend(_calculator_tasks())
@@ -918,6 +1119,10 @@ def catalog() -> list[Task]:
     )
     tasks.extend(_browser_read_tasks())
     tasks.extend(_cookie_tasks())
+    tasks.extend(_file_tasks())
+    tasks.extend(_download_tasks())
+    tasks.extend(_search_tasks())
+    tasks.extend(_app_interaction_tasks())
     tasks.extend(_app_smoke_tasks())
     return tasks
 
@@ -1010,6 +1215,30 @@ class BlackBoxRunner:
         elif task.kind == "browser_cookie":
             if self.private_profile is not None:
                 ctx["cookies_before"] = _cookie_snapshot(self.private_profile)
+        elif task.kind == "file_op":
+            sandbox = Path.home() / "Documents" / "MakiBenchEveryday"
+            backup = Path(tempfile.mkdtemp(prefix="maki-bench-files-"))
+            ctx["sandbox"] = sandbox
+            ctx["files_backup"] = backup
+            if sandbox.exists():
+                shutil.move(str(sandbox), str(backup / "sandbox"))
+            if task.params.get("op") != "create":
+                sandbox.mkdir(parents=True, exist_ok=True)
+                for rel, content in (task.params.get("initial_files") or {}).items():
+                    path = sandbox / rel
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_text(str(content), encoding="utf-8")
+        elif task.kind == "download":
+            target = Path.home() / "Downloads" / str(params.get("filename") or "dummy.pdf")
+            backup = Path(tempfile.mkdtemp(prefix="maki-bench-download-"))
+            ctx["download_target"] = target
+            ctx["download_backup"] = backup
+            if target.exists():
+                shutil.move(str(target), str(backup / target.name))
+        elif task.kind == "app_interaction":
+            app = str(params["app"])
+            ctx["app"] = app
+            ctx["was_running"] = _app_running(app)
         return ctx
 
     def _verify(self, task: Task, result: TurnResult, ctx: dict[str, Any]) -> tuple[bool, dict]:
@@ -1123,12 +1352,18 @@ class BlackBoxRunner:
         if task.kind == "browser_read":
             keywords = [str(word).casefold() for word in params.get("keywords") or []]
             all_present = all(word in lowered for word in keywords)
-            ok = all_present and not result.timeout and not result.error
+            browser_used = any(
+                '"backend": "private"' in item.get("content", "")
+                or '"url": "https://' in item.get("content", "")
+                for item in result.worker_tool_results
+            )
+            ok = all_present and browser_used and not result.timeout and not result.error
             evidence.update(
                 {
                     "url": params.get("url"),
                     "keywords": keywords,
                     "keywords_present": all_present,
+                    "browser_used": browser_used,
                 }
             )
             return ok, evidence
@@ -1169,6 +1404,133 @@ class BlackBoxRunner:
                     "keywords_present": all_present,
                     "prompt_receipt": prompt_receipt,
                     "cookie_evidence": cookies_changed[:8],
+                }
+            )
+            return ok, evidence
+
+        if task.kind == "file_op":
+            sandbox = ctx.get("sandbox") or Path.home() / "Documents" / "MakiBenchEveryday"
+            mismatches: dict[str, Any] = {}
+            for rel, expected in (params.get("expect_files") or {}).items():
+                path = sandbox / rel
+                actual = (
+                    path.read_text(encoding="utf-8", errors="replace").strip()
+                    if path.is_file()
+                    else None
+                )
+                if actual != str(expected).strip():
+                    mismatches[str(rel)] = actual
+            still_present = [
+                str(rel)
+                for rel in params.get("expect_missing") or []
+                if (sandbox / str(rel)).exists()
+            ]
+            terms = [str(term).casefold() for term in params.get("final_terms") or []]
+            terms_present = all(term in lowered for term in terms)
+            ok = (
+                not mismatches
+                and not still_present
+                and terms_present
+                and bool(final.strip())
+                and not result.timeout
+                and not result.error
+            )
+            evidence.update(
+                {
+                    "sandbox": str(sandbox),
+                    "file_mismatches": mismatches,
+                    "still_present": still_present,
+                    "terms": terms,
+                    "terms_present": terms_present,
+                }
+            )
+            return ok, evidence
+
+        if task.kind == "download":
+            target = ctx.get("download_target") or (
+                Path.home() / "Downloads" / str(params.get("filename") or "dummy.pdf")
+            )
+            exists = target.is_file()
+            size = target.stat().st_size if exists else 0
+            magic = b""
+            if exists:
+                try:
+                    magic = target.read_bytes()[:5]
+                except OSError:
+                    magic = b""
+            pdf_ok = magic.startswith(b"%PDF")
+            mentioned = target.name.casefold() in lowered or target.stem.casefold() in lowered
+            ok = (
+                exists
+                and size >= 1000
+                and pdf_ok
+                and mentioned
+                and not result.timeout
+                and not result.error
+            )
+            evidence.update(
+                {
+                    "target": str(target),
+                    "exists": exists,
+                    "size": size,
+                    "pdf_magic": pdf_ok,
+                    "mentioned": mentioned,
+                }
+            )
+            return ok, evidence
+
+        if task.kind == "browser_search":
+            keywords = [str(word).casefold() for word in params.get("keywords") or []]
+            all_present = all(word in lowered for word in keywords)
+            browser_used = any(
+                '"backend": "private"' in item.get("content", "")
+                or '"url": "https://' in item.get("content", "")
+                for item in result.worker_tool_results
+            )
+            require_browser = bool(params.get("require_browser", True))
+            ok = (
+                all_present
+                and (browser_used or not require_browser)
+                and not result.timeout
+                and not result.error
+            )
+            evidence.update(
+                {
+                    "keywords": keywords,
+                    "keywords_present": all_present,
+                    "browser_used": browser_used,
+                }
+            )
+            return ok, evidence
+
+        if task.kind == "app_interaction":
+            app = str(params["app"])
+            texts = _app_snapshot_texts(app)
+            joined = " ".join(texts).casefold()
+            window_terms = [str(term) for term in params.get("expect_window_terms") or []]
+            window_ok = all(term.casefold() in joined for term in window_terms)
+            final_terms = [str(term) for term in params.get("expect_final_terms") or []]
+            final_ok = all(term.casefold() in lowered for term in final_terms)
+            temperature_ok = True
+            if params.get("expect_temperature"):
+                pattern = re.compile(r"\d+(?:\.\d+)?\s*(?:°|deg|degrees?|[cf]\b)", re.I)
+                temperature_ok = bool(pattern.search(final) and pattern.search(joined))
+            ok = (
+                window_ok
+                and final_ok
+                and temperature_ok
+                and not result.timeout
+                and not result.error
+            )
+            evidence.update(
+                {
+                    "app": app,
+                    "window_terms": window_terms,
+                    "window_terms_present": window_ok,
+                    "final_terms": final_terms,
+                    "final_terms_present": final_ok,
+                    "temperature_present": temperature_ok,
+                    "snapshot_sample": texts[:12],
                 }
             )
             return ok, evidence
@@ -1229,6 +1591,29 @@ class BlackBoxRunner:
         elif task.kind == "settings":
             if not ctx.get("was_running"):
                 _quit_app("System Settings")
+        elif task.kind == "file_op":
+            sandbox = ctx.get("sandbox")
+            backup = ctx.get("files_backup")
+            if sandbox is not None and sandbox.exists():
+                shutil.rmtree(sandbox, ignore_errors=True)
+            if backup is not None:
+                saved = backup / "sandbox"
+                if saved.exists() and sandbox is not None:
+                    shutil.move(str(saved), str(sandbox))
+                shutil.rmtree(backup, ignore_errors=True)
+        elif task.kind == "download":
+            target = ctx.get("download_target")
+            backup = ctx.get("download_backup")
+            if target is not None and target.exists():
+                target.unlink(missing_ok=True)
+            if backup is not None and target is not None:
+                saved = backup / target.name
+                if saved.exists():
+                    shutil.move(str(saved), str(target))
+                shutil.rmtree(backup, ignore_errors=True)
+        elif task.kind == "app_interaction":
+            if not ctx.get("was_running"):
+                _quit_app(str(ctx.get("app") or task.params.get("app") or ""))
         elif task.kind == "app_smoke":
             if not ctx.get("was_running"):
                 _quit_app(str(ctx.get("app") or task.params.get("app") or ""))
@@ -1260,9 +1645,11 @@ class BlackBoxRunner:
         except Exception as error:  # noqa: BLE001
             evidence["cleanup_error"] = f"{type(error).__name__}: {error}"
         try:
-            self.client.wait_idle(30.0)
+            settled = self.client.wait_idle(45.0)
         except Exception:
-            pass
+            settled = False
+        if not settled:
+            evidence["idle_timeout"] = True
         return {
             "id": task.id,
             "category": task.category,

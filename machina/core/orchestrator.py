@@ -1169,12 +1169,15 @@ class Orchestrator:
                     "list_windows/read/observe afterward). For a browser cookie/consent prompt call "
                     "browser command='prompt' args=['reject'] or ['accept']; matched=<label> is "
                     "already verified—report immediately without state/find/extract; matched=null "
-                    "means no such banner is visible, so report that instead of searching. "
+                    "means no such banner is visible, so report that instead of searching. If a "
+                    "site returns access denied, a captcha, or a bot check, stop retrying it—report "
+                    "the blocker or use another source. "
                     "Follow the operator's intent, and only ask the user when the choice is "
                     "consequential or needs OS authentication. For Calculator, never type/set_value "
                     "into the display: press Escape twice (no read before or between resets), "
                     "observe once, click every expression key and = in one run batch (up to 16 "
-                    "keypad clicks), then read once. In chat apps, "
+                    "keypad clicks), then read once. Type decimal numbers in normal digit order "
+                    "(12.5 = 1, 2, ., 5—the point comes after the whole-number digits). In chat apps, "
                     "click/focus the composer, type the exact message, press return, "
                     "then read once to verify the sent bubble; stop as soon as read shows it—do "
                     "not scroll or re-read repeatedly. read text_only shows window text, fields, "
@@ -1233,7 +1236,7 @@ class Orchestrator:
                 except Exception as error:
                     record_failure("orchestrator.child_observer", error)
 
-            async def run_once(prompt: str):
+            async def run_once_inner(prompt: str):
                 if not streaming:
                     return await agent.run(child.id, prompt, verbose=False, **attachments)
                 from contextlib import aclosing
@@ -1260,6 +1263,14 @@ class Orchestrator:
                 if result is None:
                     raise RuntimeError("delegated stream ended without a result")
                 return result
+
+            async def run_once(prompt: str):
+                if not desktop_worker:
+                    return await run_once_inner(prompt)
+                from machina.core.task_run import task_run_limits
+
+                with task_run_limits(max_turns=24, max_tool_calls=32):
+                    return await run_once_inner(prompt)
 
             known_tokens = 0
             iterations = 0

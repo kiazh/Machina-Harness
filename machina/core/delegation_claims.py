@@ -67,6 +67,7 @@ _COORDINATOR_ACTION_START = re.compile(
     r"accept|decline|allow|screenshot|draw|sketch)\b",
     re.IGNORECASE,
 )
+_COORDINATOR_URL_REQUEST = re.compile(r"https?://", re.IGNORECASE)
 _COORDINATOR_APP_CONTEXT = re.compile(
     r"\b(?:app|application|calculator|finder|discord|messages|settings|browser|"
     r"web\s?page|page|tab|window|screen|dialog|prompt|cookie|banner|folder|downloads|"
@@ -134,9 +135,11 @@ def _coordinator_acknowledges_without_action(
         _COORDINATOR_DESKTOP_ACTION.search(request)
         and (_COORDINATOR_ACTION_START.search(request) or _COORDINATOR_APP_CONTEXT.search(request))
     )
+    url_request = bool(
+        _COORDINATOR_URL_REQUEST.search(request) and _COORDINATOR_ACTION_START.search(request)
+    )
     live_state_claim = bool(
-        desktop_request
-        and _COORDINATOR_LIVE_STATE_CLAIM.search(reply)
+        ((desktop_request and _COORDINATOR_LIVE_STATE_CLAIM.search(reply)) or url_request)
         and not reply.rstrip().endswith("?")
         and not _COORDINATOR_BLOCKER_REPLY.search(reply)
     )

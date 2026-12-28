@@ -174,6 +174,18 @@ def test_coordinator_acknowledgement_guard_skips_internal_and_questions() -> Non
         "Open Discord and tell me Bloofi's latest message.",
         [],
     )
+    assert _coordinator_acknowledges_without_action(
+        _coordinator(),
+        "Hacker News.",
+        "Open https://news.ycombinator.com/ in Machina's private browser and tell me the page title.",
+        [],
+    )
+    assert not _coordinator_acknowledges_without_action(
+        _coordinator(),
+        "It is an example page.",
+        "What is at https://example.com/?",
+        [],
+    )
 
 
 def test_finish_answer_replans_when_coordinator_only_acknowledges() -> None:

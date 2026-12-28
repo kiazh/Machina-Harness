@@ -99,6 +99,32 @@ _SNAPSHOT_JS = r"""
 """
 
 
+_PROMPT_CLICK_JS = r"""
+(payload) => {
+  const ref = payload && payload.ref ? String(payload.ref) : '';
+  const name = payload && payload.name ? String(payload.name).toLowerCase().trim() : '';
+  if (ref) {
+    const marked = document.querySelector(`[data-machina-ref="${CSS.escape(ref)}"]`);
+    if (marked) { marked.click(); return true; }
+  }
+  const nodes = Array.from(document.querySelectorAll(
+    'button, a, [role="button"], input[type="button"], input[type="submit"]'
+  ));
+  for (const el of nodes) {
+    const style = window.getComputedStyle(el);
+    const rect = el.getBoundingClientRect();
+    if (style.display === 'none' || style.visibility === 'hidden' ||
+        rect.width === 0 || rect.height === 0) continue;
+    const label = String(
+      el.getAttribute('aria-label') || el.innerText || el.value || el.getAttribute('title') || ''
+    ).replace(/\s+/g, ' ').trim().toLowerCase();
+    if (label === name) { el.click(); return true; }
+  }
+  return false;
+}
+"""
+
+
 _PROMPT_JS = r"""
 (choice) => {
   const wanted = String(choice || '').toLowerCase().trim();
@@ -550,9 +576,19 @@ async def run(
                     }
                 )
             ref = str(data["ref"])
-            await page.locator(f'[data-machina-ref="{ref}"]').first.click(
-                timeout=min(timeout_ms, _ELEMENT_TIMEOUT_MS)
-            )
+            matched_name = str(data["matched"])
+            try:
+                await page.locator(f'[data-machina-ref="{ref}"]').first.click(
+                    timeout=min(timeout_ms, 3_000)
+                )
+            except Exception:
+                # Re-rendered banners can replace the marked node between the
+                # scan and click; click the current equivalent directly.
+                clicked = await page.evaluate(_PROMPT_CLICK_JS, {"ref": ref, "name": matched_name})
+                if not clicked:
+                    raise PrivateBrowserError(
+                        f"Could not click browser prompt button {matched_name!r}"
+                    ) from None
             await page.wait_for_timeout(300)
             check = await page.evaluate(_PROMPT_JS, "")
             remaining = check.get("candidates") if isinstance(check, dict) else []
