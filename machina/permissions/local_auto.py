@@ -266,8 +266,6 @@ def _head_args_safe(head: str, args: list[str], roots: tuple[Path, ...]) -> bool
             if arg.startswith("-"):
                 if head == "rm" and any(ch in arg[1:] for ch in "rR"):
                     return False
-                if head in {"cp", "mv"} and arg.startswith("--no-"):
-                    continue
                 continue
             if head == "rm":
                 if not _safe_delete_path(arg, roots):
@@ -276,12 +274,10 @@ def _head_args_safe(head: str, args: list[str], roots: tuple[Path, ...]) -> bool
                 return False
         return True
     if head == "find":
-        for index, arg in enumerate(args):
+        for arg in args:
             if arg.startswith(("-exec", "-delete", "-ok", "-fprint", "-fls")):
                 return False
             if _path_like(arg) and not _safe_path(arg, roots):
-                return False
-            if index > 0 and arg == "-exec":
                 return False
         return bool(args) and _safe_path(args[0], roots)
     if head == "sed":
