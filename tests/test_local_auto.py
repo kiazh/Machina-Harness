@@ -29,13 +29,12 @@ def _allowed(
 
 
 def test_local_auto_allows_routine_file_shell_commands() -> None:
+    home = Path.home()
+    docs = home / "Documents" / "MakiBenchEveryday"
     assert _allowed(
         "process.exec",
         tool="terminal",
-        shell=(
-            "mkdir -p /Users/shadow/Documents/MakiBenchEveryday && "
-            "printf 'hello from Maki' > /Users/shadow/Documents/MakiBenchEveryday/hello.txt"
-        ),
+        shell=(f"mkdir -p {docs} && printf 'hello from Maki' > {docs / 'hello.txt'}"),
     )
     assert _allowed(
         "process.exec",
@@ -49,18 +48,20 @@ def test_local_auto_allows_routine_file_shell_commands() -> None:
     assert _allowed(
         "process.exec",
         tool="terminal",
-        shell="rm /Users/shadow/Documents/MakiBenchEveryday/trash.txt",
+        shell=f"rm {docs / 'trash.txt'}",
     )
     assert _allowed(
         "process.exec",
         tool="terminal",
         shell='mkdir -p "$HOME/Documents/MakiBenchEveryday" && ls "$HOME/Documents"',
     )
-    assert _allowed("file.read", targets=["/Users/shadow/Documents/hello.txt"])
-    assert _allowed("file.write", targets=["/Users/shadow/Desktop/note.txt"])
+    assert _allowed("file.read", targets=[str(docs / "hello.txt")])
+    assert _allowed("file.write", targets=[str(home / "Desktop" / "note.txt")])
 
 
 def test_local_auto_blocks_dangerous_or_out_of_scope_actions() -> None:
+    home = Path.home()
+    docs = home / "Documents" / "MakiBenchEveryday"
     assert not _allowed("process.exec", tool="terminal", shell="rm -rf /")
     assert not _allowed("process.exec", tool="terminal", shell="rm -rf ~")
     assert not _allowed("process.exec", tool="terminal", shell="sudo rm /etc/hosts")
@@ -72,8 +73,9 @@ def test_local_auto_blocks_dangerous_or_out_of_scope_actions() -> None:
     assert not _allowed("process.exec", tool="terminal", shell="cd ~/.ssh && cat id_rsa")
     assert not _allowed("process.exec", tool="terminal", shell="python3 -c 'print(1)'")
     assert not _allowed("process.exec", tool="terminal", shell="echo hi > ~/.machina/config.yaml")
-    assert not _allowed("file.read", targets=["/Users/shadow/.ssh/id_rsa"])
-    assert not _allowed("file.write", targets=["/Users/shadow/.ssh/authorized_keys"])
+    assert not _allowed("process.exec", tool="terminal", shell=f"rm -rf {docs}")
+    assert not _allowed("file.read", targets=[str(home / ".ssh" / "id_rsa")])
+    assert not _allowed("file.write", targets=[str(home / ".ssh" / "authorized_keys")])
     assert not _allowed("file.write", targets=["/etc/hosts"])
     assert not _allowed(
         "process.exec",
