@@ -15,6 +15,7 @@ def _allowed(
     shell: str = "",
     targets: list[str] | None = None,
     capabilities: list[str] | None = None,
+    mode: str = "workspace",
 ) -> bool:
     req = ActionRequest(
         operation=operation,
@@ -22,7 +23,7 @@ def _allowed(
         shell_payload=shell,
         targets=targets or [],
         capabilities=capabilities or [],
-        mode="workspace",
+        mode=mode,
         workspace_root=str(Path.cwd()),
     )
     return auto_safe_local_request(req, Decision("pending", "review", req))
@@ -84,3 +85,9 @@ def test_local_auto_blocks_dangerous_or_out_of_scope_actions() -> None:
         capabilities=["background-process"],
     )
     assert not _allowed("tool.mcp_call", tool="mcp_call")
+    assert not _allowed(
+        "process.exec",
+        tool="terminal",
+        shell=f"ls {docs}",
+        mode="ask",
+    )

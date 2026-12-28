@@ -293,6 +293,8 @@ def _head_args_safe(head: str, args: list[str], roots: tuple[Path, ...]) -> bool
 
 def auto_safe_local_request(req: ActionRequest, decision: Decision) -> bool:
     """Whether an owned auto-safe worker may run this local file/shell action."""
+    if req.mode != "workspace":
+        return False
     if req.operation not in {"process.exec", "file.read", "file.write"}:
         return False
     capabilities = set(req.capabilities or ()) | set(decision.sensitive or ())
