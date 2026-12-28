@@ -108,9 +108,16 @@ fn cleanup_session(session: &VoiceSession) {
 
 fn kill_helper(session: &VoiceSession, platform: &str) {
     if platform == "darwin" {
-        let _ = Command::new("/usr/bin/pkill").args(["-f", session.out_path.to_string_lossy().as_ref()]).spawn();
+        if let Ok(mut child) = Command::new("/usr/bin/pkill")
+            .args(["-f", session.out_path.to_string_lossy().as_ref()])
+            .spawn()
+        {
+            std::thread::spawn(move || {
+                let _ = child.wait();
+            });
+        }
     } else if platform == "win32" {
-        let _ = Command::new("powershell.exe")
+        if let Ok(mut child) = Command::new("powershell.exe")
             .args([
                 "-NoProfile",
                 "-Command",
@@ -119,7 +126,12 @@ fn kill_helper(session: &VoiceSession, platform: &str) {
                     session.out_path.to_string_lossy().replace('\\', "\\\\")
                 ),
             ])
-            .spawn();
+            .spawn()
+        {
+            std::thread::spawn(move || {
+                let _ = child.wait();
+            });
+        }
     }
 }
 
@@ -251,10 +263,17 @@ pub fn voice_start(app: &AppHandle, state: &Arc<AppState>) {
                 ])
                 .spawn()
         };
-        if let Err(error) = spawned {
-            let _ = fs::remove_dir_all(&dir);
-            finish_voice(&app, &state, Err((format!("Could not start voice input: {error}"), String::new())));
-            return;
+        match spawned {
+            Ok(mut child) => {
+                std::thread::spawn(move || {
+                    let _ = child.wait();
+                });
+            }
+            Err(error) => {
+                let _ = fs::remove_dir_all(&dir);
+                finish_voice(&app, &state, Err((format!("Could not start voice input: {error}"), String::new())));
+                return;
+            }
         }
         {
             let mut core = state.core.lock().unwrap();

@@ -273,12 +273,17 @@ fn create_tray(app: &tauri::App, state: &Arc<AppState>) -> tauri::Result<()> {
 fn close_legacy_notch() {
     #[cfg(target_os = "macos")]
     {
-        let _ = std::process::Command::new("/usr/bin/pkill")
+        if let Ok(mut child) = std::process::Command::new("/usr/bin/pkill")
             .args(["-f", "MachinaNotch.app/Contents/MacOS/MachinaNotch"])
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
-            .spawn();
+            .spawn()
+        {
+            std::thread::spawn(move || {
+                let _ = child.wait();
+            });
+        }
     }
 }
 
