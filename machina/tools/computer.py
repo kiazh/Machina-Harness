@@ -59,6 +59,7 @@ _MUTATING_ACTIONS = {
     "uncheck",
     "scroll",
     "launch",
+    "prompt",
     "desktop",
     "press_control",
     "run",
@@ -97,6 +98,17 @@ async def _focus_native_window(app: str) -> bool:
         return False
 
 
+_BARE_SNAPSHOT_REF = re.compile(r"^[A-Za-z0-9_-]+:e\d+$")
+
+
+def _clean_ref(value: Any) -> str:
+    """Normalize refs, accepting a snapshot-qualified ref whose @ was dropped."""
+    ref = str(value or "").strip()
+    if ref and not ref.startswith("@") and _BARE_SNAPSHOT_REF.fullmatch(ref):
+        return "@" + ref
+    return ref
+
+
 async def _ref_center(ref: str) -> tuple[float, float] | None:
     """Resolve a snapshot ref to its on-screen center (points)."""
     try:
@@ -114,6 +126,172 @@ async def _ref_center(ref: str) -> tuple[float, float] | None:
     if width <= 0 or height <= 0:
         return None
     return x + width / 2.0, y + height / 2.0
+
+
+async def _prompt_candidates() -> list[str]:
+    """Ordered apps to inspect for an on-screen prompt/dialog."""
+    ordered: list[str] = []
+
+    def add(name: Any) -> None:
+        value = str(name or "").strip()
+        if value and value not in ordered:
+            ordered.append(value)
+
+    fast = default_fast_input()
+    if fast.available:
+        current = fast.frontmost()
+        if current:
+            add(current.get("name") or current.get("bundle_id"))
+    try:
+        windows = await _run_agent_desktop(["list-windows", "--timeout-ms", "3000"])
+        for window in windows.get("data") or []:
+            if isinstance(window, dict) and window.get("is_focused"):
+                add(window.get("app_name"))
+    except Exception:
+        pass
+    try:
+        apps = await _run_agent_desktop(["list-apps", "--timeout-ms", "3000"])
+        for app in (apps.get("data") or {}).get("apps") or []:
+            if (
+                isinstance(app, dict)
+                and str(app.get("presentation") or "").casefold() == "foreground"
+            ):
+                add(app.get("name"))
+    except Exception:
+        pass
+    return ordered
+
+
+_PROMPT_SURFACES = {"alert", "sheet", "popover", "menu"}
+
+
+async def _prompt_surfaces(
+    app: str, headed: bool, *, probe_window: bool = True
+) -> list[dict[str, Any]]:
+    """Inspect modal surfaces/open dialogs for the target app."""
+    surface_types: list[str] = []
+    try:
+        payload = await _run_agent_desktop(["list-surfaces", "--app", app])
+        for item in (payload.get("data") or {}).get("surfaces") or []:
+            kind = str((item or {}).get("type") or "").strip().lower()
+            if kind in _PROMPT_SURFACES and kind not in surface_types:
+                surface_types.append(kind)
+    except Exception:
+        pass
+    found: list[dict[str, Any]] = []
+    if not surface_types and not probe_window:
+        return found
+    targets: list[str] = surface_types if surface_types else ["window"]
+    seen_signatures: set[tuple[str, tuple[str, ...]]] = set()
+    for surface in targets:
+        argv = [
+            "snapshot",
+            "--interactive-only",
+            "--compact",
+            "--include-bounds",
+            "--timeout-ms",
+            "3000",
+            "--app",
+            app,
+        ]
+        if surface != "window":
+            argv.extend(["--surface", surface])
+        try:
+            payload = await _run_agent_desktop(argv, headed=headed)
+        except Exception:
+            continue
+        data = payload.get("data") or {}
+        tree = data.get("tree") if isinstance(data, dict) else None
+        if not isinstance(tree, dict):
+            continue
+        role = str(tree.get("role") or "")
+        states = {str(state).casefold() for state in (tree.get("states") or [])}
+        is_prompt = (
+            surface != "window"
+            or role.casefold() in {"dialog", "alert", "sheet"}
+            or "modal" in states
+        )
+        if not is_prompt:
+            continue
+        buttons: list[dict[str, str]] = []
+        texts: list[str] = []
+
+        def walk(node: Any) -> None:
+            if not isinstance(node, dict):
+                return
+            node_role = str(node.get("role") or "").casefold()
+            name = str(node.get("name") or "").strip()
+            if node_role in {"button", "menuitem", "link"} and node.get("ref_id") and name:
+                buttons.append(
+                    {
+                        "label": name,
+                        "ref": str(node["ref_id"]),
+                        "role": str(node.get("role") or ""),
+                    }
+                )
+            elif node_role in {"statictext", "heading", "text"} and name and len(texts) < 8:
+                texts.append(name[:200])
+            for child in node.get("children") or []:
+                walk(child)
+
+        walk(tree)
+        title = str(tree.get("name") or "")
+        signature = (title, tuple(button["label"] for button in buttons))
+        if buttons and signature not in seen_signatures:
+            seen_signatures.add(signature)
+            found.append(
+                {
+                    "surface": surface,
+                    "role": role,
+                    "title": title,
+                    "text": texts,
+                    "buttons": buttons,
+                }
+            )
+    return found
+
+
+def _match_prompt_button(buttons: list[dict[str, str]], choice: str) -> dict[str, str] | None:
+    wanted = " ".join(str(choice or "").casefold().split())
+    if not wanted:
+        return None
+    for button in buttons:
+        if " ".join(button["label"].casefold().split()) == wanted:
+            return button
+    aliases = {
+        "accept": ("accept", "allow", "agree", "yes", "ok", "okay", "continue", "got it"),
+        "allow": ("allow", "accept", "ok", "yes", "continue", "agree"),
+        "decline": (
+            "decline",
+            "reject",
+            "deny",
+            "no",
+            "not now",
+            "cancel",
+            "close",
+            "dismiss",
+            "don't allow",
+            "don’t allow",
+            "no thanks",
+        ),
+        "reject": (
+            "reject",
+            "decline",
+            "deny",
+            "no",
+            "necessary only",
+            "essential only",
+            "not now",
+            "no thanks",
+        ),
+        "close": ("close", "cancel", "dismiss", "not now", "no thanks", "done"),
+    }
+    candidates = aliases.get(wanted, (wanted,))
+    for token in candidates:
+        for button in buttons:
+            if token in button["label"].casefold():
+                return button
+    return None
 
 
 def _safe_text(value: Any, limit: int) -> str:
@@ -220,6 +398,9 @@ def _snapshot_text(payload: dict[str, Any], *, text_only: bool = False) -> str:
         "title",
         "cell",
     }
+    stateful_roles = {"radiobutton", "checkbox", "switch", "toggle", "togglebutton"}
+    cell_lines = 0
+    omitted_cells = 0
 
     def walk(node: Any) -> None:
         if not isinstance(node, dict):
@@ -229,11 +410,37 @@ def _snapshot_text(payload: dict[str, Any], *, text_only: bool = False) -> str:
         name = str(node.get("name") or "")
         value = str(node.get("value") or "")
         actions = node.get("available_actions") or []
+        states = [str(state) for state in (node.get("states") or []) if str(state)]
+        state_text = ",".join(states[:4])
         role_key = role.casefold()
         if text_only:
             if role_key in {"window", "dialog", "sheet"} and name:
                 lines.append(f"- | {role} | {name}")
+            elif role_key in stateful_roles or (
+                role_key in {"button", "menuitem", "tab", "option"}
+                and any(state in {"selected", "checked", "pressed"} for state in states)
+            ):
+                label = name or value
+                if label or state_text:
+                    line = f"{ref or '-'} | {role}"
+                    if label:
+                        line += f" | {label[:180]}"
+                    if value and value != name:
+                        line += f" | value={value[:80]}"
+                    if state_text:
+                        line += f" | states={state_text}"
+                    if ref and actions:
+                        line += f" | actions={','.join(str(a) for a in actions)[:80]}"
+                    lines.append(line)
             elif role_key in text_roles and (name or value):
+                nonlocal cell_lines, omitted_cells
+                if role_key == "cell":
+                    if cell_lines >= 60:
+                        omitted_cells += 1
+                        for child in node.get("children") or []:
+                            walk(child)
+                        return
+                    cell_lines += 1
                 line = f"{ref or '-'} | {role}"
                 if name:
                     line += f" | {name[:180]}"
@@ -255,6 +462,8 @@ def _snapshot_text(payload: dict[str, Any], *, text_only: bool = False) -> str:
             walk(child)
 
     walk(data.get("tree"))
+    if text_only and omitted_cells:
+        lines.append(f"... ({omitted_cells} cell lines omitted) ...")
     total = len(lines)
     if total > _MAX_SNAPSHOT_LINES:
         head = 60 if text_only else 80
@@ -414,13 +623,19 @@ def action_spec(args: dict[str, Any], *, session_id: str = "") -> dict:
         from machina.resident.desktop import sequence_spec
 
         return sequence_spec(
-            {"bundle": str(args.get("bundle") or ""), "steps": list(args.get("steps") or [])}
+            {
+                "bundle": str(args.get("bundle") or args.get("app") or ""),
+                "steps": list(args.get("steps") or []),
+            }
         )
     if action == "press_control":
         from machina.resident.desktop import action_spec as press_spec
 
         return press_spec(
-            {"bundle": str(args.get("bundle") or ""), "label": str(args.get("label") or "")}
+            {
+                "bundle": str(args.get("bundle") or args.get("app") or ""),
+                "label": str(args.get("label") or ""),
+            }
         )
     if action == "sketch":
         from machina.resident.sketch import sketch_spec
@@ -465,6 +680,7 @@ def action_spec(args: dict[str, Any], *, session_id: str = "") -> dict:
                 "enum": [
                     "list_apps",
                     "list_windows",
+                    "prompt",
                     "observe",
                     "read",
                     "locate",
@@ -559,13 +775,13 @@ def action_spec(args: dict[str, Any], *, session_id: str = "") -> dict:
             },
             "steps": {
                 "type": "array",
-                "maxItems": 8,
+                "maxItems": 16,
                 "items": {
                     "type": "object",
                     "properties": {"action": {"type": "string"}},
                     "required": ["action"],
                 },
-                "description": "run: 1-8 steps (observe, locate, list_windows, click/double_click, focus, type/set_value, press, select, check/uncheck, scroll, wait, launch, browser, open_url; fields: app/ref/text/key/url/site/command/args/session/backend/waitMs/timeout; ref=$last uses locate). desktop: physical sequence. sketch: overlay ops.",
+                "description": "run: 1-16 steps (observe, locate, list_windows, click/double_click, focus, type/set_value, press, select, check/uncheck, scroll, wait, launch, browser, open_url; fields: app/ref/text/key/url/site/command/args/session/backend/waitMs/timeout; ref=$last uses locate). desktop: physical sequence. sketch: overlay ops.",
             },
             "sketch": {
                 "type": "array",
@@ -608,6 +824,7 @@ async def computer(
 ) -> str:
     """Route one computer-use operation to the best available backend."""
     action = str(action or "").strip()
+    ref = _clean_ref(ref)
     if action == "instant":
         try:
             parsed = instant_command(text)
@@ -629,7 +846,7 @@ async def computer(
         }
         return await computer(action=parsed["action"], **kwargs)
     if action == "locate":
-        target_name = text.strip()
+        target_name = text.strip() or label.strip()
         if not target_name:
             raise _error("locate requires text with a control label")
         argv = ["snapshot", "--interactive-only", "--compact", "--timeout-ms", "5000"]
@@ -690,6 +907,71 @@ async def computer(
             if app.strip():
                 argv.extend(["--app", app.strip()])
             return _windows_text(await _run_agent_desktop(argv))
+        if action == "prompt":
+            explicit = app.strip()
+            candidates = [explicit] if explicit else await _prompt_candidates()
+            target_app = ""
+            prompts: list[dict[str, Any]] = []
+            for index, candidate in enumerate(candidates):
+                inspected = await _prompt_surfaces(
+                    candidate, headed, probe_window=(index == 0 or bool(explicit))
+                )
+                if inspected:
+                    target_app = candidate
+                    prompts = inspected
+                    break
+            if not prompts:
+                looked = ", ".join(candidates[:4]) or "no running apps"
+                return f"No on-screen prompt detected (checked {looked})."
+            choice = text.strip()
+            if not choice:
+                lines = []
+                for prompt in prompts:
+                    snippet = " / ".join(prompt["text"][:3])
+                    labels = ", ".join(button["label"] for button in prompt["buttons"])
+                    lines.append(
+                        f"{target_app} {prompt['surface']} {prompt['title']!r}"
+                        + (f" text={snippet[:200]!r}" if snippet else "")
+                        + f" buttons=[{labels}]"
+                    )
+                return "Prompt detected:\n" + "\n".join(lines)
+            for prompt in prompts:
+                button = _match_prompt_button(prompt["buttons"], choice)
+                if button is None:
+                    continue
+                last_error: Exception | None = None
+                for use_headed in (False, True) if headed else (False,):
+                    try:
+                        await _run_agent_desktop(
+                            ["click", button["ref"], "--timeout-ms", "5000"],
+                            headed=use_headed,
+                        )
+                        last_error = None
+                        break
+                    except Exception as error:
+                        last_error = error
+                if last_error is not None:
+                    raise last_error
+                # Confirm the clicked prompt is gone so the worker gets a
+                # final receipt and doesn't need a second verification round.
+                await asyncio.sleep(0.15)
+                remaining = await _prompt_surfaces(target_app, headed, probe_window=False)
+                labels = [item["label"] for item in prompt["buttons"]]
+                still_visible = any(
+                    item["title"] == prompt["title"]
+                    and [b["label"] for b in item["buttons"]] == labels
+                    for item in remaining
+                )
+                suffix = "prompt still visible." if still_visible else "prompt dismissed."
+                return (
+                    f"Clicked {button['label']!r} on {target_app} "
+                    f"{prompt['surface']} prompt; {suffix}"
+                )
+            labels = sorted({button["label"] for prompt in prompts for button in prompt["buttons"]})
+            raise _error(
+                f"Prompt button {choice!r} was not found in {target_app}. "
+                f"Available: {', '.join(labels) or '(none)'}"
+            )
         if action in {"observe", "read"}:
             argv = ["snapshot"]
             if action == "observe":
@@ -701,11 +983,28 @@ async def computer(
             return _snapshot_text(payload, text_only=action == "read")
         if action in {"click", "double_click", "focus", "check", "uncheck"}:
             if not ref.strip():
+                if action == "focus" and app.strip():
+                    if await _focus_native_window(app.strip()):
+                        return "focused"
+                    raise _error(f"Could not focus {app.strip()}")
                 raise _error(f"{action} requires a snapshot ref")
             command_name = action.replace("_", "-")
-            await _run_agent_desktop(
-                [command_name, ref.strip(), "--timeout-ms", "5000"], headed=headed
-            )
+            try:
+                await _run_agent_desktop(
+                    [command_name, ref.strip(), "--timeout-ms", "5000"], headed=headed
+                )
+            except Exception as error:
+                if (
+                    not headed
+                    or action == "focus"
+                    or "window did not become main" not in str(error)
+                ):
+                    raise
+                # Background alerts/sheets sometimes cannot become main;
+                # their controls still respond to semantic AX actions.
+                await _run_agent_desktop(
+                    [command_name, ref.strip(), "--timeout-ms", "5000"], headed=False
+                )
             return {
                 "click": "clicked",
                 "double_click": "double-clicked",
@@ -798,9 +1097,10 @@ async def computer(
             await _run_agent_desktop(argv, headed=headed)
             return "pressed"
         if action == "launch":
-            if not app.strip():
+            target_app = app.strip() or bundle.strip()
+            if not target_app:
                 raise _error("launch requires an app name or bundle ID")
-            argv = ["launch", app.strip(), "--timeout", "30000"]
+            argv = ["launch", target_app, "--timeout", "30000"]
             if headed:
                 argv.insert(2, "--activate")
             await _run_agent_desktop(argv, timeout=45, headed=headed)
@@ -841,13 +1141,15 @@ async def computer(
                     return json.dumps(opened, ensure_ascii=False)
             return result
         if action == "desktop":
-            if not bundle.strip() or not steps:
-                raise _error("desktop requires bundle and steps")
-            return await _run_desktop_action(bundle.strip(), label or "Desktop sequence", steps)
+            target_bundle = bundle.strip() or app.strip()
+            if not target_bundle or not steps:
+                raise _error("desktop requires bundle (or app) and steps")
+            return await _run_desktop_action(target_bundle, label or "Desktop sequence", steps)
         if action == "press_control":
-            if not bundle.strip() or not label.strip():
-                raise _error("press_control requires bundle and label")
-            return await _run_desktop_action(bundle.strip(), label.strip())
+            target_bundle = bundle.strip() or app.strip()
+            if not target_bundle or not label.strip():
+                raise _error("press_control requires bundle (or app) and label")
+            return await _run_desktop_action(target_bundle, label.strip())
         if action == "sketch":
             from machina.resident.sketch import execute as run_sketch
 
@@ -919,6 +1221,7 @@ async def _run_batch(
                 )
             call["ref"] = last_ref
         if call.get("ref"):
+            call["ref"] = _clean_ref(call["ref"])
             last_ref = str(call["ref"])
         if action == "locate" and not verify_app and call.get("app"):
             verify_app = str(call["app"])

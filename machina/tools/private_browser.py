@@ -99,6 +99,70 @@ _SNAPSHOT_JS = r"""
 """
 
 
+_PROMPT_JS = r"""
+(choice) => {
+  const wanted = String(choice || '').toLowerCase().trim();
+  const actionPatterns = {
+    reject: /^(?:reject(?:\s+all)?(?:\s+cookies)?|decline(?:\s+all)?(?:\s+cookies)?|deny(?:\s+all)?|refuse(?:\s+all)?|only\s+necessary(?:\s+cookies)?|necessary\s+only(?:\s+cookies)?|essential\s+only(?:\s+cookies)?|use\s+necessary\s+cookies(?:\s+only)?|continue\s+without\s+accepting|no\s+thanks|not\s+now|maybe\s+later|dismiss|close|×|✕|x)[.!]?$/i,
+    accept: /^(?:accept(?:\s+all)?(?:\s+cookies)?|accept\s+all\s+cookies|allow(?:\s+all)?(?:\s+cookies)?|allow\s+all\s+cookies|agree(?:\s+to\s+all)?|i\s+agree|got\s+it|ok(?:ay)?|continue|yes(?:\s+to\s+all)?)[.!]?$/i,
+    close: /^(?:close|dismiss|×|✕|x|no\s+thanks|not\s+now|got\s+it|maybe\s+later)[.!]?$/i,
+  };
+  const consentWords = /cookie|consent|privacy|accept|reject|decline|necessary|essential|agree|allow|dismiss|got it|no thanks|not now|maybe later|close/i;
+  const nodes = Array.from(document.querySelectorAll(
+    'button, a, [role="button"], input[type="button"], input[type="submit"]'
+  ));
+  const isActionName = (name) =>
+    actionPatterns.accept.test(name) || actionPatterns.reject.test(name) || actionPatterns.close.test(name);
+  const candidates = [];
+  for (const el of nodes) {
+    const style = window.getComputedStyle(el);
+    const rect = el.getBoundingClientRect();
+    if (style.display === 'none' || style.visibility === 'hidden' ||
+        rect.width === 0 || rect.height === 0) continue;
+    const name = String(
+      el.getAttribute('aria-label') || el.innerText || el.value || el.getAttribute('title') || ''
+    ).replace(/\s+/g, ' ').trim();
+    if (!name || name.length > 100) continue;
+    const tag = el.tagName.toLowerCase();
+    const role = (el.getAttribute('role') || '').toLowerCase();
+    const action = isActionName(name);
+    if (tag === 'a' && role !== 'button') {
+      // Long headlines or paragraphs that merely contain a word like "allow"
+      // are not consent controls.
+      if (!action && !(name.length <= 40 && consentWords.test(name))) continue;
+    }
+    candidates.push({ el, name });
+  }
+  const consent = candidates.filter(
+    (item) => isActionName(item.name) || consentWords.test(item.name)
+  );
+  const ordered = [...consent, ...candidates.filter((item) => !consent.includes(item))];
+  const names = ordered.slice(0, 60).map((item) => item.name);
+  if (!wanted) return { matched: null, candidates: names };
+  let match = candidates.find((item) => item.name.toLowerCase() === wanted);
+  if (!match) {
+    const exact = actionPatterns[wanted];
+    if (exact) match = candidates.find((item) => exact.test(item.name));
+  }
+  if (!match && wanted.length >= 2) {
+    const escaped = wanted.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const custom = new RegExp('(^|\\b)' + escaped + '(\\b|$)', 'i');
+    match = ordered.find((item) => item.name.length <= 80 && custom.test(item.name));
+  }
+  if (!match) return { matched: null, candidates: names };
+  let seq = window.__machinaRefSeq || 0;
+  let ref = match.el.getAttribute('data-machina-ref');
+  if (!ref) {
+    seq += 1;
+    ref = 'e' + seq;
+    match.el.setAttribute('data-machina-ref', ref);
+    window.__machinaRefSeq = seq;
+  }
+  return { matched: match.name, ref, candidates: names };
+}
+"""
+
+
 def _profile_dir() -> Path:
     configured = os.environ.get("MACHINA_PRIVATE_BROWSER_PROFILE", "").strip()
     if configured:
@@ -319,6 +383,9 @@ async def _state(page: Any) -> str:
     return _json(data)
 
 
+_ELEMENT_TIMEOUT_MS = 12_000
+
+
 async def _get(page: Any, args: list[str], timeout_ms: int) -> str:
     field = str(args[0] if args else "").strip().lower()
     if field in {"title", "url"}:
@@ -326,15 +393,22 @@ async def _get(page: Any, args: list[str], timeout_ms: int) -> str:
         return _json({"ok": True, "field": field, "value": _safe(value, 2_000)})
     if field not in {"text", "value", "attributes", "html"}:
         raise PrivateBrowserError("get field must be text, value, attributes, html, title, or url")
+    element_timeout = min(timeout_ms, _ELEMENT_TIMEOUT_MS)
+    if len(args) < 2 and field == "text":
+        value = await page.inner_text("body", timeout=element_timeout)
+        return _json({"ok": True, "field": field, "value": _safe(value, _MAX_TEXT)})
+    if len(args) < 2 and field == "html":
+        value = await page.content()
+        return _json({"ok": True, "field": field, "value": _safe(value, _MAX_TEXT)})
     if len(args) < 2:
         raise PrivateBrowserError(f"get {field} requires a ref or CSS selector")
     locator = page.locator(_target(args[1])).first
     if field == "text":
-        value: Any = await locator.inner_text(timeout=timeout_ms)
+        value: Any = await locator.inner_text(timeout=element_timeout)
     elif field == "value":
-        value = await locator.input_value(timeout=timeout_ms)
+        value = await locator.input_value(timeout=element_timeout)
     elif field == "html":
-        value = await locator.inner_html(timeout=timeout_ms)
+        value = await locator.inner_html(timeout=element_timeout)
     else:
         value = await locator.evaluate(
             "el => Object.fromEntries(Array.from(el.attributes).map(a => [a.name, a.value]))"
@@ -380,7 +454,7 @@ async def _wait(page: Any, args: list[str], timeout_ms: int) -> str:
 
 
 async def _click(page: Any, target: str, timeout_ms: int) -> str:
-    await page.locator(_target(target)).first.click(timeout=timeout_ms)
+    await page.locator(_target(target)).first.click(timeout=min(timeout_ms, _ELEMENT_TIMEOUT_MS))
     await page.wait_for_timeout(300)
     return _json({"ok": True, "url": page.url, "title": await page.title()})
 
@@ -391,10 +465,11 @@ async def _type(page: Any, args: list[str], timeout_ms: int, *, fill: bool) -> s
             f"{'fill' if fill else 'type'} requires a ref or selector and text"
         )
     locator = page.locator(_target(args[0])).first
+    element_timeout = min(timeout_ms, _ELEMENT_TIMEOUT_MS)
     if fill:
-        await locator.fill(str(args[1]), timeout=timeout_ms)
+        await locator.fill(str(args[1]), timeout=element_timeout)
     else:
-        await locator.focus(timeout=timeout_ms)
+        await locator.focus(timeout=element_timeout)
         await page.keyboard.type(str(args[1]))
     return _json({"ok": True, "chars": len(str(args[1]))})
 
@@ -458,13 +533,48 @@ async def run(
             if len(values) != 1:
                 raise PrivateBrowserError("browser click takes exactly one ref or selector")
             return await _click(page, values[0], timeout_ms)
+        if command == "prompt":
+            if len(values) > 1:
+                raise PrivateBrowserError(
+                    "browser prompt takes at most one choice (accept, reject, close, or a label)"
+                )
+            data = await page.evaluate(_PROMPT_JS, values[0] if values else "")
+            if not isinstance(data, dict) or not data.get("matched"):
+                return _json(
+                    {
+                        "ok": True,
+                        "matched": None,
+                        "candidates": list(data.get("candidates") or [])[:40]
+                        if isinstance(data, dict)
+                        else [],
+                    }
+                )
+            ref = str(data["ref"])
+            await page.locator(f'[data-machina-ref="{ref}"]').first.click(
+                timeout=min(timeout_ms, _ELEMENT_TIMEOUT_MS)
+            )
+            await page.wait_for_timeout(300)
+            check = await page.evaluate(_PROMPT_JS, "")
+            remaining = check.get("candidates") if isinstance(check, dict) else []
+            matched = str(data["matched"]).strip().casefold()
+            dismissed = not any(str(item).strip().casefold() == matched for item in remaining or [])
+            return _json(
+                {
+                    "ok": True,
+                    "clicked": True,
+                    "matched": data["matched"],
+                    "dismissed": dismissed,
+                    "url": page.url,
+                    "title": await page.title(),
+                }
+            )
         if command == "type":
             return await _type(page, values, timeout_ms, fill=False)
         if command == "fill":
             return await _type(page, values, timeout_ms, fill=True)
         raise PrivateBrowserError(
             "Private browser command is not available. Supported: open, state, get, find, "
-            "extract, wait, scroll, back, close, click, type, fill"
+            "extract, wait, scroll, back, close, click, type, fill, prompt"
         )
     except PrivateBrowserError:
         raise

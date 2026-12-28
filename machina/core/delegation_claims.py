@@ -34,10 +34,69 @@ _COORDINATOR_ACTION_PROMISE = re.compile(
     r"(?:(?:opening|launching|looking|searching|finding|checking|messaging|texting|"
     r"sending|playing|watching|drawing|sketching|painting|creating|making|writing|"
     r"editing|fixing|running|installing|downloading|navigating|starting|handling|"
+    r"allowing|declining|accepting|rejecting|approving|denying|clicking|pressing|"
+    r"reading|confirming|dismissing|closing|quitting|scrolling|selecting|choosing|"
+    r"answering|responding|continuing|finishing|completing|taking|counting|listing|"
+    r"computing|calculating|adding|subtracting|multiplying|dividing|summing|"
+    r"gathering|scanning|reviewing|inspecting|fetching|pulling|getting|grabbing|"
     r"working on|taking care of)\b|"
     r"(?:open|launch|look|search|find|check|message|text|send|play|watch|draw|"
     r"sketch|paint|create|make|write|edit|fix|run|install|download|navigate|"
-    r"start|handle|work on|take care of)\b)",
+    r"start|handle|allow|decline|accept|reject|approve|deny|click|press|read|"
+    r"confirm|dismiss|close|quit|scroll|select|choose|answer|respond|continue|"
+    r"finish|complete|take|count|list|compute|calculate|add|subtract|multiply|"
+    r"divide|sum|gather|scan|review|inspect|fetch|pull|get|grab|"
+    r"work on|take care of)\b)",
+    re.IGNORECASE,
+)
+# Any present-participle opener ("Counting what's in Downloads now") promises
+# progress. The coordinator cannot act without delegate, so treat it as a claim.
+_COORDINATOR_GERUND_PROMISE = re.compile(
+    r"^\s*(?:(?:on it|got it|sure|ok(?:ay)?|alright|will do)\b[\s—–\-:,.]*)?"
+    r"(?:(?:i'?m|i am)\s+)?(?!nothing\b|no\b)[a-z]{3,}ing\b",
+    re.IGNORECASE,
+)
+_COORDINATOR_DESKTOP_ACTION = re.compile(
+    r"\b(?:open|launch|click|type|press|scroll|drag|select|choose|navigate|compute|calculate|"
+    r"work\s+out|reject|accept|decline|allow|screenshot|draw|sketch)\b",
+    re.IGNORECASE,
+)
+_COORDINATOR_ACTION_START = re.compile(
+    r"^\s*(?:please\s+|can you\s+|could you\s+|go\s+ahead\s+and\s+)?(?:open|launch|click|"
+    r"type|press|scroll|drag|select|choose|navigate|compute|calculate|work\s+out|reject|"
+    r"accept|decline|allow|screenshot|draw|sketch)\b",
+    re.IGNORECASE,
+)
+_COORDINATOR_APP_CONTEXT = re.compile(
+    r"\b(?:app|application|calculator|finder|discord|messages|settings|browser|"
+    r"web\s?page|page|tab|window|screen|dialog|prompt|cookie|banner|folder|downloads|"
+    r"file)\b",
+    re.IGNORECASE,
+)
+_COORDINATOR_LIVE_STATE_CLAIM = re.compile(
+    r"\b(?:window title|page title|title is|window is|is open|already open|now open|"
+    r"show(?:s|ing)?|display(?:s|ing)?|clicked|rejected|accepted|declined|allowed|"
+    r"dismissed|frontmost|on screen)\b",
+    re.IGNORECASE,
+)
+_COORDINATOR_BLOCKER_REPLY = re.compile(
+    r"\b(?:can't|cannot|unable|couldn't|failed|blocked|not running|not installed|"
+    r"need(?:s)? you|please|which|would you|should i)\b",
+    re.IGNORECASE,
+)
+
+# A progress clause with a subject ("Calculator's working out 84 ÷ 7 now",
+# "Xbox is loading ... with the cookie banner rejected") is also an unbacked
+# action promise. "showing/displaying" are deliberately absent: they state a
+# visible fact rather than promise work.
+_COORDINATOR_PROGRESS_PROMISE = re.compile(
+    r"(?:'s|’s|\bis|\bare)\s+(?:(?:now|already|currently|just|still|busy)\s+)*"
+    r"(?:loading|opening|working|checking|counting|adding|subtracting|multiplying|"
+    r"dividing|computing|calculating|reading|looking|searching|finding|sending|"
+    r"clicking|pressing|allowing|declining|accepting|rejecting|handling|continuing|"
+    r"launching|starting|running|installing|downloading|navigating|drawing|writing|"
+    r"editing|fixing|making|creating|playing|watching|updating|processing|fetching|"
+    r"grabbing|pulling|scanning|reviewing|inspecting|testing|trying|getting|going)\b",
     re.IGNORECASE,
 )
 
@@ -68,7 +127,26 @@ def _coordinator_acknowledges_without_action(
     reply = (content or "").strip()
     if not reply or len(reply) > 600:
         return False
-    return bool(_COORDINATOR_ACK_PREFIX.search(reply) or _COORDINATOR_ACTION_PROMISE.search(reply))
+    progress = _COORDINATOR_PROGRESS_PROMISE.search(reply)
+    if progress and re.match(r"^\s*(?:no|nothing|none|nobody)\b", reply, re.IGNORECASE):
+        progress = None
+    desktop_request = bool(
+        _COORDINATOR_DESKTOP_ACTION.search(request)
+        and (_COORDINATOR_ACTION_START.search(request) or _COORDINATOR_APP_CONTEXT.search(request))
+    )
+    live_state_claim = bool(
+        desktop_request
+        and _COORDINATOR_LIVE_STATE_CLAIM.search(reply)
+        and not reply.rstrip().endswith("?")
+        and not _COORDINATOR_BLOCKER_REPLY.search(reply)
+    )
+    return bool(
+        _COORDINATOR_ACK_PREFIX.search(reply)
+        or _COORDINATOR_ACTION_PROMISE.search(reply)
+        or _COORDINATOR_GERUND_PROMISE.search(reply)
+        or progress
+        or live_state_claim
+    )
 
 
 async def _nudge_unbacked_delegation(agent: Any, state: Any, content: str) -> None:

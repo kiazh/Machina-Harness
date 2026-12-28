@@ -235,6 +235,48 @@ def test_reusable_child_score_ignores_maki_delegation_boilerplate() -> None:
     assert followup >= 0.25
 
 
+def test_desktop_assignments_do_not_auto_reuse_worker_chat() -> None:
+    from machina.tools.agents import _is_desktop_assignment
+
+    assert _is_desktop_assignment(
+        "Open the Clock app on the operator's Mac (computer tool: action='launch')"
+    )
+    assert _is_desktop_assignment(
+        "Open https://www.xbox.com/ in Machina's private browser profile (computer tool)"
+    )
+    assert _is_desktop_assignment(
+        "A permission prompt is on screen on the operator's Mac. Click Allow with computer action='prompt'."
+    )
+    assert not _is_desktop_assignment("Make sum_squares in sums.py faster")
+
+
+def test_reusable_child_score_ignores_guidance_and_prior_results_across_desktop_tasks():
+    from machina.core.orchestrator import reusable_child_score
+
+    guidance = (
+        "\n\nUse the computer tool. On a dialog call computer action='prompt'; for a "
+        "browser cookie/consent prompt call browser command='prompt' args=['reject']; "
+        "matched=<label> is verified; read text_only shows selection state."
+    )
+    dialog_task = (
+        'The operator says: "There is a permission dialog on screen. Decline it and tell '
+        'me what happened."' + guidance
+    )
+    xbox_task = (
+        "The operator asked: \"Open https://www.xbox.com/en-CA/ in Machina's private "
+        'browser, reject the cookie banner, and tell me the page title."' + guidance
+    )
+    score = reusable_child_score(
+        xbox_task,
+        last_task=dialog_task,
+        title='harness: The operator says: "There is a permission dialog on screen."',
+        last_response="Declined the dialog; the button is gone and the prompt handler works.",
+        last_status="complete",
+    )
+    assert score < 0.25
+    assert reusable_child_score(xbox_task, last_task=xbox_task) >= 0.25
+
+
 @pytest.mark.asyncio
 async def test_find_reusable_child_filters_stale_or_bloated_workers(monkeypatch):
     from machina.core import orchestrator as module

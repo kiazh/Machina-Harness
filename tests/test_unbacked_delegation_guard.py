@@ -60,6 +60,54 @@ def test_coordinator_acknowledgement_without_delegate_is_flagged() -> None:
         "open TextEdit",
         [],
     )
+    assert _coordinator_acknowledges_without_action(
+        _coordinator(),
+        "Allowing that prompt now.",
+        "A permission prompt is on screen. Click Allow and tell me what happened.",
+        [],
+    )
+    assert _coordinator_acknowledges_without_action(
+        _coordinator(),
+        "Declining that prompt and checking what it was.",
+        "A permission prompt is on screen. Decline it and tell me what happened.",
+        [],
+    )
+    assert _coordinator_acknowledges_without_action(
+        _coordinator(),
+        "Accepting the cookie banner now.",
+        "Open the site, accept the cookie banner, and tell me the page title.",
+        [],
+    )
+    assert _coordinator_acknowledges_without_action(
+        _coordinator(),
+        "Counting what's in Downloads now.",
+        "Open Finder, go to the Downloads folder, and tell me how many items are in it.",
+        [],
+    )
+    assert _coordinator_acknowledges_without_action(
+        _coordinator(),
+        "Adding those numbers up.",
+        "Open Calculator and add 123 and 456. Tell me the result.",
+        [],
+    )
+    assert _coordinator_acknowledges_without_action(
+        _coordinator(),
+        "Calculator's working out 84 ÷ 7 now.",
+        "Use Calculator to work out 84 divided by 7 and tell me what it displays.",
+        [],
+    )
+    assert _coordinator_acknowledges_without_action(
+        _coordinator(),
+        "Xbox is loading in the private browser with the cookie banner rejected.",
+        "Open https://www.xbox.com/en-CA/ in Machina's private browser, reject the cookie banner, and tell me the page title.",
+        [],
+    )
+    assert _coordinator_acknowledges_without_action(
+        _coordinator(),
+        "Wikipedia's Canada page is loading in the private browser.",
+        "Open https://en.wikipedia.org/wiki/Canada in Machina's private browser and tell me what the page is about in one sentence.",
+        [],
+    )
 
 
 def test_coordinator_acknowledgement_guard_allows_real_delegation() -> None:
@@ -94,6 +142,36 @@ def test_coordinator_acknowledgement_guard_skips_internal_and_questions() -> Non
         _coordinator(),
         "No worker is running.",
         "open Discord",
+        [],
+    )
+    assert _coordinator_acknowledges_without_action(
+        _coordinator(),
+        "Calculator is showing 17 × 23 = 391.",
+        "open Calculator",
+        [],
+    )
+    assert _coordinator_acknowledges_without_action(
+        _coordinator(),
+        'Activity Monitor\'s window title is "Activity Monitor".',
+        "Launch Activity Monitor and tell me its window title.",
+        [],
+    )
+    assert not _coordinator_acknowledges_without_action(
+        _coordinator(),
+        "A SQL query walks into a bar and orders a join.",
+        "Tell me a joke.",
+        [],
+    )
+    assert not _coordinator_acknowledges_without_action(
+        _coordinator(),
+        "The market shows growth across cloud providers.",
+        "Tell me about the browser market.",
+        [],
+    )
+    assert not _coordinator_acknowledges_without_action(
+        _coordinator(),
+        "I can't open Discord because it isn't installed.",
+        "Open Discord and tell me Bloofi's latest message.",
         [],
     )
 

@@ -23,7 +23,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
-MAX_BATCH_STEPS = 8
+MAX_BATCH_STEPS = 16
 MAX_TYPE_CHARS = 500
 MAX_KEY_CHARS = 64
 MAX_LABEL_CHARS = 160
@@ -185,6 +185,7 @@ def validate_batch(steps: Any, *, app: str = "") -> list[dict[str, Any]]:
             "app",
             "ref",
             "text",
+            "label",
             "key",
             "url",
             "site",
@@ -221,7 +222,11 @@ def validate_batch(steps: Any, *, app: str = "") -> list[dict[str, Any]]:
             if ref != "$last":
                 have_ref = True
         if action == "locate":
-            name = _text(raw, "text", MAX_LABEL_CHARS) or _text(raw, "name", MAX_LABEL_CHARS)
+            name = (
+                _text(raw, "text", MAX_LABEL_CHARS)
+                or _text(raw, "label", MAX_LABEL_CHARS)
+                or _text(raw, "name", MAX_LABEL_CHARS)
+            )
             if not name:
                 raise ComputerGuardError(f"step {index} (locate) requires a control label")
             step["text"] = name

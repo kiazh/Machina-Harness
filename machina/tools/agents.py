@@ -26,6 +26,29 @@ _background_delegations: set[asyncio.Task] = set()
 # Child ids selected for reuse before their DB claim is acquired.
 _reserved_children: set[uuid.UUID] = set()
 
+# Live desktop/browser work is stateful and time-sensitive. Reusing an older
+# worker chat for a new desktop request lets it answer from its previous
+# transcript instead of touching the current screen. Give each desktop
+# assignment a fresh worker context; explicit resume_session_id still works.
+_DESKTOP_ASSIGNMENT_HINTS = (
+    "computer tool",
+    "computer action",
+    "operator's mac",
+    "operator’s mac",
+    "private browser",
+    "accessibility tree",
+    "on-screen",
+    "osascript",
+    "list_windows",
+    "list-windows",
+)
+
+
+def _is_desktop_assignment(task: str) -> bool:
+    text = str(task or "").casefold()
+    return any(hint in text for hint in _DESKTOP_ASSIGNMENT_HINTS)
+
+
 # Inline delegation is a bounded convenience, not an unbounded fork. Callers
 # poll ``delegate_status`` for children that outlive this window. Keeping the
 # ceiling in the tool contract also makes the broker digest truthful when the
@@ -291,7 +314,11 @@ async def delegate(
     from_agent = "delegate-tool"
     if parent_session_id is not None:
         from_agent, parent_session_id = await active_agent_scope()
-    if resume_session_id is None and parent_session_id is not None:
+    if (
+        resume_session_id is None
+        and parent_session_id is not None
+        and not _is_desktop_assignment(task)
+    ):
         try:
             from machina.core.orchestrator import orchestrator as _orchestrator
 

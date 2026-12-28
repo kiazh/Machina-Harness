@@ -35,9 +35,10 @@ def test_batch_validation_is_atomic_and_bounded():
     assert steps[2]["risk"] == "input"
     assert steps[2]["app"] == "Finder"
 
+    assert len(validate_batch([{"action": "wait", "waitMs": 1}] * 16)) == 16
     for invalid in (
         [],
-        [{"action": "observe"}] * 9,
+        [{"action": "observe"}] * 17,
         [{"action": "click"}],
         [{"action": "type", "ref": "@s1:e1"}],
         [{"action": "type", "ref": "@s1:e1", "text": "x" * 501}],

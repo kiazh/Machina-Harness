@@ -1,5 +1,11 @@
 # Release notes
 
+## 2.10.26 - 2026-12-27
+
+- **On-screen prompt handling:** `computer action="prompt"` lists or clicks native dialogs/alerts/sheets by named choice and verifies whether the prompt was dismissed. Private-browser `browser command="prompt"` accepts `reject`/`accept`/`close` or a label, matches only real consent controls (not news headlines), returns `clicked`/`matched`/`dismissed`, and uses a 12 s element timeout instead of waiting 90 s on a bad selector.
+- **Faster, cleaner delegation:** provider rate-limit default raised from 10 to 120 calls/min so steps are no longer paced ~6 s apart after the first few calls; desktop assignments get fresh worker context (no cross-task transcript reuse); coordinator guards catch progress-promise phrasing and live-state claims from memory; `computer run` batches accept up to 16 steps, `read` shows selected controls and caps huge table cells, `get text` without a selector returns body text, and `launch`/`focus` accept bundle/app aliases.
+- **Black-box real-world benchmark:** added `maki/bench/blackbox.py` (54 natural-language tasks across Calculator, native dialogs, Settings, Finder, Discord, public web pages, cookie banners and real app launches) with external-evidence oracles and timestamped reports under `~/.machina/maki-bench/`. Full run: **54/54 passed (100%)**, **49/54 clean first try**, median **19.1 s**.
+
 ## 2.10.25 - 2026-12-27
 
 - First-try native app control: `read` now returns a compact visible-text view (messages, headings, text fields, newest/last lines + composer survive the cap) instead of a huge full-control dump that triggered artifact paging; terminal `press`/`type` skip window focus when MakiInput reports the app already frontmost; `scroll` has natural `direction`/`amount` parameters again; later steps in a `computer run` batch can omit `ref` to reuse `$last` automatically.

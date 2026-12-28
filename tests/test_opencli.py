@@ -81,6 +81,31 @@ def fake_opencli(tmp_path, monkeypatch) -> dict[str, Path]:
     return {"bin": bin_dir, "log": log, "pid": tmp_path / "pid"}
 
 
+def test_browser_get_text_without_selector_reads_page_body() -> None:
+    plan = opencli_module.plan_opencli(
+        site="browser", command="get", args=["text"], session="study"
+    )
+    assert plan.argv == ("browser", "get", "text", "--session", "study")
+    html = opencli_module.plan_opencli(
+        site="browser", command="get", args=["html"], session="study"
+    )
+    assert html.argv[:4] == ("browser", "get", "html", "--max")
+
+
+def test_browser_prompt_is_allowlisted_for_private_browser() -> None:
+    plan = opencli_module.plan_opencli(
+        site="browser", command="prompt", args=["reject"], session="study"
+    )
+    assert plan.risk == "control"
+    assert plan.argv == ("browser", "prompt", "reject", "--session", "study")
+    listing = opencli_module.plan_opencli(site="browser", command="prompt", session="study")
+    assert listing.argv == ("browser", "prompt", "--session", "study")
+    with pytest.raises(ToolError, match="takes 0-1"):
+        opencli_module.plan_opencli(
+            site="browser", command="prompt", args=["accept", "extra"], session="study"
+        )
+
+
 @pytest.mark.asyncio
 async def test_allowlisted_browser_command_returns_json_and_session(fake_opencli) -> None:
     payload = json.loads(await opencli("browser", "state", session="research"))

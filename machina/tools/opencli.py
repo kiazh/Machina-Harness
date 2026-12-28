@@ -77,6 +77,7 @@ _BROWSER_COMMANDS: dict[str, tuple[str, int, int]] = {
     "open": ("read", 1, 1),
     "state": ("read", 0, 0),
     "click": ("send", 1, 1),
+    "prompt": ("control", 0, 1),
     "type": ("control", 2, 2),
     "fill": ("control", 2, 2),
     "get": ("read", 1, 2),
@@ -465,7 +466,9 @@ def _browser_argv(
         if field == "html":
             scope = ("--selector", args[1]) if len(args) == 2 else ()
             return ("browser", "get", "html", *scope, "--max", "20000", "--session", session), ()
-        if field in {"text", "value", "attributes"} and len(args) < 2:
+        if field == "text" and len(args) == 1:
+            return ("browser", "get", "text", "--session", session), ()
+        if field in {"value", "attributes"} and len(args) < 2:
             raise ToolError(f"OpenCLI browser get {field} requires a target ref or CSS selector")
         return ("browser", "get", *args, "--session", session), ()
     if command == "wait":

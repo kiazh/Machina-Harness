@@ -136,6 +136,54 @@ app, make it show 12 times 12, read the display to confirm, and tell me the
 result” completed with the verified reply “Calculator's open and reads
 12 × 12 = 144.” on 2026-12-27.
 
+## Black-box real-world resident benchmark
+
+`maki/bench/blackbox.py` exercises the complete user-facing path: plain
+language prompt → resident coordinator → worker → `computer` tool → real app or
+private browser. Prompts contain no selectors, refs, coordinates, or control
+locations; the runtime discovers everything against live state. The catalog
+covers Calculator arithmetic, native macOS dialogs and permission prompts,
+System Settings appearance reading, Finder navigation and counting, Discord
+message reading, real public web pages in the private browser, cookie/consent
+banner accept/reject prompts, and opening real installed apps.
+
+```bash
+# List tasks without running them
+.venv/bin/python -m maki.bench.blackbox --list
+
+# Start a fresh private-browser profile for cookie fixtures
+rm -rf /tmp/maki-bench-profile
+MACHINA_PRIVATE_BROWSER_PROFILE=/tmp/maki-bench-profile \
+  ~/.machina/package-install/2.10.22/.venv/bin/machina service restart
+
+# Run the full suite (back up + clear resident chat once, then keep it intact)
+.venv/bin/python -m maki.bench.blackbox \
+  --private-profile /tmp/maki-bench-profile --out-dir ~/.machina/maki-bench
+
+# Quick subset (two tasks per category)
+.venv/bin/python -m maki.bench.blackbox \
+  --categories calculator,dialog,browser_read,cookie --max-per-category 2 --keep-chat
+```
+
+Pass/fail comes from external evidence (Calculator display, osascript dialog
+return value, Finder window status text, visible app windows, page-title facts,
+or browser prompt receipts plus cookie-store deltas), never from trusting the
+assistant's prose alone. Each task record logs end-to-end latency, whether a
+worker was delegated, worker tool-call/error counts, the final reply, and
+evidence. Reports are written as timestamped JSON and Markdown under
+`~/.machina/maki-bench/`, with `latest.json` pointing at the newest run.
+
+Notes:
+
+- Run with the screen unlocked and `caffeinate -d -i -u` active; locked screens
+  hide native dialog accessibility.
+- Native dialog fixtures are real `osascript display dialog` prompts started by
+  the runner; they clean up if a task times out.
+- Desktop workers use fresh context per task (no cross-task worker reuse), so a
+  worker cannot answer from an earlier transcript.
+- Browser tasks use Machina's private browser only; no normal Chrome profile or
+  cookies are touched.
+
 ## Requirements (macOS)
 
 - Google Chrome installed (`channel="chrome"`), visible desktop session

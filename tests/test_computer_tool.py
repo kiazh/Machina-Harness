@@ -352,9 +352,12 @@ else:
 
     assert await computer("launch", app="Calculator", headed=False) == "launched"
     assert await computer("launch", app="Calculator") == "launched"
+    assert await computer("launch", bundle="com.apple.calculator", headed=False) == "launched"
+    assert await computer("focus", app="Calculator") == "focused"
     assert await computer("type", ref="@s1:e1", text="hello", headed=True) == "typed"
     assert await computer("set_value", ref="@s1:e2", text="value") == "value set"
     assert await computer("focus", ref="@s1:e3") == "focused"
+    assert await computer("click", ref="s1:e6") == "clicked"
     assert await computer("select", ref="@s1:e5", text="Arial", headed=True) == "selected"
     assert await computer("check", ref="@s1:e7") == "checked"
     assert await computer("uncheck", ref="@s1:e8") == "unchecked"
@@ -369,9 +372,12 @@ else:
     by_cmd: dict[str, list[dict]] = {}
     for call in calls:
         by_cmd.setdefault(call["cmd"], []).append(call)
-    first_launch, second_launch = by_cmd["launch"]
+    first_launch, second_launch, bundle_launch = by_cmd["launch"]
     assert "--activate" not in first_launch["argv"] and "--headed" not in first_launch["argv"]
     assert "--activate" in second_launch["argv"] and "--headed" in second_launch["argv"]
+    assert bundle_launch["argv"][:2] == ["launch", "com.apple.calculator"]
+    assert ["focus-window", "--app", "Calculator", "--headed"] == by_cmd["focus-window"][0]["argv"]
+    assert by_cmd["click"][0]["argv"][1] == "@s1:e6"
     typed = by_cmd["type"][0]
     assert typed["stdin"] == "hello" and "--headed" in typed["argv"]
     assert by_cmd["set-value"][0]["stdin"] == "value"
@@ -407,6 +413,15 @@ def test_snapshot_summary_text_only_filters_controls_and_keeps_tail():
             "ref_id": "@s1:e999",
             "available_actions": ["SetValue", "SetFocus"],
         },
+        {"role": "button", "name": "Dark", "ref_id": "@s1:e1002", "states": ["selected"]},
+        {"role": "button", "name": "Auto", "ref_id": "@s1:e1004"},
+        {
+            "role": "radiobutton",
+            "name": "Show scroll bars",
+            "value": "1",
+            "ref_id": "@s1:e1003",
+            "states": ["checked", "selected"],
+        },
     ]
     payload = {
         "ok": True,
@@ -426,7 +441,39 @@ def test_snapshot_summary_text_only_filters_controls_and_keeps_tail():
     assert "lines omitted" in text_only
     assert "hi from bloofi" in text_only  # newest messages survive the cap
     assert "@s1:e999 | textfield | Message @Bloofi" in text_only  # composer survives too
+    assert "@s1:e1002 | button | Dark | states=selected" in text_only
+    assert (
+        "@s1:e1003 | radiobutton | Show scroll bars | value=1 | states=checked,selected"
+        in text_only
+    )
+    assert "@s1:e1004 | button | Auto" not in text_only
     assert len(text_only) <= 24_000
+
+
+def test_snapshot_text_only_caps_huge_table_cells():
+    payload = {
+        "ok": True,
+        "data": {
+            "app": "Activity Monitor",
+            "snapshot_id": "s1",
+            "complete": False,
+            "tree": {
+                "role": "window",
+                "name": "Activity Monitor",
+                "children": [
+                    {"role": "cell", "name": f"process {index}", "ref_id": f"@s1:e{index}"}
+                    for index in range(120)
+                ]
+                + [{"role": "statictext", "name": "CPU tab active"}],
+            },
+        },
+    }
+    text_only = _snapshot_text(payload, text_only=True)
+    assert "process 0" in text_only
+    assert "process 59" in text_only
+    assert "process 60" not in text_only
+    assert "(60 cell lines omitted)" in text_only
+    assert "CPU tab active" in text_only
 
 
 @pytest.mark.asyncio

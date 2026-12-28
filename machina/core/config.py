@@ -272,7 +272,7 @@ DEFAULTS: dict[str, Any] = {
     # reasoning.effort (OpenRouter), a thinking budget (Anthropic) or the
     # think flag (Ollama); ignored where unsupported.
     "reasoning_effort": "",
-    "rate_limit_calls_per_minute": 10,
+    "rate_limit_calls_per_minute": 120,
     # Zero disables a budget. Limits include requests that fail after reaching
     # the provider; unknown token usage retains its pre-call reservation.
     "usage_session_token_limit": 0,
@@ -1179,7 +1179,7 @@ class Config:
     single_model_auto_parallel: bool = False
     browser_verification: str = "auto"
     reasoning_effort: str = ""
-    rate_limit_calls_per_minute: int = 10
+    rate_limit_calls_per_minute: int = 120
     usage_session_token_limit: int = 0
     usage_session_request_limit: int = 0
     usage_agent_token_limit: int = 0
