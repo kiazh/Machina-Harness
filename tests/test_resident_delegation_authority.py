@@ -38,6 +38,30 @@ async def test_auto_safe_dispatch_is_bound_to_makis_active_profile_and_turn(monk
         runtime.turn_reply.reset(token)
 
 
+@pytest.mark.asyncio
+async def test_auto_safe_worker_allows_only_owned_child_sessions(monkeypatch):
+    from machina.resident import runtime, store
+
+    owner, child = str(uuid.uuid4()), str(uuid.uuid4())
+    profile = {"session_id": owner, "autonomy_mode": "auto-safe", "paused": False}
+
+    async def get_profile():
+        return profile
+
+    async def is_owned_worker(session_id: str, worker_id: str) -> bool:
+        return session_id == owner and worker_id == child
+
+    monkeypatch.setattr(store, "get_profile", get_profile)
+    monkeypatch.setattr(store, "is_owned_worker", is_owned_worker)
+    assert await runtime.allows_auto_safe_worker(child)
+    assert not await runtime.allows_auto_safe_worker(owner)
+    assert not await runtime.allows_auto_safe_worker(str(uuid.uuid4()))
+    profile["paused"] = True
+    assert not await runtime.allows_auto_safe_worker(child)
+    profile.update(paused=False, autonomy_mode="ask")
+    assert not await runtime.allows_auto_safe_worker(child)
+
+
 @pytest.mark.parametrize(
     ("coordinator", "tool", "ambient", "expected"),
     [

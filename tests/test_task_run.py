@@ -1361,5 +1361,9 @@ def test_task_run_limits_context_bounds_delegated_turns_only() -> None:
         bounded = TaskRunPolicy(CHAT)
         assert bounded.max_turns == 24
         assert bounded.max_tool_calls == 32
+        assert bounded.stop_reason(turns=24, tool_calls=0) is not None
+        assert bounded.stop_reason(turns=0, tool_calls=32) is not None
+        assert bounded.stop_reason(turns=23, tool_calls=31) is None
     after = TaskRunPolicy(CHAT)
     assert after.max_turns == 500
+    assert after.stop_reason(turns=1000, tool_calls=1000) is None

@@ -703,6 +703,9 @@ class TaskRunPolicy:
             )
         else:
             self.max_tool_calls = max(0, max_tool_calls)
+        # Explicit context-managed overrides (task_run_limits) are the only
+        # hard bounds: ordinary turns still never self-terminate on counts.
+        self._bounded_override = override_turns is not None or override_tools is not None
         # Soft reflection checkpoint (default 60): nudge once, never stop.
         self.checkpoint_turns = variant_values.get(
             "checkpoint_turns", configured_checkpoint_turns()
@@ -1089,15 +1092,22 @@ class TaskRunPolicy:
         turns: int | None = None,
         tool_calls: int | None = None,
     ) -> str | None:
-        """Always ``None``: the task run never self-terminates.
+        """Enforce only explicit ``task_run_limits`` overrides.
 
-        By design there is no turn/tool cap and no loop *stop*. Progress runs
-        free. Unproductive patterns (repeated failures/actions, recall or
-        exploration loops, churn) are surfaced as reflection nudges through
-        :meth:`take_nudge` that ask the agent what is going on and prompt a
-        change of approach — they never cut the turn off. The only hard bound
-        left is the transport-level turn timeout and the user's own interrupt.
+        Ordinary turns never self-terminate on counts: there is no default
+        turn/tool cap and unproductive patterns are reflection nudges. A
+        delegated worker explicitly wrapped in ``task_run_limits`` (live
+        desktop assignments) is bounded however, so a runaway GUI loop cannot
+        spin forever after the caller's timeout.
         """
+        if not self._bounded_override:
+            return None
+        used_turns = self.turns if turns is None else turns
+        used_tools = self.tool_calls if tool_calls is None else tool_calls
+        if self.max_turns > 0 and used_turns >= self.max_turns:
+            return TASK_RUN_TURN_LIMIT_TEXT
+        if self.max_tool_calls > 0 and used_tools >= self.max_tool_calls:
+            return TASK_RUN_TOOL_LIMIT_TEXT
         return None
 
     def final_deliverable_check(self) -> str | None:

@@ -374,6 +374,18 @@ class _Manager:
 _manager = _Manager()
 
 
+async def close_worker_pages(worker_id: str) -> int:
+    """Close private-browser tabs opened under a worker's default session name."""
+    prefix = f"maki-{worker_id}"
+    async with _manager.lock:
+        names = [
+            name for name in list(_manager.pages) if name == prefix or name.startswith(f"{prefix}-")
+        ]
+        for name in names:
+            await _manager._close_locked(name)
+    return len(names)
+
+
 async def close() -> None:
     await _manager.close()
 
@@ -381,11 +393,18 @@ async def close() -> None:
 async def _open(page: Any, url: str, timeout_ms: int) -> str:
     validate_public_url(url)
     await page.goto(url, wait_until="domcontentloaded", timeout=timeout_ms)
-    await page.wait_for_timeout(350)
+    await page.wait_for_timeout(250)
     try:
         text = await page.inner_text("body")
     except Exception:
         text = ""
+    prompt_candidates: list[str] = []
+    try:
+        prompt_scan = await page.evaluate(_PROMPT_JS, "")
+        if isinstance(prompt_scan, dict):
+            prompt_candidates = [str(name) for name in (prompt_scan.get("candidates") or [])][:25]
+    except Exception:
+        prompt_candidates = []
     return _json(
         {
             "ok": True,
@@ -393,6 +412,7 @@ async def _open(page: Any, url: str, timeout_ms: int) -> str:
             "url": page.url,
             "title": await page.title(),
             "text": _safe(text, _MAX_TEXT),
+            "prompt_candidates": prompt_candidates,
         }
     )
 
@@ -409,7 +429,7 @@ async def _state(page: Any) -> str:
     return _json(data)
 
 
-_ELEMENT_TIMEOUT_MS = 12_000
+_ELEMENT_TIMEOUT_MS = 3_000
 
 
 async def _get(page: Any, args: list[str], timeout_ms: int) -> str:
@@ -565,6 +585,11 @@ async def run(
                     "browser prompt takes at most one choice (accept, reject, close, or a label)"
                 )
             data = await page.evaluate(_PROMPT_JS, values[0] if values else "")
+            if (not isinstance(data, dict) or not data.get("matched")) and values:
+                # Consent scripts sometimes inject their banner just after load;
+                # one short rescan catches late banners without slowing matches.
+                await page.wait_for_timeout(350)
+                data = await page.evaluate(_PROMPT_JS, values[0])
             if not isinstance(data, dict) or not data.get("matched"):
                 return _json(
                     {
@@ -619,4 +644,4 @@ async def run(
         raise PrivateBrowserError(f"Private browser {command} failed: {detail}") from None
 
 
-__all__ = ["PrivateBrowserError", "close", "run"]
+__all__ = ["PrivateBrowserError", "close", "close_worker_pages", "run"]

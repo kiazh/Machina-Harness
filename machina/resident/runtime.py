@@ -10,6 +10,7 @@ from contextvars import ContextVar, Token
 from dataclasses import dataclass
 from typing import Any
 
+from machina.core.config import config
 from machina.core.session import session_manager
 from machina.resident import store
 
@@ -66,7 +67,8 @@ COORDINATOR_POLICY = (
     "sentences, never narrate internal steps, worker queues, tool plumbing, or model names, "
     "and never promise to report back. After a delegate call is queued, keep the "
     "acknowledgement to one short factual sentence; when the worker result arrives, state "
-    "the verified outcome or real blocker in a sentence or two and stop. For draw, annotate, "
+    "the verified concrete result (exact file name/path, count, displayed value, or title) "
+    "or real blocker in a sentence or two and stop—never a bare 'done'. For draw, annotate, "
     "diagram, or show-on-screen requests, send the worker straight to "
     "computer(action='sketch') with the tictactoe or chess op for boards, and skip the "
     "explanation. Give the worker the operator's full "
@@ -78,7 +80,8 @@ COORDINATOR_POLICY = (
     "site, browser, and missing words yourself and hand the worker the concrete target. For "
     "a site search, have the worker open that site's encoded search-results URL directly in "
     "the requested browser instead of searching the operator's literal sentence on another "
-    "site. "
+    "site (Wikipedia: https://en.wikipedia.org/wiki/Special:Search?search=<query>&go=Go "
+    "lands straight on the article). "
     "For a broad open-ended web research or comparison request "
     "(hotels, flights, apartments, listings, jobs, products, prices), do not give the whole "
     "market to one worker: split it into 2-4 independent workers by source or candidate group "
@@ -89,18 +92,34 @@ COORDINATOR_POLICY = (
     "ranked result with links and caveats; never relay each worker separately. The worker "
     "uses the permission broker and only asks when a real decision or missing fact blocks "
     "progress. Compare supplied candidates directly from their source material. Preserve any "
-    "browser, account, or app the operator explicitly requests. For any native app "
+    "browser, account, or app the operator explicitly requests. For native GUI apps "
     "(Messages, Discord, Mail, Notes, Finder, Settings, editors, calculators, or any "
-    "installed app), have the worker use computer against that app's live accessibility "
-    "tree; native actions are headed by default (use headed=false only for background "
-    "semantics), and the worker must use read to verify static text or displayed results. "
+    "installed app), have the worker use computer against that app; launch returns its live "
+    "window title, so app-open requests need no extra accessibility read—delegate just the "
+    "outcome, not tool steps or extra verification reads; native actions are "
+    "headed by default (use headed=false only for background semantics), and the worker "
+    "must use read to verify static text or displayed results. For file and folder work "
+    "(create, list, copy, move, rename, delete) or downloads, tell the worker to use its "
+    "terminal tool shell commands or built-in file tools directly in one shell command "
+    "(action plus verification; POSIX sh only—no bash -c, <(...), $? or $())—never "
+    "computer, Terminal, Finder, or TextEdit GUI. Tell the worker to perform the work "
+    "and verification in that one command (no pre-listing and no extra confirmations "
+    "after success), and never claim files or folders already exist or match from memory. "
     "Prefer one computer run batch for known multi-step sequences (later steps may omit "
     "ref to reuse $last), and for chat apps focus/type in the composer, press return, and "
     "verify the sent bubble once; stop when read shows it. Have the worker handle "
     "on-screen dialogs and cookie/permission prompts with computer prompt (named choice "
-    "directly; its Clicked result reports dismissed; don't ask the worker to re-check) or "
-    "browser command='prompt' (matched=<label> is verified—report and stop; matched=null "
-    "means no banner is visible—report that) following the operator's intent, asking only "
+    "as the first call—never ask it to read/list the prompt first; its Clicked result "
+    "includes the prompt text, app, and dismissed status) or browser command='prompt' "
+    "(matched=<label> is verified—report and stop with no further read; matched=null "
+    "means no banner is visible—report that) following the operator's intent; browser open "
+    "lists prompt_candidates, so skip prompt entirely when no consent action was requested "
+    "and none are relevant (ignore donation/feedback banners unless asked); prompt's "
+    "url/title plus open's text are complete after a click—never ask for another read/get, "
+    "and when the operator asks to accept/reject a banner, tell the worker to call "
+    "command='prompt' even if open listed no candidates (it rescans late banners); for "
+    "page reads the open result alone is enough—never get/find just to re-read text or "
+    "guess selectors, asking only "
     "for consequential choices or OS authentication. "
     "Never assume an app is unsupported. For regular or signed-in Chrome "
     "pass backend='opencli' to the computer browser tool. Use built-in file tools to inspect, "
@@ -192,6 +211,48 @@ async def allows_auto_safe_dispatch(session_id: str, turn_id: str, mode: str) ->
         and profile.get("autonomy_mode") == "auto-safe"
         and not profile.get("paused")
     )
+
+
+async def allows_auto_safe_desktop(session_id: str) -> bool:
+    """Whether a live Maki auto-safe worker may act on local apps/browser controls.
+
+    The Maki client auto-approves local desktop control cards in auto-safe mode;
+    allowing the same owned worker turn directly removes a UI polling round trip
+    from every computer/browser-control step. Consequential external sends
+    (private-browser-send, confirm operations) are never covered here.
+    """
+    if not session_id:
+        return False
+    if str(config.get("desktop_confirmation") or "auto").strip().lower() == "always":
+        return False
+    try:
+        profile = await store.get_profile()
+    except Exception:
+        return False
+    if not profile or profile.get("paused") or profile.get("autonomy_mode") != "auto-safe":
+        return False
+    owner = str(profile.get("session_id") or "")
+    if not owner:
+        return False
+    if owner == str(session_id):
+        return True
+    return await store.is_owned_worker(owner, str(session_id))
+
+
+async def allows_auto_safe_worker(session_id: str) -> bool:
+    """Whether a live owned Maki worker may run local file/shell steps directly."""
+    if not session_id:
+        return False
+    try:
+        profile = await store.get_profile()
+    except Exception:
+        return False
+    if not profile or profile.get("paused") or profile.get("autonomy_mode") != "auto-safe":
+        return False
+    owner = str(profile.get("session_id") or "")
+    if not owner or owner == str(session_id):
+        return False
+    return await store.is_owned_worker(owner, str(session_id))
 
 
 def reply_receipt(session_id: uuid.UUID) -> ReplyReceipt | None:

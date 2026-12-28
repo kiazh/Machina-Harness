@@ -1113,7 +1113,7 @@ def catalog() -> list[Task]:
             category="discord",
             prompt="Open Discord and tell me Bloofi's latest message.",
             kind="discord",
-            params={"expected": ["hi claude"]},
+            params={"expected": ["carr?"]},
             timeout=80.0,
         )
     )

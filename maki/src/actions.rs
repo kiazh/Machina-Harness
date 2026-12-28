@@ -90,13 +90,22 @@ fn open_permissions() {
         } else {
             "Privacy_Accessibility"
         };
-        let _ = Command::new("/usr/bin/open")
+        if let Ok(mut child) = Command::new("/usr/bin/open")
             .arg(format!(
                 "x-apple.systempreferences:com.apple.preference.security?{pane}"
             ))
-            .spawn();
+            .spawn()
+        {
+            std::thread::spawn(move || {
+                let _ = child.wait();
+            });
+        }
     } else if cfg!(target_os = "windows") {
-        let _ = Command::new("cmd").args(["/C", "start", "ms-settings:privacy"]).spawn();
+        if let Ok(mut child) = Command::new("cmd").args(["/C", "start", "ms-settings:privacy"]).spawn() {
+            std::thread::spawn(move || {
+                let _ = child.wait();
+            });
+        }
     }
 }
 

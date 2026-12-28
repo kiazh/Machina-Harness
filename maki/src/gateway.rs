@@ -272,7 +272,15 @@ impl Gateway {
             use std::os::windows::process::CommandExt;
             command.creation_flags(0x08000000);
         }
-        command.spawn().is_ok()
+        match command.spawn() {
+            Ok(mut child) => {
+                std::thread::spawn(move || {
+                    let _ = child.wait();
+                });
+                true
+            }
+            Err(_) => false,
+        }
     }
 }
 

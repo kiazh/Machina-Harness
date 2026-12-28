@@ -579,12 +579,19 @@ pub fn notify(_app: &AppHandle, title: &str, body: &str) {
     #[cfg(target_os = "macos")]
     {
         let script = format!("display notification \"{clean_body}\" with title \"{clean_title}\"");
-        let _ = Command::new("/usr/bin/osascript")
+        if let Ok(mut child) = Command::new("/usr/bin/osascript")
             .args(["-e", &script])
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
-            .spawn();
+            .spawn()
+        {
+            // Reap the helper: an unwaited notification child becomes a zombie
+            // and hundreds of notifications exhaust the user's process table.
+            std::thread::spawn(move || {
+                let _ = child.wait();
+            });
+        }
     }
     #[cfg(target_os = "windows")]
     {

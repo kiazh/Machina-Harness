@@ -77,7 +77,8 @@ _COORDINATOR_APP_CONTEXT = re.compile(
 _COORDINATOR_LIVE_STATE_CLAIM = re.compile(
     r"\b(?:window title|page title|title is|window is|is open|already open|now open|"
     r"show(?:s|ing)?|display(?:s|ing)?|clicked|rejected|accepted|declined|allowed|"
-    r"dismissed|frontmost|on screen)\b",
+    r"dismissed|frontmost|on screen|already there|already exists?|already present|"
+    r"already set up|still there|contains exactly|is deleted|was deleted)\b",
     re.IGNORECASE,
 )
 _COORDINATOR_BLOCKER_REPLY = re.compile(

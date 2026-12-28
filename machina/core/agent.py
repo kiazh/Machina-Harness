@@ -164,6 +164,7 @@ class BaseReActAgent:
         self.tool_results = ToolResultRecorder(self)
         self.turn_phases = TurnPhases(self)
         self.delegated = delegated
+        self.resident_worker = resident_worker
         self.dynamic_tools = dynamic_tools
         self.system_prompt = _system_prompt_for(
             system_prompt, delegated=delegated, resident_worker=resident_worker

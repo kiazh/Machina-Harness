@@ -1308,7 +1308,7 @@
     const shellState = initialShell === 'sheet' ? 'panel' : initialShell;
     const sample = {
       platform: 'darwin',
-      version: '2.10.27',
+      version: '2.10.28',
       gatewayOrigin: 'http://127.0.0.1:8000',
       connection: 'live',
       connectionDetail: '',

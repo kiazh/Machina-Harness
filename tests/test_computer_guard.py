@@ -177,6 +177,92 @@ def test_locate_control_requires_unique_match_with_optional_role():
     missing = locate_control(_payload(), "Delete")
     assert not missing["unique"] and missing["count"] == 0
     assert locate_control(_payload(), "Name", role="button")["count"] == 0
+    assert locate_control(_payload(), "Name", role="text field")["match"]["ref"] == "@s9:e3"
+    search_payload = {
+        "data": {
+            "snapshot_id": "s2",
+            "tree": {
+                "role": "window",
+                "children": [{"role": "textfield", "name": "Apple Maps", "ref_id": "@s2:e1"}],
+            },
+        }
+    }
+    found = locate_control(search_payload, "Search", role="searchField")
+    assert found["unique"] and found["match"]["ref"] == "@s2:e1"
+    suggestions = {
+        "data": {
+            "snapshot_id": "s3",
+            "tree": {
+                "role": "window",
+                "children": [
+                    {
+                        "role": "button",
+                        "name": "Toronto Pearson International Airport, Canada",
+                        "ref_id": "@s3:e1",
+                    },
+                    {"role": "button", "name": "Toronto, ON Canada", "ref_id": "@s3:e2"},
+                    {"role": "button", "name": "Toronto, OH United States", "ref_id": "@s3:e3"},
+                ],
+            },
+        }
+    }
+    picked = locate_control(suggestions, "Toronto")
+    assert picked["unique"] and picked["match"]["ref"] == "@s3:e2"
+
+
+def test_validate_batch_accepts_common_model_spellings_and_app_context() -> None:
+    plan = validate_batch(
+        [
+            {"action": "launch"},
+            {"action": "waitMs", "text": "800"},
+            {"action": "type", "text": "17*23"},
+            {"action": "read", "text_only": True},
+        ],
+        app="Calculator",
+    )
+    assert [step["action"] for step in plan] == ["launch", "wait", "type", "read"]
+    assert plan[0]["app"] == "Calculator"
+    assert plan[1]["waitMs"] == 800
+    assert plan[2]["app"] == "Calculator" and "ref" not in plan[2]
+    assert plan[3]["text_only"] is True
+    aliased = validate_batch(
+        [
+            {"action": "set_value", "ref": "@s1:e1", "value": "Toronto"},
+            {"action": "wait", "ms": 900},
+        ]
+    )
+    assert aliased[0]["text"] == "Toronto" and aliased[1]["waitMs"] == 900
+
+    settings = validate_batch(
+        [
+            {"action": "launch", "bundle": "com.apple.systempreferences"},
+            {"action": "wait", "ms": 1200},
+            {"action": "locate", "text": "Appearance", "role": "cell"},
+            {"action": "click"},
+            {"action": "read"},
+        ]
+    )
+    assert settings[0]["bundle"] == "com.apple.systempreferences"
+    assert settings[1]["waitMs"] == 1200
+    assert settings[2]["role"] == "cell"
+    assert settings[3]["ref"] == "$last"
+    both = validate_batch(
+        [
+            {"action": "launch", "app": "Calculator", "bundle": "com.apple.calculator"},
+            {"action": "type", "text": "1+1"},
+        ]
+    )
+    assert both[0]["app"] == "Calculator" and both[0]["bundle"] == "com.apple.calculator"
+    assert both[1]["app"] == "Calculator" and "ref" not in both[1]
+    keyed = validate_batch(
+        [
+            {"action": "launch", "app": "Calculator", "headed": True},
+            {"action": "press", "key": "Escape"},
+            {"action": "type", "text": "17*23"},
+            {"action": "press", "key": "return"},
+        ]
+    )
+    assert keyed[2]["action"] == "type" and "ref" not in keyed[2]
 
 
 def test_acting_lock_serializes_desktop_control(tmp_path):

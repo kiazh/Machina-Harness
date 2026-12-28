@@ -25,9 +25,11 @@ from pathlib import Path
 from machina.observability.diagnostics import record_failure
 from machina.observability.instrumentation import instrument, instrumented, log_event
 from machina.permissions import store as _store
+from machina.permissions.local_auto import auto_safe_local_request
 from machina.permissions.policy import (
     CONFIRM_OPERATIONS,
     DESKTOP_OPERATIONS,
+    REVIEW_CAPABILITIES,
     ActionRequest,
     Decision,
     decide,
@@ -422,16 +424,53 @@ class PermissionBroker:
             raise ApprovalDenied("grant store unavailable") from None
         decision: Decision = decide(req, grants)
         decision = self._apply_policy(req, decision, policy, policy_resources, rule_decision)
-        if decision.verdict == "pending" and req.tool == req.operation == "delegate":
-            from machina.resident.runtime import allows_auto_safe_dispatch
+        auto_control = False
+        if decision.verdict == "pending" and req.session_id:
+            # The Maki client auto-approves local desktop/browser-control cards
+            # in auto-safe mode. Resolve those owned-worker steps directly so
+            # every click/type/read doesn't wait for a UI poll + resolve RPC.
+            # External sends and forced-review settings still take the card.
+            capabilities = set(req.capabilities or ())
+            auto_control = (req.operation == "tool.computer" and "desktop" in capabilities) or (
+                req.operation == "tool.private_browser"
+                and "private-browser-control" in capabilities
+                and "private-browser-send" not in capabilities
+                and not (capabilities & REVIEW_CAPABILITIES)
+            )
+        auto_local = (
+            decision.verdict == "pending"
+            and bool(req.session_id)
+            and not auto_control
+            and not str(decision.reason or "").startswith("policy requires review")
+            and auto_safe_local_request(req, decision)
+        )
+        dispatch_delegate = (
+            decision.verdict == "pending" and req.tool == req.operation == "delegate"
+        )
+        if auto_control or auto_local or dispatch_delegate:
+            from machina.resident.runtime import (
+                allows_auto_safe_desktop,
+                allows_auto_safe_dispatch,
+                allows_auto_safe_worker,
+            )
 
-            if await allows_auto_safe_dispatch(req.session_id, req.turn_id, req.mode):
-                decision = Decision(
-                    "allowed",
-                    "Maki auto-safe worker dispatch",
-                    req,
-                    sensitive=decision.sensitive,
-                )
+            allowed_reason = ""
+            if auto_control:
+                try:
+                    if await allows_auto_safe_desktop(str(req.session_id)):
+                        allowed_reason = "Maki auto-safe local control"
+                except Exception:
+                    logger.debug("auto-safe desktop authorization check failed", exc_info=True)
+            elif auto_local:
+                try:
+                    if await allows_auto_safe_worker(str(req.session_id)):
+                        allowed_reason = "Maki auto-safe worker local action"
+                except Exception:
+                    logger.debug("auto-safe local worker authorization check failed", exc_info=True)
+            elif await allows_auto_safe_dispatch(req.session_id, req.turn_id, req.mode):
+                allowed_reason = "Maki auto-safe worker dispatch"
+            if allowed_reason:
+                decision = Decision("allowed", allowed_reason, req, sensitive=decision.sensitive)
         log_event(
             "permissions.guard",
             operation=req.operation,

@@ -24,6 +24,32 @@ _PAGE = """<!doctype html>
 """
 
 
+@pytest.mark.asyncio
+async def test_close_worker_pages_only_closes_that_workers_tabs(monkeypatch):
+    import asyncio
+
+    class _FakeManager:
+        def __init__(self) -> None:
+            self.lock = asyncio.Lock()
+            self.pages = {
+                "maki-w1": object(),
+                "maki-w1-extra": object(),
+                "maki-w2": object(),
+                "maki": object(),
+            }
+            self.closed: list[str] = []
+
+        async def _close_locked(self, name: str) -> None:
+            self.pages.pop(name, None)
+            self.closed.append(name)
+
+    fake = _FakeManager()
+    monkeypatch.setattr(private_browser, "_manager", fake)
+    assert await private_browser.close_worker_pages("w1") == 2
+    assert sorted(fake.closed) == ["maki-w1", "maki-w1-extra"]
+    assert set(fake.pages) == {"maki-w2", "maki"}
+
+
 def test_private_browser_prefers_the_bundled_engine_and_honors_an_override(monkeypatch):
     monkeypatch.delenv("MACHINA_BROWSER_CHANNEL", raising=False)
     assert private_browser._channels()[0] is None

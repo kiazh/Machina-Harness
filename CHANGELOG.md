@@ -1,5 +1,13 @@
 # Release notes
 
+## 2.10.28 - 2026-12-28
+
+- **More than 2× faster everyday interactions:** full 63-task black-box suite **63/63 passed (100%)**, 62/63 clean first try, median **8.54 s** vs **17.64 s** in 2.10.27 (**2.07× faster**, 51.6% less time). An earlier clean run on the same changes hit median **8.05 s (2.19×)** with 60/63 clean. Calculator median **2.66×** faster (7.56 s); download **2.32×**; app smoke **1.87×**; browser reads **1.80×**; app interactions **1.81×**; Discord **1.85×**.
+- **Where the time went:** resident coordinator stops after queuing a worker instead of paying a second model round trip; owned auto-safe workers run local desktop/browser-control steps and routine file/shell commands without waiting for the Maki approval-card poll; worker/report turns skip memory/RAG retrieval; app batches, fast typing, launch titles, and prompt handling avoid extra rounds. Calculator uses one Escape + one type/return/read batch.
+- **First-try reliability:** batch computer-use accepts common model spellings (`waitMs`/`ms`/action `waitMs`, `value`, `text_only`, `headed`), inherits app/bundle context, resolves bundle IDs to app names, retries transient snapshots/locates, and handles ambiguous search suggestions; browser open reports `prompt_candidates`, rescans late banners, ignores donation banners, and skips redundant prompt/read calls; dialog prompt results now include prompt title/text/app; file tasks use one POSIX shell command with an allowlisted auto-safe fast path; coordinator replies must state concrete verified results and cannot claim file/live state from memory.
+- **Actually enforce delegated worker caps:** `task_run_limits` (24 turns / 32 tool calls for desktop workers) was inert because `TaskRunPolicy.stop_reason()` always returned `None`; it now enforces only explicit context-managed overrides while ordinary turns still never self-terminate on counts.
+- **Desktop reliability:** fixed Maki.app leaving unwaited `osascript`/`open`/service child processes as zombies (hundreds of notifications exhausted the process table and caused “Resource temporarily unavailable” launch failures). Child processes are now reaped; Maki.app rebuilt and reinstalled. Browser worker tabs auto-close after the task unless the operator asks to leave them open.
+
 ## 2.10.27 - 2026-12-27
 
 - **Everyday workflows:** Maki can now create, move, copy, and delete files from plain-language requests, download real files to Downloads, search a site and look up facts, and run in-app searches (Maps, Weather) — in addition to Calculator, dialogs, Settings, Finder, Discord, web reading, cookie banners and app launches.

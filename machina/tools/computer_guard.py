@@ -171,10 +171,16 @@ def validate_batch(steps: Any, *, app: str = "") -> list[dict[str, Any]]:
         raise ComputerGuardError(f"run requires 1-{MAX_BATCH_STEPS} ordered steps")
     normalized: list[dict[str, Any]] = []
     have_ref = False
+    keyboard_active = False
+    app_context = str(app or "").strip()
     for index, raw in enumerate(steps, start=1):
         if not isinstance(raw, dict):
             raise ComputerGuardError(f"step {index} must be an object")
         action = str(raw.get("action") or "").strip().lower()
+        action = {"waitms": "wait", "wait_ms": "wait", "sleep": "wait"}.get(action, action)
+        if action in {"type", "set_value", "select"} and "text" not in raw and "value" in raw:
+            raw = {**raw, "text": raw["value"]}
+            raw.pop("value")
         if action not in RUN_ACTIONS:
             raise ComputerGuardError(
                 f"step {index} ({action or 'missing action'}) is not allowed; "
@@ -196,6 +202,10 @@ def validate_batch(steps: Any, *, app: str = "") -> list[dict[str, Any]]:
             "name",
             "role",
             "waitMs",
+            "ms",
+            "bundle",
+            "headed",
+            "text_only",
             "timeout",
             "direction",
             "amount",
@@ -207,20 +217,28 @@ def validate_batch(steps: Any, *, app: str = "") -> list[dict[str, Any]]:
             )
         if raw.get("app") is not None:
             step["app"] = _text(raw, "app", 160)
-        elif app:
-            step["app"] = app
+        elif app_context:
+            step["app"] = app_context
         if action in REF_ACTIONS:
             ref = _text(raw, "ref", 160)
             if not ref:
-                if have_ref:
+                if (
+                    action == "type"
+                    and not have_ref
+                    and (raw.get("app") is not None or app_context or keyboard_active)
+                ):
+                    # Keyboard typing into an app (no focused field ref needed).
+                    pass
+                elif have_ref:
                     # Inside one batch, a later action without an explicit ref
                     # naturally targets the last control used/located ($last).
                     ref = "$last"
                 else:
                     raise ComputerGuardError(f"step {index} ({action}) requires a snapshot ref")
-            step["ref"] = ref
-            if ref != "$last":
-                have_ref = True
+            if ref:
+                step["ref"] = ref
+                if ref != "$last":
+                    have_ref = True
         if action == "locate":
             name = (
                 _text(raw, "text", MAX_LABEL_CHARS)
@@ -230,7 +248,14 @@ def validate_batch(steps: Any, *, app: str = "") -> list[dict[str, Any]]:
             if not name:
                 raise ComputerGuardError(f"step {index} (locate) requires a control label")
             step["text"] = name
+            role = _text(raw, "role", 40)
+            if role:
+                step["role"] = role
             have_ref = True
+        if "text_only" in raw:
+            if not isinstance(raw["text_only"], bool):
+                raise ComputerGuardError(f"step {index} text_only must be true or false")
+            step["text_only"] = raw["text_only"]
         if action in {"type", "set_value", "select"}:
             text = str(raw.get("text") or "")
             if action == "type" and (not text or len(text) > MAX_TYPE_CHARS):
@@ -300,16 +325,33 @@ def validate_batch(steps: Any, *, app: str = "") -> list[dict[str, Any]]:
                         )
                     step["backend"] = backend
         if action == "launch":
-            target = _text(raw, "app", 80)
-            if not target or not SAFE_APP.fullmatch(target):
+            explicit_bundle = _text(raw, "bundle", 160)
+            target = _text(raw, "app", 80) or explicit_bundle or str(step.get("app") or "")
+            if not target:
                 raise ComputerGuardError(f"step {index} (launch) requires a simple app name")
-            step["app"] = target
+            bundle_value = explicit_bundle or (
+                target if "." in target and " " not in target and "/" not in target else ""
+            )
+            if bundle_value:
+                if not re.fullmatch(r"[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)+", bundle_value):
+                    raise ComputerGuardError(f"step {index} (launch) requires a valid bundle id")
+                step["bundle"] = bundle_value
+                step["app"] = target or bundle_value
+            elif not SAFE_APP.fullmatch(target):
+                raise ComputerGuardError(f"step {index} (launch) requires a simple app name")
+            else:
+                step["app"] = target
+            app_context = target
         if action == "wait":
-            raw_wait = raw.get("waitMs", 400)
+            raw_wait = raw.get("waitMs", raw.get("ms", raw.get("amount", raw.get("text", 400))))
+            if isinstance(raw_wait, str) and raw_wait.strip().isdigit():
+                raw_wait = int(raw_wait.strip())
             if type(raw_wait) is not int or not 0 <= raw_wait <= MAX_WAIT_MS:
                 raise ComputerGuardError(f"step {index} waitMs must be an integer 0..{MAX_WAIT_MS}")
             step["waitMs"] = raw_wait
         step["risk"] = classify_step(step)
+        if action in {"launch", "press"}:
+            keyboard_active = True
         normalized.append(step)
     return normalized
 
@@ -388,15 +430,34 @@ def locate_control(payload: dict[str, Any], name: str, role: str = "") -> dict[s
     nodes: list[dict[str, Any]] = []
     _walk_tree(tree, nodes)
     wanted = " ".join(str(name or "").casefold().split())
-    wanted_role = str(role or "").strip().casefold()
+    wanted_role = " ".join(str(role or "").strip().casefold().split())
+    role_aliases = {
+        "searchfield": "textfield",
+        "search field": "textfield",
+        "search_field": "textfield",
+        "text box": "textfield",
+        "textbox": "textfield",
+        "text field": "textfield",
+        "text_field": "textfield",
+        "search box": "textfield",
+    }
+    wanted_role = role_aliases.get(wanted_role, wanted_role)
     if not wanted:
         raise ComputerGuardError("locate requires a control name")
     candidates = [node for node in nodes if node["ref"]]
-    if wanted_role:
-        candidates = [node for node in candidates if node["role"].casefold() == wanted_role]
     exact = [node for node in candidates if " ".join(node["name"].casefold().split()) == wanted]
     contains = [node for node in candidates if wanted in " ".join(node["name"].casefold().split())]
     matches = exact or contains
+    if wanted_role:
+        matches = [node for node in matches if node["role"].casefold() == wanted_role]
+        if not matches and wanted_role == "textfield" and "search" in wanted:
+            textfields = [node for node in candidates if node["role"].casefold() == "textfield"]
+            if len(textfields) == 1:
+                matches = textfields
+    if len(matches) > 1 and " " not in wanted:
+        comma = [node for node in matches if node["name"].casefold().startswith(wanted + ",")]
+        if comma:
+            matches = [min(comma, key=lambda node: len(node["name"]))]
     if len(matches) == 1:
         return {
             "unique": True,

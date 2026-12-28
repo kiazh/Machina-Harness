@@ -460,6 +460,29 @@ async def run_tool_step(
         yield _LoopTerminal(outcome.terminal)
         result.terminal = True
         return
+    if getattr(agent, "resident_coordinator", False):
+        queued = [entry for entry in batch if entry.get("worker_queued") is True]
+        if queued:
+            # Workers are already running; end this turn now with the short
+            # acknowledgement instead of paying another model round trip just
+            # to narrate the queue. The worker-report turn will deliver the
+            # verified final answer.
+            content = str(response.content or "").strip() or (
+                "On it." if len(queued) == 1 else f"On it. {len(queued)} tracks running."
+            )
+            completed = await agent._finish_turn_completion(
+                state.session_id,
+                state.budget.user_message,
+                content,
+                state.tool_calls_made,
+                state.total_tokens,
+                state.iteration + 1,
+                state.pending_chunks,
+                outcome="completed",
+            )
+            yield _LoopTerminal(completed)
+            result.terminal = True
+            return
     if outcome.replanned:
         result.replanned = True
 

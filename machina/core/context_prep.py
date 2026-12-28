@@ -36,6 +36,7 @@ from machina.core.rsi_context import growth_episode as _growth_episode
 from machina.core.rsi_context import rsi_choice as _rsi_choice
 from machina.core.rsi_context import rsi_skills as _rsi_skills
 from machina.core.session import Session, session_manager
+from machina.core.transcript import INTERNAL_WORKER_REPORT_MARKER
 from machina.observability.diagnostics import record_failure
 from machina.plugins.registry import plugin_registry
 
@@ -130,6 +131,13 @@ class ContextPreparer:
             ValueError: If the session is not found.
         """
         self._reset_dynamic_tool_state_if_needed()
+        # Live worker-report turns only relay an already-verified worker result;
+        # resident workers get their task from the coordinator. Neither benefits
+        # from a memory search before the first model call, and skipping it keeps
+        # every interaction off a ~150-250ms retrieval path.
+        internal_report = user_message.startswith(INTERNAL_WORKER_REPORT_MARKER)
+        if internal_report or bool(getattr(self.host, "resident_worker", False)):
+            include_memory = False
         images = validate_images(images or [])
         submitted_visual_tokens = len(images) * IMAGE_TOKEN_RESERVE
         payload: dict[str, Any] = {"content": user_message}
@@ -264,12 +272,12 @@ class ContextPreparer:
         except Exception as _boundary_error:
             # Optional fallback preserves the primary outcome; report no payload.
             record_failure("agent._prepare_context", _boundary_error)
-        if rag_enabled and not self.host.delegated:
+        if rag_enabled and not self.host.delegated and not internal_report:
             retrieved_chunks.extend(await collect_rag_context(self.host, session_id, user_message))
         else:
             self.host._last_rag_mode = "disabled"
 
-        if not self.host.delegated:
+        if not self.host.delegated and not internal_report:
             live_texts: list[str] = []
             for entry in recent:
                 entry_payload = entry.get("payload") if isinstance(entry, dict) else None

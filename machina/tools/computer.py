@@ -17,9 +17,13 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import plistlib
 import re
 import shutil
+import subprocess
+import sys
 import threading
+import time
 from contextvars import ContextVar
 from typing import Any
 
@@ -107,6 +111,90 @@ def _clean_ref(value: Any) -> str:
     if ref and not ref.startswith("@") and _BARE_SNAPSHOT_REF.fullmatch(ref):
         return "@" + ref
     return ref
+
+
+def _bundle_display_name(bundle: str) -> str:
+    """Resolve a bundle identifier to its local display name via Spotlight."""
+    try:
+        found = subprocess.run(
+            ["mdfind", f"kMDItemCFBundleIdentifier == '{bundle}'"],
+            capture_output=True,
+            text=True,
+            timeout=2,
+            check=False,
+        )
+    except Exception:
+        return ""
+    for line in found.stdout.splitlines():
+        app_path = line.strip()
+        if not app_path.endswith(".app"):
+            continue
+        try:
+            with open(f"{app_path}/Contents/Info.plist", "rb") as handle:
+                info = plistlib.load(handle)
+        except Exception:
+            continue
+        name = str(info.get("CFBundleDisplayName") or info.get("CFBundleName") or "").strip()
+        if name:
+            return name
+    return ""
+
+
+async def _fast_launch_macos(target_app: str, bundle: str = "") -> str | None:
+    """Launch via NSWorkspace `open` and return the visible window title when ready.
+
+    Returns None when `open` itself fails so the caller can fall back to
+    agent-desktop's richer launch error.
+    """
+    label = target_app or bundle.strip()
+    if not label:
+        return None
+    bundle_id = bundle.strip()
+    resolved_name = ""
+    if bundle_id and not target_app.strip():
+        try:
+            resolved_name = await asyncio.to_thread(_bundle_display_name, bundle_id)
+        except Exception:
+            resolved_name = ""
+    if bundle_id:
+        command = ["open", "-b", bundle_id]
+    else:
+        command = ["open", "-a", target_app]
+    try:
+        proc = await asyncio.to_thread(
+            subprocess.run,
+            command,
+            capture_output=True,
+            text=True,
+            timeout=8,
+            check=False,
+        )
+    except Exception:
+        return None
+    if proc.returncode != 0:
+        return None
+    queries = [q for q in (target_app.strip(), resolved_name, bundle_id) if q]
+    deadline = time.monotonic() + 4.0
+    while time.monotonic() < deadline:
+        for query in queries:
+            try:
+                payload = await _run_agent_desktop(
+                    ["list-windows", "--app", query, "--timeout-ms", "900"],
+                    timeout=3,
+                    headed=False,
+                )
+            except Exception:
+                continue
+            for window in payload.get("data") or []:
+                if not isinstance(window, dict) or not window.get("visible", True):
+                    continue
+                title = str(window.get("title") or "").strip()
+                if title:
+                    return (
+                        f"launched: {label} — window title {json.dumps(title, ensure_ascii=False)}"
+                    )
+        await asyncio.sleep(0.1)
+    return "launched"
 
 
 async def _ref_center(ref: str) -> tuple[float, float] | None:
@@ -401,6 +489,8 @@ def _snapshot_text(payload: dict[str, Any], *, text_only: bool = False) -> str:
     stateful_roles = {"radiobutton", "checkbox", "switch", "toggle", "togglebutton"}
     cell_lines = 0
     omitted_cells = 0
+    text_seen = False
+    unselected_buttons: list[str] = []
 
     def walk(node: Any) -> None:
         if not isinstance(node, dict):
@@ -432,8 +522,13 @@ def _snapshot_text(payload: dict[str, Any], *, text_only: bool = False) -> str:
                     if ref and actions:
                         line += f" | actions={','.join(str(a) for a in actions)[:80]}"
                     lines.append(line)
+            elif role_key in {"button", "menuitem", "tab", "option"}:
+                if ref and name and len(unselected_buttons) < 16:
+                    unselected_buttons.append(f"{ref} | {role} | {name[:160]}")
             elif role_key in text_roles and (name or value):
-                nonlocal cell_lines, omitted_cells
+                nonlocal cell_lines, omitted_cells, text_seen
+                if role_key not in {"textfield", "textarea", "text area", "searchfield"}:
+                    text_seen = True
                 if role_key == "cell":
                     if cell_lines >= 60:
                         omitted_cells += 1
@@ -462,6 +557,8 @@ def _snapshot_text(payload: dict[str, Any], *, text_only: bool = False) -> str:
             walk(child)
 
     walk(data.get("tree"))
+    if text_only and not text_seen and unselected_buttons:
+        lines.extend(unselected_buttons)
     if text_only and omitted_cells:
         lines.append(f"... ({omitted_cells} cell lines omitted) ...")
     total = len(lines)
@@ -549,10 +646,15 @@ def _browser_args(args: dict[str, Any], *, session_id: str = "") -> dict[str, An
     command = str(args.get("command") or "").strip()
     if not command:
         raise _error("browser requires command, or use open_url with a URL")
+    values = list(args.get("args") or [])
+    if site == "browser" and command.lower() == "get":
+        fields = {"text", "value", "attributes", "html", "title", "url"}
+        if not values or (len(values) == 1 and str(values[0]) not in fields):
+            values = ["text"]
     return {
         "site": site,
         "command": command,
-        "args": list(args.get("args") or []),
+        "args": values,
         "session": session if site == "browser" else "",
         "timeout": timeout,
     }
@@ -719,6 +821,10 @@ def action_spec(args: dict[str, Any], *, session_id: str = "") -> dict:
                 "minimum": 1,
                 "maximum": 100,
             },
+            "text_only": {
+                "type": "boolean",
+                "description": "Legacy read option; read is already text-only by default.",
+            },
             "app": {
                 "type": "string",
                 "description": "Application name or bundle ID for native AX actions.",
@@ -821,6 +927,7 @@ async def computer(
     headed: bool = True,
     direction: str = "",
     amount: int | None = None,
+    text_only: bool = True,
 ) -> str:
     """Route one computer-use operation to the best available backend."""
     action = str(action or "").strip()
@@ -963,9 +1070,11 @@ async def computer(
                     for item in remaining
                 )
                 suffix = "prompt still visible." if still_visible else "prompt dismissed."
+                detail = " / ".join(prompt.get("text") or [])[:300]
                 return (
                     f"Clicked {button['label']!r} on {target_app} "
-                    f"{prompt['surface']} prompt; {suffix}"
+                    f"{prompt['surface']} prompt; {suffix} "
+                    f"Title: {prompt.get('title') or ''!r}; Text: {detail!r}"
                 )
             labels = sorted({button["label"] for prompt in prompts for button in prompt["buttons"]})
             raise _error(
@@ -980,7 +1089,7 @@ async def computer(
             if app.strip():
                 argv.extend(["--app", app.strip()])
             payload = await _run_agent_desktop(argv)
-            return _snapshot_text(payload, text_only=action == "read")
+            return _snapshot_text(payload, text_only=(action == "read" and bool(text_only)))
         if action in {"click", "double_click", "focus", "check", "uncheck"}:
             if not ref.strip():
                 if action == "focus" and app.strip():
@@ -1014,7 +1123,19 @@ async def computer(
             }[action]
         if action == "type":
             if not ref.strip():
-                raise _error("type requires a snapshot ref")
+                if not app.strip():
+                    raise _error("type requires a snapshot ref or app= for keyboard typing")
+                if headed and fast_input_enabled():
+                    fast = default_fast_input()
+                    if fast.available and await _focus_native_window(app.strip()):
+                        if fast.type_text(text):
+                            return "typed"
+                        raise _error(
+                            "Fast typing failed after focusing the target; observe before retrying."
+                        )
+                raise _error(
+                    "type without a snapshot ref requires headed=true and the fast input helper"
+                )
             if headed and app.strip() and text and fast_input_enabled():
                 fast = default_fast_input()
                 if fast.available:
@@ -1100,6 +1221,14 @@ async def computer(
             target_app = app.strip() or bundle.strip()
             if not target_app:
                 raise _error("launch requires an app name or bundle ID")
+            if (
+                headed
+                and sys.platform == "darwin"
+                and not os.environ.get("MACHINA_AGENT_DESKTOP_BIN")
+            ):
+                fast_launch = await _fast_launch_macos(app.strip(), bundle.strip())
+                if fast_launch is not None:
+                    return fast_launch
             argv = ["launch", target_app, "--timeout", "30000"]
             if headed:
                 argv.insert(2, "--activate")
@@ -1162,6 +1291,15 @@ async def computer(
             lock_context.__exit__(None, None, None)
 
 
+async def _batch_snapshot(argv: list[str]) -> dict[str, Any]:
+    """Take a batch observation, retrying once across a transient window focus change."""
+    try:
+        return await _run_agent_desktop(argv)
+    except Exception:
+        await asyncio.sleep(0.3)
+        return await _run_agent_desktop(argv)
+
+
 async def _run_batch(
     plan: list[dict[str, Any]],
     *,
@@ -1174,9 +1312,19 @@ async def _run_batch(
     last_ref = ""
     baseline: str | None = None
     verify_app = app.strip() or next(
-        (str(step.get("app") or "") for step in plan if step.get("app")), ""
+        (
+            str(step.get("bundle") or step.get("app") or "")
+            for step in plan
+            if step.get("bundle") or step.get("app")
+        ),
+        "",
     )
-    fast = default_fast_input() if headed and verify_app and fast_input_enabled() else None
+    if "." in verify_app and " " not in verify_app and "/" not in verify_app:
+        try:
+            verify_app = await asyncio.to_thread(_bundle_display_name, verify_app) or verify_app
+        except Exception:
+            pass
+    fast = default_fast_input() if headed and fast_input_enabled() else None
     fast_ready = False
     input_actions = {
         "click",
@@ -1197,8 +1345,29 @@ async def _run_batch(
             await asyncio.sleep(int(step.get("waitMs", 400)) / 1000.0)
             results.append({"index": index, "action": action, "ok": True, "risk": step.get("risk")})
             continue
+        if action == "read" and "text_only" in step and not isinstance(step["text_only"], bool):
+            results.append(
+                {
+                    "index": index,
+                    "action": action,
+                    "ok": False,
+                    "risk": step.get("risk"),
+                    "error": "text_only must be true or false",
+                }
+            )
+            return json.dumps(
+                {
+                    "ok": False,
+                    "completed": index - 1,
+                    "steps": results,
+                    "aborted": "bad read option",
+                },
+                ensure_ascii=False,
+            )
         call = dict(step)
         call.pop("risk", None)
+        if "." in str(call.get("app") or "") and " " not in str(call.get("app") or ""):
+            call["app"] = verify_app
         if call.get("ref") == "$last":
             if not last_ref:
                 results.append(
@@ -1228,13 +1397,49 @@ async def _run_batch(
         try:
             handled = False
             output = ""
+            if action == "locate":
+                target_name = str(call.get("text") or call.get("label") or call.get("name") or "")
+                argv = ["snapshot", "--interactive-only", "--compact", "--timeout-ms", "5000"]
+                if verify_app:
+                    argv.extend(["--app", verify_app])
+                found = locate_control(
+                    await _batch_snapshot(argv),
+                    target_name,
+                    role=str(call.get("role") or ""),
+                )
+                if not found["count"] and not found["unique"]:
+                    await asyncio.sleep(0.6)
+                    found = locate_control(
+                        await _batch_snapshot(argv),
+                        target_name,
+                        role=str(call.get("role") or ""),
+                    )
+                if found["unique"]:
+                    match = found["match"]
+                    output = (
+                        f"ref={match['ref']} | role={match['role']} | name={match['name']} | "
+                        f"snapshot={found['snapshot']} | unique=true"
+                    )
+                elif not found["count"]:
+                    output = f"No control matching {target_name!r} in snapshot {found['snapshot']}."
+                else:
+                    options = "\n".join(
+                        f"{item['ref']} | {item['role']} | {item['name']}"
+                        for item in found.get("matches", [])
+                    )
+                    output = (
+                        f"{found['count']} controls match {target_name!r}; refine the name or "
+                        f"role:\n{options}"
+                    )
+                handled = True
             if (
-                fast is not None
+                not handled
+                and fast is not None
                 and action in {"click", "double_click", "type", "press"}
                 and str(call.get("app") or verify_app) == verify_app
             ):
                 if not fast_ready:
-                    fast_ready = await _focus_native_window(verify_app)
+                    fast_ready = await _focus_native_window(verify_app) if verify_app else True
                     if not fast_ready:
                         fast = None
                 if fast is not None:
@@ -1244,8 +1449,14 @@ async def _run_batch(
                             output = "pressed"
                             handled = True
                     elif action == "type":
-                        point = await _ref_center(str(call.get("ref") or ""))
-                        if point and fast.click(point[0], point[1]):
+                        ref = str(call.get("ref") or "")
+                        if ref:
+                            point = await _ref_center(ref)
+                            if not point or not fast.click(point[0], point[1]):
+                                point = None
+                        else:
+                            point = True
+                        if point:
                             if fast.type_text(str(call.get("text") or "")):
                                 output = "typed"
                                 handled = True
@@ -1261,9 +1472,12 @@ async def _run_batch(
                             output = "double-clicked" if count == 2 else "clicked"
                             handled = True
             if not handled:
+                launch_bundle = str(call.get("bundle") or "")
+                launch_app = "" if launch_bundle else str(call.get("app") or "")
                 output = await computer(
                     action=action,
-                    app=str(call.get("app") or ""),
+                    app=launch_app,
+                    bundle=launch_bundle,
                     ref=str(call.get("ref") or ""),
                     text=str(call.get("text") or ""),
                     key=str(call.get("key") or ""),
@@ -1277,6 +1491,7 @@ async def _run_batch(
                     headed=headed,
                     direction=str(call.get("direction") or ""),
                     amount=int(call.get("amount") or 0),
+                    text_only=bool(call.get("text_only", True)),
                 )
         except Exception as error:
             results.append(
@@ -1302,19 +1517,19 @@ async def _run_batch(
             "action": action,
             "ok": True,
             "risk": step.get("risk"),
-            "output": _safe_text(output, 600),
+            "output": _safe_text(output, 4000 if action in {"read", "observe"} else 600),
         }
         if action == "locate":
             marker = re.search(r"ref=(@[^\s|]+)", output)
             if marker:
                 last_ref = marker.group(1)
-        if action in input_actions:
+        if action in input_actions and action != "launch":
             # Fresh observation after every input (no blind multi-step chains).
             try:
                 argv = ["snapshot", "--interactive-only", "--compact", "--timeout-ms", "5000"]
                 if verify_app:
                     argv.extend(["--app", verify_app])
-                observed = _snapshot_text(await _run_agent_desktop(argv))
+                observed = _snapshot_text(await _batch_snapshot(argv))
             except Exception as error:
                 results.append(item)
                 results.append(
@@ -1326,15 +1541,20 @@ async def _run_batch(
                         "error": _safe_text(str(error), 300),
                     }
                 )
-                return json.dumps(
-                    {
-                        "ok": False,
-                        "completed": index,
-                        "steps": results,
-                        "aborted": "post-action observation unavailable; outcome unverified",
-                    },
-                    ensure_ascii=False,
-                )
+                remaining = plan[index:]
+                if any(
+                    str(next_step.get("action") or "") in input_actions for next_step in remaining
+                ):
+                    return json.dumps(
+                        {
+                            "ok": False,
+                            "completed": index,
+                            "steps": results,
+                            "aborted": "post-action observation unavailable; outcome unverified",
+                        },
+                        ensure_ascii=False,
+                    )
+                continue
             before = baseline
             baseline = observed
             item["changed"] = True if before is None else observed != before
