@@ -36,6 +36,7 @@ from machina.core.delegation_gate import (
 )
 from machina.core.exceptions import DelegationAccountingError
 from machina.core.session import session_manager
+from machina.core.task_run import task_run_limits
 from machina.core.team_mesh import record_event, root_session, team_context
 from machina.db.connection import db, parse_command_count
 from machina.memory.redaction import redact_diagnostic
@@ -1267,8 +1268,6 @@ class Orchestrator:
             async def run_once(prompt: str):
                 if not desktop_worker:
                     return await run_once_inner(prompt)
-                from machina.core.task_run import task_run_limits
-
                 with task_run_limits(max_turns=24, max_tool_calls=32):
                     return await run_once_inner(prompt)
 
