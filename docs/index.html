@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#193dce">
+  <title>Machina | Your agent’s work, on the record</title>
+  <meta name="description" content="Machina is an open-source terminal coding agent with a built-in editor, per-turn diffs and checks, and durable PostgreSQL memory.">
+  <link rel="icon" href="site/slipstream.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="site/machina.css">
+  <script src="site/install.js" defer></script>
+</head>
+<body id="top">
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="site-header">
+    <div class="shell masthead">
+      <a class="brand" href="#top"><img src="site/slipstream.svg" width="28" height="26" alt="">Machina</a>
+      <nav aria-label="Main navigation">
+        <a href="#workbench">Workbench</a>
+        <a href="https://github.com/kiazh/Machina-Harness">GitHub <span aria-hidden="true">↗</span></a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main" tabindex="-1">
+    <section class="opening" aria-labelledby="title">
+      <div class="shell briefing">
+        <div class="index-line">
+          <p>01 <span aria-hidden="true">/</span> Field guide</p>
+          <p>Open source <span aria-hidden="true">/</span> Self-hosted</p>
+        </div>
+
+        <div class="thesis">
+          <p class="overline">The terminal coding agent</p>
+          <h1 id="title">Your agent’s work, on the record.</h1>
+          <p class="intro">Inspect the patch, read what ran, and come back to the decisions behind it. Machina keeps the agent and editor in one terminal.</p>
+          <a class="button" href="#install">Install Machina <span aria-hidden="true">↓</span></a>
+        </div>
+
+        <div class="specimen">
+          <div class="specimen-bar">
+            <span class="specimen-id">Turn record <b>024</b></span>
+            <span>Illustrative walkthrough</span>
+          </div>
+          <div class="sample-task">
+            <p class="overline">Sample task</p>
+            <p>Keep export history for 30 days.</p>
+          </div>
+
+          <fieldset class="views">
+            <legend class="visually-hidden">Inspect the evidence</legend>
+            <label>
+              <input class="visually-hidden" type="radio" name="evidence" value="diff" aria-controls="sample-diff" checked>
+              <span class="view-label"><b aria-hidden="true">01</b> Review a diff</span>
+            </label>
+            <label>
+              <input class="visually-hidden" type="radio" name="evidence" value="checks" aria-controls="sample-checks">
+              <span class="view-label"><b aria-hidden="true">02</b> Read the checks</span>
+            </label>
+            <label>
+              <input class="visually-hidden" type="radio" name="evidence" value="decision" aria-controls="sample-decision">
+              <span class="view-label"><b aria-hidden="true">03</b> Recall a decision</span>
+            </label>
+          </fieldset>
+
+          <div class="records">
+            <figure class="record" id="sample-diff">
+              <div class="record-bar">
+                <h2><code>src/export-history.ts</code></h2>
+                <span>+1 / −1</span>
+              </div>
+              <pre class="transcript patch"><code><span class="dim">@@ -12,3 +12,3 @@</span>
+<span> export const HISTORY = {</span>
+<span class="removed">-  retentionDays: 7,</span>
+<span class="added">+  retentionDays: 30,</span>
+<span> };</span></code></pre>
+              <figcaption>Review just the changes made during this turn, even before there’s a Git commit.</figcaption>
+            </figure>
+
+            <figure class="record" id="sample-checks">
+              <div class="record-bar">
+                <h2>Verification output</h2>
+                <span>Exit 0</span>
+              </div>
+              <pre class="transcript"><code><span class="dim">$ npm test -- export-history</span>
+<span class="result">PASS</span> export-history.test.ts
+  ✓ keeps exports through day 30
+  ✓ removes exports after day 30
+Tests: 2 passed</code></pre>
+              <figcaption>Read the output from the checks Machina ran, not just the agent’s summary.</figcaption>
+            </figure>
+
+            <figure class="record" id="sample-decision">
+              <div class="record-bar">
+                <h2>Decision record</h2>
+                <span>Session 012</span>
+              </div>
+              <dl class="transcript memory">
+                <dt>Recalled decision</dt>
+                <dd>Export links expire after 24 hours.</dd>
+                <dt>Source</dt>
+                <dd>Maintainer message in session 012</dd>
+              </dl>
+              <figcaption>Decisions stay in PostgreSQL with their sources, so you can trace a recall to where it came from.</figcaption>
+            </figure>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="install" id="install" aria-labelledby="install-title">
+      <div class="shell install-grid">
+        <div>
+          <p class="overline">02 <span aria-hidden="true">/</span> Quickstart</p>
+          <h2 id="install-title">Install Machina.</h2>
+          <p>Guided setup connects your model and PostgreSQL, then verifies the installation.</p>
+          <a class="text-link" href="https://github.com/kiazh/Machina-Harness#install">Other install methods <span aria-hidden="true">↗</span></a>
+        </div>
+        <div class="command">
+          <div class="command-bar">
+            <span>npm <span aria-hidden="true">/</span> Node.js 22.19+</span>
+            <button id="copy-install" type="button" aria-controls="install-command" hidden>Copy commands</button>
+          </div>
+          <pre><code id="install-command">npm install -g machina-harness
+machina install</code></pre>
+          <p id="copy-status" role="status"></p>
+        </div>
+      </div>
+    </section>
+
+    <section class="shell workbench" id="workbench" aria-labelledby="workbench-title">
+      <div class="index-line">
+        <p>03 <span aria-hidden="true">/</span> Workbench</p>
+        <p>Terminal capture</p>
+      </div>
+      <div class="bench-grid">
+        <div class="bench-copy">
+          <h2 id="workbench-title">Open the code beside the conversation.</h2>
+          <p>The built-in editor has tabs, a file explorer, and language-server diagnostics. Finished turns collapse their tool calls so you can focus on the answer and expand the details when you need them.</p>
+          <a class="text-link" href="https://github.com/kiazh/Machina-Harness/blob/main/docs/ARCHITECTURE.md#workbench">Read the workbench docs <span aria-hidden="true">↗</span></a>
+        </div>
+        <figure class="capture">
+          <a href="assets/readme/demo-turn-collapse.jpg">
+            <img src="assets/readme/demo-turn-collapse.jpg" width="2000" height="1072" loading="lazy" alt="Machina in a terminal, with a completed conversation turn and its tool calls collapsed into one row">
+            <span class="capture-legend"><span><b>FIG. 01</b> Machina workbench</span><span>Full-size capture <span aria-hidden="true">↗</span></span></span>
+          </a>
+        </figure>
+      </div>
+    </section>
+  </main>
+
+  <footer class="shell site-footer">
+    <a href="#top"><span aria-hidden="true">↑</span> Back to top</a>
+    <a href="https://github.com/kiazh/Machina-Harness/blob/main/LICENSE">MIT license <span aria-hidden="true">↗</span></a>
+  </footer>
+</body>
+</html>
