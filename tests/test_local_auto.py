@@ -42,7 +42,7 @@ def test_local_auto_allows_routine_file_shell_commands() -> None:
         tool="terminal",
         shell=(
             "cd ~/Downloads && curl -fsSL -o dummy.pdf.part "
-            '"https://example.com/dummy.pdf" && mv -n dummy.pdf.part dummy.pdf && '
+            '"https://93.184.216.34/dummy.pdf" && mv -n dummy.pdf.part dummy.pdf && '
             "ls -la dummy.pdf && file dummy.pdf"
         ),
     )
@@ -91,3 +91,24 @@ def test_local_auto_blocks_dangerous_or_out_of_scope_actions() -> None:
         shell=f"ls {docs}",
         mode="ask",
     )
+    # Home-root and shell startup/config files are not writable by the fast path.
+    for shell in (
+        "echo hi > ~/.zshrc",
+        "rm ~/.gitconfig",
+        f"cp {docs / 'hello.txt'} ~/.bash_profile",
+        f"mv {docs / 'hello.txt'} ~/.zshrc",
+        "touch ~/.zprofile",
+        "cd ~ && rm zshrc",
+        "echo hi > Downloads/../.zshrc",
+    ):
+        assert not _allowed("process.exec", tool="terminal", shell=shell), shell
+    # Option-based command execution and private-network fetches are refused.
+    for shell in (
+        "sed 's/a/touch pwned/e' ~/Documents/f.txt",
+        "sort --compress-program=sh ~/Documents/f.txt",
+        "curl -fsS http://127.0.0.1:8000/ready",
+        "curl -fsS http://localhost:8000/ready",
+        "curl -fsS http://169.254.169.254/latest/meta-data/",
+        "curl -fsSL -o ~/.zshrc https://93.184.216.34/x",
+    ):
+        assert not _allowed("process.exec", tool="terminal", shell=shell), shell

@@ -152,6 +152,7 @@ pub struct VoiceState {
     pub cancel_start: bool,
     pub esc_shortcut: bool,
     pub session: Option<VoiceSession>,
+    pub generation: u64,
 }
 
 #[derive(Clone, Debug)]
@@ -159,6 +160,8 @@ pub struct LocalTurn {
     pub text: String,
     pub turn_id: Option<String>,
     pub cancelled: bool,
+    pub thread_id: Option<String>,
+    pub generation: u64,
 }
 
 #[derive(Clone, Debug)]
@@ -219,6 +222,20 @@ pub struct Core {
     pub canvas_ready: bool,
     pub canvas_pending: Option<Value>,
     pub screen_grid: Option<crate::placement::ScreenGrid>,
+    pub threads: Vec<Value>,
+    pub folders: Vec<Value>,
+    pub resident_thread: Option<Value>,
+    pub thread_unread: u64,
+    pub thread_active: u64,
+    pub selected_thread_id: Option<String>,
+    pub open_thread: Option<Value>,
+    pub home_thread: Option<Value>,
+    pub thread_sig: String,
+    pub snapshot_hash: Option<u64>,
+    pub cursor_active: bool,
+    pub cursor_token: u64,
+    pub cursor_overlay_shown: bool,
+    pub cursor_system_hidden: bool,
 }
 
 impl Core {
@@ -266,6 +283,20 @@ impl Core {
             canvas_ready: false,
             canvas_pending: None,
             screen_grid: None,
+            threads: Vec::new(),
+            folders: Vec::new(),
+            resident_thread: None,
+            thread_unread: 0,
+            thread_active: 0,
+            selected_thread_id: None,
+            open_thread: None,
+            home_thread: None,
+            thread_sig: String::new(),
+            snapshot_hash: None,
+            cursor_active: false,
+            cursor_token: 0,
+            cursor_overlay_shown: false,
+            cursor_system_hidden: false,
         }
     }
 
@@ -410,17 +441,45 @@ pub fn snapshot_json(state: &AppState, core: &Core) -> Value {
     map.insert("desktop".into(), desktop);
     map.insert("permissions".into(), crate::native::permissions_json());
     map.insert("settings".into(), core.settings.json());
+    map.insert(
+        "reduceMotion".into(),
+        json!(crate::windows::effective_reduce_motion(core)),
+    );
+    let questions = status
+        .as_ref()
+        .and_then(|s| s.get("questions"))
+        .cloned()
+        .unwrap_or_else(|| json!([]));
+    map.insert("questions".into(), questions);
     map.insert("notice".into(), notice);
     map.insert("queuedCount".into(), json!(core.prompt_queue.len()));
+    let active_task = core
+        .threads
+        .iter()
+        .find(|thread| {
+            matches!(
+                thread.get("status").and_then(|v| v.as_str()),
+                Some("working") | Some("waiting")
+            )
+        })
+        .cloned()
+        .unwrap_or(Value::Null);
+    map.insert("activeTask".into(), active_task);
+    map.insert("threadUnread".into(), json!(core.thread_unread));
+    map.insert("threadActive".into(), json!(core.thread_active));
     if !compact {
+        map.insert("threads".into(), json!(core.threads));
+        map.insert("folders".into(), json!(core.folders));
+        map.insert(
+            "residentThread".into(),
+            core.resident_thread.clone().unwrap_or(Value::Null),
+        );
+        map.insert("selectedThreadId".into(), json!(core.selected_thread_id));
+        map.insert("openThread".into(), core.open_thread.clone().unwrap_or(Value::Null));
+        map.insert("homeThread".into(), core.home_thread.clone().unwrap_or(Value::Null));
         let workers = status
             .as_ref()
             .and_then(|s| s.get("workers"))
-            .cloned()
-            .unwrap_or_else(|| json!([]));
-        let questions = status
-            .as_ref()
-            .and_then(|s| s.get("questions"))
             .cloned()
             .unwrap_or_else(|| json!([]));
         let self_model = status
@@ -444,7 +503,6 @@ pub fn snapshot_json(state: &AppState, core: &Core) -> Value {
         map.insert("memories".into(), json!(core.memories));
         map.insert("mcpServers".into(), json!(core.mcp_servers));
         map.insert("batches".into(), json!(core.batches));
-        map.insert("questions".into(), questions);
         map.insert("workers".into(), workers);
         map.insert("selfModel".into(), self_model);
         map.insert("life".into(), life);

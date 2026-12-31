@@ -256,9 +256,7 @@ class ContextCompressor:
                 method="none",
             )
         all_compressed = receipt_chunks + recent_chunks
-        compressed_tokens = sum(c.token_count for c in all_compressed)
-        if compressed_tokens == 0:
-            compressed_tokens = self._effective_tokens(all_compressed)
+        compressed_tokens = self._effective_tokens(all_compressed)
         ratio = compressed_tokens / original_tokens if original_tokens > 0 else 0.0
         return CompressionResult(
             compressed_chunks=all_compressed,

@@ -74,6 +74,27 @@ def credential_generation(path: str | Path | None = None) -> int:
     return store_fence.credential_generation(Path(path) if path is not None else auth_path())
 
 
+def _store_lock(target: Path):
+    from contextlib import contextmanager
+
+    @contextmanager
+    def _locked():
+        try:
+            with store_fence.store_lock(target):
+                yield
+        except store_fence.StoreLockTimeout as exc:
+            raise GrokAuthError(
+                "timed out waiting for the Grok token store lock; retry",
+                code="grok_lock_timeout",
+            ) from exc
+
+    return _locked()
+
+
+def _expired(tokens: dict[str, Any]) -> bool:
+    return float(tokens.get("expires_at") or 0) <= time.time() + _REFRESH_SKEW_SECONDS
+
+
 def _normalize_store(raw: Any) -> dict[str, Any] | None:
     if not isinstance(raw, dict):
         return None
@@ -155,11 +176,22 @@ def status(path: str | Path | None = None) -> dict[str, Any]:
 
 
 def logout(path: str | Path | None = None) -> bool:
+    """Invalidate and remove credentials under the store publication lock.
+
+    The generation bump happens before the unlink under the same lock used by
+    refresh and device-login publication, so an in-flight authentication flow
+    cannot recreate revoked credentials.
+    """
     target = Path(path) if path is not None else auth_path()
-    with suppress(OSError):
-        target.unlink()
-        return True
-    return False
+    try:
+        return store_fence.fenced_logout(target)
+    except store_fence.StoreLockTimeout as exc:
+        raise GrokAuthError(
+            "timed out waiting for the Grok token store lock; retry",
+            code="grok_lock_timeout",
+        ) from exc
+    except OSError:
+        return False
 
 
 def _account_from_access(access: str) -> str | None:
@@ -233,6 +265,8 @@ def poll_device_login(
     device: dict[str, Any], *, timeout: float = 300.0, path: str | Path | None = None
 ) -> dict[str, Any]:
     """Poll the token endpoint until the user approves, then publish tokens."""
+    target = Path(path) if path is not None else auth_path()
+    generation = credential_generation(target)
     device_code = str(device.get("device_code") or "")
     interval = max(1.0, float(device.get("interval") or 5))
     deadline = time.monotonic() + min(timeout, float(device.get("expires_in") or timeout))
@@ -261,36 +295,105 @@ def poll_device_login(
                 "expires_at": time.time() + float(payload.get("expires_in") or 3600),
                 "account_id": _account_from_access(access),
             }
-            _save(tokens, path)
+            with _store_lock(target):
+                if credential_generation(target) != generation:
+                    raise GrokAuthError(
+                        "xAI login was cancelled by a logout; start login again",
+                        code="grok_login_cancelled",
+                    )
+                _save(tokens, target)
+                if credential_generation(target) != generation:
+                    target.unlink(missing_ok=True)
+                    raise GrokAuthError(
+                        "xAI login was cancelled by a logout; start login again",
+                        code="grok_login_cancelled",
+                    )
             return tokens
         time.sleep(interval)
     raise GrokAuthError("xAI device login timed out", code="grok_device_timeout")
 
 
-def refresh(tokens: dict[str, Any], *, path: str | Path | None = None) -> dict[str, Any]:
-    refresh_token = str(tokens.get("refresh_token") or "")
-    if not refresh_token:
-        raise GrokAuthError(
-            f"Grok session expired; {LOGIN_HINT}", code="grok_reauthorization_required"
+def refresh(
+    tokens: dict[str, Any] | None = None, *, path: str | Path | None = None
+) -> dict[str, Any]:
+    """Refresh Grok tokens under the shared store lock and generation fence.
+
+    Refresh tokens rotate and are single-use. Holding the per-store lock across
+    the read -> exchange -> publish section prevents replaying a rotated token,
+    adopting a peer's newer rotation when present, and re-checking the
+    generation/snapshot prevents an in-flight refresh from resurrecting
+    credentials removed by logout.
+    """
+    target = Path(path) if path is not None else auth_path()
+    with _store_lock(target):
+        generation = credential_generation(target)
+        stored = load_tokens(target)
+        current = _normalize_store(tokens) if tokens else stored
+        if current is None:
+            raise GrokAuthError(
+                f"no Grok subscription credential; {LOGIN_HINT}",
+                code="grok_not_signed_in",
+            )
+        if tokens and stored is None:
+            # The caller loaded tokens before a logout; never recreate the
+            # removed store from a refresh.
+            raise GrokAuthError(
+                "Grok credentials were signed out after they were loaded; "
+                f"{LOGIN_HINT}",
+                code="grok_reauthorization_required",
+            )
+        if (
+            stored
+            and stored.get("refresh_token")
+            and stored["refresh_token"] != current.get("refresh_token")
+        ):
+            # A peer rotated the single-use token while we waited. Adopt the
+            # stored pair when it is still usable and avoid a doomed replay.
+            if not _expired(stored):
+                return stored
+            current = stored
+        refresh_token = str(current.get("refresh_token") or "").strip()
+        if not refresh_token:
+            raise GrokAuthError(
+                f"Grok session expired; {LOGIN_HINT}", code="grok_reauthorization_required"
+            )
+        snapshot = store_fence.store_fingerprint(target)
+        payload = _token_request(
+            {
+                "grant_type": "refresh_token",
+                "client_id": CLIENT_ID,
+                "refresh_token": refresh_token,
+            }
         )
-    payload = _token_request(
-        {
-            "grant_type": "refresh_token",
-            "client_id": CLIENT_ID,
-            "refresh_token": refresh_token,
+        access = str(payload.get("access_token") or "")
+        if not access:
+            raise GrokAuthError(
+                "xAI refresh response missing access_token", code="grok_refresh_failed"
+            )
+        refreshed = {
+            "access_token": access,
+            "refresh_token": payload.get("refresh_token") or refresh_token,
+            "expires_at": time.time() + float(payload.get("expires_in") or 3600),
+            "account_id": _account_from_access(access) or current.get("account_id"),
         }
-    )
-    access = str(payload.get("access_token") or "")
-    if not access:
-        raise GrokAuthError("xAI refresh response missing access_token", code="grok_refresh_failed")
-    refreshed = {
-        "access_token": access,
-        "refresh_token": payload.get("refresh_token") or refresh_token,
-        "expires_at": time.time() + float(payload.get("expires_in") or 3600),
-        "account_id": _account_from_access(access) or tokens.get("account_id"),
-    }
-    _save(refreshed, path)
-    return refreshed
+        if credential_generation(target) != generation:
+            raise GrokAuthError(
+                f"Grok credentials were signed out during refresh; {LOGIN_HINT}",
+                code="grok_reauthorization_required",
+            )
+        if store_fence.store_fingerprint(target) != snapshot:
+            latest = load_tokens(target)
+            if latest is not None and not _expired(latest):
+                return latest
+            return refreshed
+        _save(refreshed, target)
+        if credential_generation(target) != generation:
+            target.unlink(missing_ok=True)
+            raise GrokAuthError(
+                f"Grok credentials were signed out during refresh; {LOGIN_HINT}",
+                code="grok_reauthorization_required",
+            )
+        return refreshed
 
 
 def resolve_tokens(path: str | Path | None = None) -> dict[str, Any]:

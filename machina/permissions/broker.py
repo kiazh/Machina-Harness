@@ -431,7 +431,11 @@ class PermissionBroker:
             # every click/type/read doesn't wait for a UI poll + resolve RPC.
             # External sends and forced-review settings still take the card.
             capabilities = set(req.capabilities or ())
-            auto_control = (req.operation == "tool.computer" and "desktop" in capabilities) or (
+            auto_control = (
+                req.operation == "tool.computer"
+                and "desktop" in capabilities
+                and not (capabilities & REVIEW_CAPABILITIES)
+            ) or (
                 req.operation == "tool.private_browser"
                 and "private-browser-control" in capabilities
                 and "private-browser-send" not in capabilities
@@ -458,7 +462,8 @@ class PermissionBroker:
             if auto_control:
                 try:
                     if await allows_auto_safe_desktop(str(req.session_id)):
-                        allowed_reason = "Maki auto-safe local control"
+                        if not (set(req.capabilities or ()) & REVIEW_CAPABILITIES):
+                            allowed_reason = "Maki auto-safe local control"
                 except Exception:
                     logger.debug("auto-safe desktop authorization check failed", exc_info=True)
             elif auto_local:

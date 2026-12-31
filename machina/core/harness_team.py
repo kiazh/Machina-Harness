@@ -22,6 +22,7 @@ which is the work itself, not orchestration overhead.
 from __future__ import annotations
 
 import asyncio
+import threading
 import uuid
 from dataclasses import dataclass, field
 from typing import Any
@@ -126,10 +127,25 @@ async def _run_member(member: TeamMember, *, timeout: float, cwd: Any | None) ->
     """Run one external member through the bounded interop runner, off-loop."""
     from machina import interop
 
-    try:
-        result = await asyncio.to_thread(
-            interop.run_task, member.platform, member.intent, timeout=timeout, cwd=cwd
+    cancel_event = threading.Event()
+    run_task_future = asyncio.ensure_future(
+        asyncio.to_thread(
+            interop.run_task,
+            member.platform,
+            member.intent,
+            timeout=timeout,
+            cwd=cwd,
+            cancel_event=cancel_event,
         )
+    )
+    try:
+        result = await run_task_future
+    except asyncio.CancelledError:
+        cancel_event.set()
+        from machina.core.background_tasks import await_joined_bounded
+
+        await await_joined_bounded(run_task_future, timeout=5.0, label="harness_team.member")
+        raise
     except Exception as exc:  # a member failure never sinks the team
         record_failure("harness_team.member", exc)
         return MemberResult(
@@ -254,9 +270,9 @@ class TeamLedger:
     def db(self) -> Any:
         if self._database is not None:
             return self._database
-        from machina.db.connection import database
+        from machina.db.connection import db
 
-        return database
+        return db
 
     async def record_member(
         self,

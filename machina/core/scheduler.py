@@ -349,6 +349,7 @@ class JobStore:
             WHERE id = (
                 SELECT id FROM jobs
                 WHERE enabled AND paused_for_approval IS NULL
+                  AND session_id IS NOT NULL
                   AND status <> 'paused_approval'
                   AND next_run_at <= {clock}
                 ORDER BY next_run_at ASC
@@ -751,9 +752,16 @@ class JobRunner:
                         # letting a stray CancelledError end the poll loop.
                         error = "ownership lost; execution cancelled"
                         logger.warning("Job %s (%s) lost ownership; cancelled", job.name, job.id)
-                    else:
+                    elif current is not None and current.cancelling():
                         error = "cancelled"
                         raise
+                    else:
+                        # A job execution that self-cancelled must not kill the
+                        # scheduler poll loop; record the failure and continue.
+                        error = "cancelled"
+                        logger.warning(
+                            "Job %s (%s) execution cancelled itself", job.name, job.id
+                        )
                 except PermissionError as e:
                     # AH-AUDIT-021: typed approval pause parks durably (no
                     # rerun before explicit resume) instead of error-retry.

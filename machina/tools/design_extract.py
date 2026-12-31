@@ -26,6 +26,7 @@ from machina.core.exceptions import ToolError
 from machina.tools.base import registry
 from machina.tools.web_browse import (
     _blocked_request,
+    _blocked_request_async,
     _browser_channels,
     validate_public_url,
 )
@@ -204,9 +205,12 @@ async def _sweep_site(url: str, *, settle_ms: int, max_pages: int) -> dict[str, 
         try:
             page = await context.new_page()
 
+            dns_cache: dict[str, bool] = {}
+
             async def guard(route) -> None:
                 try:
-                    if _blocked_request(route.request.url):
+                    url = route.request.url
+                    if _blocked_request(url) or await _blocked_request_async(url, dns_cache):
                         await route.abort()
                     else:
                         await route.continue_()

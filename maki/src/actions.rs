@@ -115,9 +115,11 @@ pub fn handle_action(app: &AppHandle, state: &Arc<AppState>, payload: &Value) {
     let bool_field = |name: &str| payload.get(name).and_then(|v| v.as_bool()).unwrap_or(false);
     match kind {
         "open" => windows::open_panel(app, state),
+        "focus" => windows::focus_presence(app),
         "collapse" => windows::collapse_panel(app, state),
         "refresh" | "retry" => {
             crate::poller::nudge();
+            crate::threads::nudge();
             crate::poller::nudge_knowledge();
         }
         "prompt" => crate::turns::submit_prompt(app, state, string_field("text")),
@@ -125,8 +127,80 @@ pub fn handle_action(app: &AppHandle, state: &Arc<AppState>, payload: &Value) {
         "voice-toggle" => crate::voice::toggle_voice(app, state),
         "voice-cancel" => crate::voice::voice_cancel(app, state),
         "view" => {
-            let view = if string_field("view") == "sheet" { "sheet" } else { "bar" };
+            let view = match string_field("view").as_str() {
+                "bar" => "bar",
+                "control" => "control",
+                _ => "workspace",
+            };
             state.core.lock().unwrap().presence_view = view.to_string();
+        }
+        "thread-open" => {
+            let id = string_field("threadId");
+            if !id.is_empty() {
+                crate::threads::select(app, state, Some(id));
+            }
+        }
+        "thread-home" => crate::threads::select(app, state, None),
+        "thread-refresh" => {
+            crate::threads::nudge();
+            crate::poller::nudge();
+        }
+        "thread-stop" => {
+            let id = string_field("threadId");
+            if !id.is_empty() {
+                crate::turns::stop_thread(app, state, id);
+            }
+        }
+        "thread-delete" => {
+            let id = string_field("threadId");
+            if !id.is_empty() {
+                crate::threads::mutate(app, state, "resident.threads.delete", json!({"threadId": id}));
+            }
+        }
+        "thread-move" => {
+            let id = string_field("threadId");
+            if !id.is_empty() {
+                let folder = payload
+                    .get("folderId")
+                    .and_then(|v| v.as_str())
+                    .filter(|value| !value.is_empty())
+                    .map(|value| value.to_string());
+                crate::threads::mutate(
+                    app,
+                    state,
+                    "resident.threads.move",
+                    json!({"threadId": id, "folderId": folder}),
+                );
+            }
+        }
+        "folder-create" => {
+            let name = string_field("name").trim().to_string();
+            if !name.is_empty() {
+                let mut params = json!({"name": name});
+                let thread_id = string_field("threadId");
+                if !thread_id.is_empty() {
+                    params["threadId"] = json!(thread_id);
+                }
+                crate::threads::mutate(app, state, "resident.folders.create", params);
+            }
+        }
+        "folder-rename" => {
+            let id = string_field("folderId");
+            let name = string_field("name").trim().to_string();
+            if !id.is_empty() && !name.is_empty() {
+                crate::threads::mutate(
+                    app,
+                    state,
+                    "resident.folders.rename",
+                    json!({"folderId": id, "name": name}),
+                );
+            }
+        }
+        "folder-delete" => {
+            let id = string_field("folderId");
+            if !id.is_empty() {
+                crate::threads::mutate(app, state, "resident.folders.delete", json!({"folderId": id}));
+            }
         }
         "profile-paused" => rpc_async(
             app.clone(),
@@ -236,6 +310,13 @@ pub fn handle_action(app: &AppHandle, state: &Arc<AppState>, payload: &Value) {
             };
             if key == "launchAtLogin" {
                 if let Err(error) = crate::native::set_launch_at_login(value) {
+                    // The native login item could not be changed: roll the
+                    // persisted setting back so the UI matches reality.
+                    {
+                        let mut core = state.core.lock().unwrap();
+                        core.settings.launch_at_login = !value;
+                        core.settings.save(&state.home);
+                    }
                     windows::set_notice(app, state, &truncate(&error, 120), 5000);
                 }
             }

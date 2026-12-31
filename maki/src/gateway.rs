@@ -79,15 +79,28 @@ fn parse_loopback_origin(raw: Option<String>) -> (String, String, u16) {
         .or_else(|| trimmed.strip_prefix("https://"))
         .unwrap_or(trimmed);
     let host_port = rest.split('/').next().unwrap_or("127.0.0.1:8000");
-    let (host, port) = match host_port.rsplit_once(':') {
-        Some((h, p)) => (
-            h.trim_matches(|c| c == '[' || c == ']').to_string(),
-            p.parse::<u16>().unwrap_or(8000),
-        ),
-        None => (host_port.to_string(), 8000),
+    let (raw_host, port) = if let Some(bracketed) = host_port.strip_prefix('[') {
+        if let Some((host, tail)) = bracketed.split_once(']') {
+            let port = tail
+                .strip_prefix(':')
+                .and_then(|p| p.parse::<u16>().ok())
+                .filter(|p| *p > 0)
+                .unwrap_or(8000);
+            (host.to_string(), port)
+        } else {
+            (host_port.to_string(), 8000)
+        }
+    } else {
+        match host_port.rsplit_once(':') {
+            Some((h, p)) if !h.contains(':') => (
+                h.to_string(),
+                p.parse::<u16>().ok().filter(|p| *p > 0).unwrap_or(8000),
+            ),
+            _ => (host_port.to_string(), 8000),
+        }
     };
-    let loopback = matches!(host.as_str(), "127.0.0.1" | "localhost" | "::1");
-    let host = if loopback { host } else { "127.0.0.1".to_string() };
+    let loopback = matches!(raw_host.as_str(), "127.0.0.1" | "localhost" | "::1");
+    let host = if loopback { raw_host } else { "127.0.0.1".to_string() };
     let port = if loopback { port } else { 8000 };
     let origin = if host == "::1" {
         format!("http://[::1]:{}", port)
@@ -262,8 +275,9 @@ impl Gateway {
         } else {
             Command::new(&binary)
         };
+        let port_text = self.port.to_string();
         command
-            .args(["service", "start", "--port", "8000"])
+            .args(["service", "start", "--port", port_text.as_str()])
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null());

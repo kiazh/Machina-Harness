@@ -532,7 +532,9 @@ def _atomic_write_file_at(
                 os.chmod(tmp_name, mode, dir_fd=dir_fd)
         # os.fdopen takes ownership (same seam the legacy path uses, so the
         # established ENOSPC fault-injection tests keep exercising this code).
-        handle = os.fdopen(tmp_fd, "w", encoding="utf-8")
+        # Binary mode writes UTF-8 bytes verbatim: text mode would translate
+        # newlines on Windows (LF -> CRLF) and change the exact file content.
+        handle = os.fdopen(tmp_fd, "wb")
     except BaseException:
         try:
             os.close(tmp_fd)
@@ -542,7 +544,7 @@ def _atomic_write_file_at(
         raise
     try:
         with handle:
-            handle.write(content)
+            handle.write(content.encode("utf-8"))
             handle.flush()
             os.fsync(handle.fileno())
         if dir_fd is not None:

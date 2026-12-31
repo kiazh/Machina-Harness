@@ -20,7 +20,8 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Request
 
 from machina import __version__
-from machina.api.auth import require_api_key
+from machina.api.auth import AuthContext, require_operator
+from machina.api.team_guard import claim_created_session, require_session_access
 from machina.core.context import context_manager
 from machina.core.session import session_manager
 from machina.core.turns import turn_active
@@ -283,7 +284,9 @@ async def _release_message(message_id: str, session_id: uuid.UUID, claim_token: 
         pass
 
 
-async def _send(request: Request, params: dict[str, Any]) -> dict[str, Any]:
+async def _send(
+    request: Request, params: dict[str, Any], auth: AuthContext | None = None
+) -> dict[str, Any]:
     message = params.get("message")
     if not isinstance(message, dict):
         raise ValueError("message is required")
@@ -301,6 +304,8 @@ async def _send(request: Request, params: dict[str, Any]) -> dict[str, Any]:
     if explicit_message_id:
         existing = await _message_session(explicit_message_id)
         if existing is not None:
+            if auth is not None:
+                await require_session_access(auth, existing, "write")
             return await _current_task(existing)
 
     task_ref = params.get("taskId") or message.get("taskId")
@@ -313,12 +318,16 @@ async def _send(request: Request, params: dict[str, Any]) -> dict[str, Any]:
             raise ValueError("taskId must be a Machina session id") from None
         if await session_manager.get_fresh(session_id) is None:
             raise ValueError("task not found")
+        if auth is not None:
+            await require_session_access(auth, session_id, "write")
     else:
         created = await gateway.call(
             "session.create",
             {"title": f"A2A: {text[:60]}", "agent": "harness"},
         )
         session_id = uuid.UUID(str(created["session"]["id"]))
+        if auth is not None:
+            await claim_created_session(auth, session_id)
         created_new = True
     claim_token: str | None = None
     if explicit_message_id:
@@ -385,22 +394,30 @@ async def _send(request: Request, params: dict[str, Any]) -> dict[str, Any]:
     return task
 
 
-async def _get(params: dict[str, Any]) -> dict[str, Any]:
+async def _get(
+    params: dict[str, Any], auth: AuthContext | None = None
+) -> dict[str, Any]:
     task_ref = params.get("id") or params.get("taskId")
     try:
         session_id = uuid.UUID(str(task_ref))
     except (TypeError, ValueError):
         raise ValueError("id must be a Machina session id") from None
+    if auth is not None:
+        await require_session_access(auth, session_id, "read")
     state, marker = await _task_state(session_id)
     return _task_payload(session_id, state, marker, await _history(session_id))
 
 
-async def _cancel(request: Request, params: dict[str, Any]) -> dict[str, Any]:
+async def _cancel(
+    request: Request, params: dict[str, Any], auth: AuthContext | None = None
+) -> dict[str, Any]:
     task_ref = params.get("id") or params.get("taskId")
     try:
         session_id = uuid.UUID(str(task_ref))
     except (TypeError, ValueError):
         raise ValueError("id must be a Machina session id") from None
+    if auth is not None:
+        await require_session_access(auth, session_id, "write")
     gateway = getattr(request.app.state, "gateway", None)
     if gateway is None:
         raise RuntimeError("A2A gateway not initialized")
@@ -434,8 +451,10 @@ async def a2a_agent_card(request: Request) -> dict[str, Any]:
     return agent_card(str(request.base_url))
 
 
-@router.post("/a2a", dependencies=[Depends(require_api_key)])
-async def a2a_dispatch(request: Request) -> dict[str, Any]:
+@router.post("/a2a")
+async def a2a_dispatch(
+    request: Request, auth: AuthContext = Depends(require_operator)
+) -> dict[str, Any]:
     try:
         raw = bytearray()
         async for chunk in request.stream():
@@ -452,11 +471,11 @@ async def a2a_dispatch(request: Request) -> dict[str, Any]:
     params = body.get("params") if isinstance(body.get("params"), dict) else {}
     try:
         if method == "message/send":
-            return {"jsonrpc": "2.0", "id": request_id, "result": await _send(request, params)}
+            return {"jsonrpc": "2.0", "id": request_id, "result": await _send(request, params, auth)}
         if method == "tasks/get":
-            return {"jsonrpc": "2.0", "id": request_id, "result": await _get(params)}
+            return {"jsonrpc": "2.0", "id": request_id, "result": await _get(params, auth)}
         if method == "tasks/cancel":
-            return {"jsonrpc": "2.0", "id": request_id, "result": await _cancel(request, params)}
+            return {"jsonrpc": "2.0", "id": request_id, "result": await _cancel(request, params, auth)}
         return _error(request_id, -32601, "Method not found")
     except ValueError as error:
         return _error(request_id, -32602, str(error))

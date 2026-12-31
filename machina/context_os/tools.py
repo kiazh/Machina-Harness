@@ -693,6 +693,16 @@ class ToolDispatcher:
     def _label(value: str, limit: int = _MAX_SCOPE_ECHO) -> str:
         return engine.bound_text(engine.redact_text(value or "-"), limit)
 
+    @classmethod
+    def _redact_checkpoint(cls, value: Any) -> Any:
+        if isinstance(value, str):
+            return engine.redact_text(value)
+        if isinstance(value, list):
+            return [cls._redact_checkpoint(item) for item in value]
+        if isinstance(value, dict):
+            return {key: cls._redact_checkpoint(item) for key, item in value.items()}
+        return value
+
     def _epoch(self, scope: engine.EffectiveScope) -> tuple[str, int]:
         epoch = self.store.scope_epoch(scope.project, scope.session)
         if epoch is None:
@@ -733,6 +743,9 @@ class ToolDispatcher:
             validated = engine.validate_checkpoint(raw)
         except ValueError as error:
             raise ToolError(ERR_INVALID_ARGUMENT, str(error)) from None
+        # Redact every persisted/rendered field before the digest and id are
+        # derived, so a secret in a checkpoint is never stored or echoed.
+        validated = self._redact_checkpoint(validated)
         digest = engine.checkpoint_digest(validated)
         checkpoint_id = engine.make_checkpoint_id(scope.project, scope.session, validated)
         rendered_lines = engine.render_checkpoint_lines(validated)
@@ -855,6 +868,8 @@ class ToolDispatcher:
             adaptive_l1 if mode_requested == "adaptive" else None,
             adaptive_l2 if mode_requested == "adaptive" else None,
             checkpoint_digest,
+            kind=source_kind,
+            source_label=source_label,
         )
         pack = engine.pack_view(
             entries,

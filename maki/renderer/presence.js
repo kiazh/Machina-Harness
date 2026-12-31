@@ -3,7 +3,8 @@
 (() => {
   const params = new URLSearchParams(location.search);
   const previewShell = params.get('shell') || 'compact';
-  const previewView = params.get('view') || (previewShell === 'sheet' ? 'sheet' : 'bar');
+  const previewView = params.get('view') || '';
+  const previewThread = params.get('thread') || '';
   const previewNotch = (params.get('notch') || '264x32').split('x').map(Number);
   const previewBridge = window.maki ? null : createPreviewBridge(previewShell);
   const bridge = window.maki || previewBridge;
@@ -12,47 +13,131 @@
   const dom = {
     notchShell: $('notchShell'),
     eyeCanvas: $('eyeCanvas'),
+    backdrop: $('backdropCanvas'),
     surfaceWrap: $('surfaceWrap'),
-    surface: $('surface'),
-    fieldCanvas: $('fieldCanvas'),
-    voiceToggle: $('voiceToggle'),
+    glanceView: $('glanceView'),
+    glanceForm: $('glanceForm'),
+    glanceInput: $('glanceInput'),
+    glanceSend: $('glanceSend'),
+    glanceReply: $('glanceReply'),
+    glanceStatus: $('glanceStatus'),
+    glanceVoice: $('glanceVoice'),
+    glanceOpen: $('glanceOpen'),
+    glanceTask: $('glanceTask'),
+    glanceTaskTitle: $('glanceTaskTitle'),
+    glanceQuestions: $('glanceQuestions'),
+    workspaceView: $('workspaceView'),
+    railStatus: $('railStatus'),
+    railStatusText: $('railStatusText'),
+    railToggle: $('railToggle'),
+    newChatButton: $('newChatButton'),
+    railScroll: $('railScroll'),
+    homeRowHost: $('homeRowHost'),
+    taskCount: $('taskCount'),
+    newFolderButton: $('newFolderButton'),
+    taskList: $('taskList'),
+    voiceButton: $('voiceButton'),
+    voiceLabel: $('voiceLabel'),
+    voiceShortcut: $('voiceShortcut'),
+    controlButton: $('controlButton'),
+    mainPane: $('mainPane'),
+    chatCrumb: $('chatCrumb'),
+    chatTitle: $('chatTitle'),
+    chatSubtitle: $('chatSubtitle'),
+    chatStatusChip: $('chatStatusChip'),
+    stopButton: $('stopButton'),
+    messageScroll: $('messageScroll'),
+    transcript: $('transcript'),
+    questionHost: $('questionHost'),
     composerForm: $('composerForm'),
     composerInput: $('composerInput'),
+    voiceToggle: $('voiceToggle'),
     sendButton: $('sendButton'),
-    stopButton: $('stopButton'),
-    questionHost: $('questionHost'),
-    barFoot: $('barFoot'),
-    barStatus: $('barStatus'),
-    manageButton: $('manageButton'),
-    sheetView: $('sheetView'),
-    sheetDone: $('sheetDone'),
-    sheetScroll: $('sheetScroll'),
-    sheetHost: $('sheetHost'),
+    composerStop: $('composerStop'),
+    composerHint: $('composerHint'),
+    composerStatus: $('composerStatus'),
+    controlView: $('controlView'),
+    controlTitle: $('controlTitle'),
+    controlBack: $('controlBack'),
+    controlTabs: $('controlTabs'),
+    controlScroll: $('controlScroll'),
+    controlHost: $('controlHost'),
   };
 
   const ui = {
     shell: 'compact',
-    view: 'bar',
     snapshot: null,
+    controlOpen: false,
+    controlTab: 'general',
+    selectedThreadId: null,
+    pendingThreadSelection: null,
+    sidebarAction: null,
+    collapsedFolders: loadCollapsedFolders(),
     pointer: { x: 0, y: 0 },
     noticeText: '',
     noticeUntil: 0,
-    noticeShownId: null,
     noticeTimer: null,
+    noticeShownId: null,
     questionSig: '',
-    sheetSig: '',
     voice: null,
-    voiceAppliedTranscript: '',
-    lastRequestedHeight: 0,
+    voiceApplied: '',
+    reduceMotion: false,
+    sidebarSig: '',
+    headerSig: '',
+    transcriptSig: '',
+    transcriptMsgsSig: '',
+    transcriptLiveSig: '',
+    transcriptThreadId: '',
+    headerTitle: '',
+    statusKey: '',
+    voiceButtonsKey: '',
+    composerStateKey: '',
+    stopStateKey: '',
+    controlSig: '',
+    controlTabsSig: '',
     resizeScheduled: false,
     resizeForce: false,
-    reduceMotion: false,
+    lastRequestedHeight: 0,
+    forceScroll: false,
+    pendingFocus: false,
+    pendingInputText: '',
+    glanceTaskId: '',
+    glanceTaskKey: '',
+    glanceAskAt: 0,
+    glanceAskPending: false,
+    glanceReply: null,
+    glanceReplyKey: '',
+    expanded: false,
+    closeTimer: 0,
   };
 
   // ─── Helpers ──────────────────────────────────────────────────────────
 
   function invokeAction(type, payload = {}) {
     return Promise.resolve(bridge.invoke('maki:action', { type, ...payload })).catch(() => null);
+  }
+
+  function setText(el, text) {
+    if (el && el.textContent !== text) el.textContent = text;
+  }
+
+  function setHidden(el, hidden) {
+    if (el && el.hidden !== Boolean(hidden)) el.hidden = Boolean(hidden);
+  }
+
+  function setAttr(el, name, value) {
+    if (!el) return;
+    const next = String(value);
+    if (el.getAttribute(name) !== next) el.setAttribute(name, next);
+  }
+
+  function setClass(el, name, on) {
+    if (el && el.classList.contains(name) !== Boolean(on)) el.classList.toggle(name, Boolean(on));
+  }
+
+  function setBodyData(key, value) {
+    const next = String(value ?? '');
+    if ((document.body.dataset[key] ?? '') !== next) document.body.dataset[key] = next;
   }
 
   function h(tag, attrs = {}, ...children) {
@@ -62,6 +147,7 @@
       if (key === 'class') el.className = value;
       else if (key === 'dataset') Object.assign(el.dataset, value);
       else if (key === 'style' && typeof value === 'object') Object.assign(el.style, value);
+      else if (key === 'html') el.innerHTML = value;
       else if (key.startsWith('on') && typeof value === 'function') {
         el.addEventListener(key.slice(2).toLowerCase(), value);
       } else if (value === true) el.setAttribute(key, '');
@@ -72,6 +158,59 @@
       el.append(child instanceof Node ? child : document.createTextNode(String(child)));
     }
     return el;
+  }
+
+  const ICONS = {
+    spinner: '<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5.4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-dasharray="22 12" stroke-linecap="round"/></svg>',
+    check: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.2 8.4l3.1 3.1 6.5-6.9" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+    alert: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.6l5.8 10.2H2.2L8 2.6z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M8 6.4v3.1M8 11.3v.2" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>',
+    clock: '<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5.5" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M8 4.9V8l2.1 1.3" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>',
+    dash: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 8h8" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg>',
+    bolt: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8.9 1.8 3.5 9.1h3.7l-.9 5.1L11.9 7H8.2l.7-5.2z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg>',
+    chevron: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3.2 10.8 8 6 12.8" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+    folder: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M1.8 4.3c0-.7.5-1.2 1.2-1.2h3l1.3 1.4h5.7c.7 0 1.2.5 1.2 1.2v6.2c0 .7-.5 1.2-1.2 1.2H3c-.7 0-1.2-.5-1.2-1.2V4.3z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg>',
+    trash: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.8 4.2h10.4M6.2 4.2V2.9h3.6v1.3M4.2 4.2l.6 8.1c0 .6.5 1 1.1 1h4.2c.6 0 1-.4 1.1-1l.6-8.1M6.6 6.8v4M9.4 6.8v4" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+    pencil: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10.4 2.9 13.1 5.6 6.2 12.5 2.9 13.1 3.5 9.8 10.4 2.9zM9.3 4 12 6.7" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  };
+
+  const WORKER_LABEL = {
+    queued: 'Queued',
+    pending: 'Queued',
+    running: 'Working',
+    waiting_approval: 'Needs approval',
+    complete: 'Done',
+    error: 'Failed',
+    cancelled: 'Stopped',
+    interrupted: 'Interrupted',
+  };
+
+  const THREAD_LABEL = {
+    working: 'Working',
+    waiting: 'Needs you',
+    done: 'Done',
+    failed: 'Failed',
+    interrupted: 'Interrupted',
+  };
+
+  function statusGlyphKey(status) {
+    switch (status) {
+      case 'working':
+      case 'queued':
+      case 'pending':
+      case 'running':
+        return 'spinner';
+      case 'waiting':
+      case 'waiting_approval':
+        return 'clock';
+      case 'done':
+      case 'complete':
+        return 'check';
+      case 'failed':
+      case 'error':
+        return 'alert';
+      default:
+        return 'dash';
+    }
   }
 
   function shortText(value, max = 80) {
@@ -105,73 +244,21 @@
     const hours = Math.round(minutes / 60);
     if (hours < 24) return `${hours}h ago`;
     const days = Math.round(hours / 24);
-    return `${days}d ago`;
+    if (days < 7) return `${days}d ago`;
+    return date.toLocaleDateString([], { month: 'short', day: 'numeric' });
   }
 
-  function textButton(label, action, payload = {}, extraClass = '') {
-    return h('button', {
-      class: `text-button ${extraClass}`.trim(),
-      type: 'button',
-      onclick: (event) => {
-        event.preventDefault();
-        invokeAction(action, payload);
-      },
-    }, label);
-  }
-
-  function statusBlock(title, lines = [], actions = []) {
-    return h('header', { class: 'status' },
-      h('h1', { class: 'status-title' }, title),
-      ...arrays(lines).filter(Boolean).map((line) => h('p', { class: 'status-text' }, line)),
-      actions.length ? h('div', { class: 'actions-row' }, ...actions) : null,
-    );
-  }
-
-  function section(title, { meta = '', tools = null, children = [] } = {}) {
-    return h('section', { class: 'section' },
-      h('div', { class: 'section-head' },
-        h('h2', { class: 'section-title' }, title),
-        meta || tools ? h('div', { class: 'section-tools' },
-          meta ? h('span', { class: 'section-meta' }, meta) : null,
-          tools,
-        ) : null,
-      ),
-      ...children,
-    );
-  }
-
-  function ledgerRow({ title, note = '', meta = '', metaClass = '', actions = null }) {
-    return h('div', { class: 'row' },
-      h('div', { class: 'row-main' },
-        h('p', { class: 'row-title' }, title),
-        note ? h('p', { class: 'row-note' }, note) : null,
-        actions && actions.length ? h('div', { class: 'row-actions' }, actions) : null,
-      ),
-      meta ? h('span', { class: `row-meta ${metaClass}`.trim() }, meta) : null,
-    );
-  }
-
-  function emptyCopy(text) {
-    return h('p', { class: 'empty-copy' }, text);
-  }
-
-  function facts(rows) {
-    const list = h('dl', { class: 'facts' });
-    for (const [label, value] of rows) {
-      list.append(h('dt', {}, label), h('dd', {}, value));
-    }
-    return list;
-  }
-
-  function toggleSwitch(checked, onChange, label) {
-    return h('button', {
-      class: 'switch',
-      type: 'button',
-      role: 'switch',
-      'aria-checked': checked ? 'true' : 'false',
-      'aria-label': label,
-      onclick: () => onChange(!checked),
-    });
+  function dayLabel(value) {
+    const date = parseDate(value);
+    if (!date) return '';
+    const today = new Date();
+    const yesterday = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1);
+    const sameDay = (a, b) => a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
+    if (sameDay(date, today)) return 'Today';
+    if (sameDay(date, yesterday)) return 'Yesterday';
+    const opts = { month: 'short', day: 'numeric' };
+    if (date.getFullYear() !== today.getFullYear()) opts.year = 'numeric';
+    return date.toLocaleDateString([], opts);
   }
 
   function formatPlatform(platform) {
@@ -188,10 +275,78 @@
     if (!snapshot) return 'idle';
     if (snapshot.connection !== 'live') return 'offline';
     if (snapshot.mood) return snapshot.mood;
-    if (isBusy(snapshot)) return 'working';
+    if (isBusy(snapshot) || snapshot.voice?.active) return 'working';
+    if (snapshot.activeTask && ['working', 'waiting'].includes(snapshot.activeTask.status)) return 'working';
+    const activeWorkers = arrays(snapshot.workers).filter((w) => ['running', 'queued', 'pending', 'waiting_approval'].includes(String(w.status || '')));
+    if (activeWorkers.length) return 'working';
     if (snapshot.lastReply && Date.now() - (snapshot.lastReply.at || 0) < 1800) return 'happy';
     if (snapshot.status?.profile?.paused) return 'waiting';
     return 'idle';
+  }
+
+  // ─── Safe rich text ───────────────────────────────────────────────────
+
+  function appendInline(parent, text) {
+    const pattern = /(\*\*[^*]+\*\*|`[^`]+`|https?:\/\/[^\s<>"')]+)/g;
+    let last = 0;
+    let match;
+    while ((match = pattern.exec(text))) {
+      if (match.index > last) parent.append(document.createTextNode(text.slice(last, match.index)));
+      const token = match[0];
+      if (token.startsWith('**')) {
+        const strong = document.createElement('strong');
+        strong.textContent = token.slice(2, -2);
+        parent.append(strong);
+      } else if (token.startsWith('`')) {
+        const code = document.createElement('code');
+        code.textContent = token.slice(1, -1);
+        parent.append(code);
+      } else {
+        const link = document.createElement('a');
+        link.href = token;
+        link.rel = 'noreferrer';
+        link.textContent = token;
+        link.addEventListener('click', (event) => event.preventDefault());
+        parent.append(link);
+      }
+      last = match.index + token.length;
+    }
+    if (last < text.length) parent.append(document.createTextNode(text.slice(last)));
+  }
+
+  function richText(text) {
+    const frag = document.createDocumentFragment();
+    const blocks = String(text || '').replace(/\r\n/g, '\n').split(/\n{2,}/);
+    for (const block of blocks) {
+      const trimmed = block.trim();
+      if (!trimmed) continue;
+      const lines = trimmed.split('\n');
+      const listPattern = /^\s*([-*•]|\d+[.)])\s+/;
+      const isList = lines.every((line) => listPattern.test(line));
+      if (isList) {
+        const ordered = lines.every((line) => /^\s*\d+[.)]\s+/.test(line));
+        const list = document.createElement(ordered ? 'ol' : 'ul');
+        for (const line of lines) {
+          const item = document.createElement('li');
+          appendInline(item, line.replace(listPattern, ''));
+          list.append(item);
+        }
+        frag.append(list);
+      } else {
+        const p = document.createElement('p');
+        lines.forEach((line, index) => {
+          if (index) p.append(document.createElement('br'));
+          appendInline(p, line);
+        });
+        frag.append(p);
+      }
+    }
+    if (!frag.childNodes.length) {
+      const p = document.createElement('p');
+      p.textContent = String(text || '');
+      frag.append(p);
+    }
+    return frag;
   }
 
   // ─── Eyes ─────────────────────────────────────────────────────────────
@@ -203,11 +358,8 @@
     height: 36,
     gaze: { x: 0, y: 0 },
     target: { x: 0, y: 0 },
-    blinking: false,
-    blinkStart: 0,
     raf: null,
     last: 0,
-    nextBlinkTimer: null,
     activeUntil: 0,
   };
 
@@ -222,6 +374,7 @@
     if (!dom.notchShell) return;
     const rect = dom.notchShell.getBoundingClientRect();
     if (!rect.width || !rect.height) return;
+    eyeState.rect = { left: rect.left, top: rect.top, width: rect.width, height: rect.height };
     const dpr = Math.min(2.5, window.devicePixelRatio || 1);
     eyeState.width = rect.width;
     eyeState.height = rect.height;
@@ -231,22 +384,13 @@
     drawEyes(performance.now());
   }
 
-  function scheduleBlink() {
-    clearTimeout(eyeState.nextBlinkTimer);
-    eyeState.blinking = false;
-  }
-
-  function eyeMood() {
-    return document.body.dataset.mood || 'idle';
-  }
-
   function drawEyes(now) {
     const ctx = eyeState.ctx;
     if (!ctx) return;
     const w = eyeState.width;
     const h = eyeState.height;
     ctx.clearRect(0, 0, w, h);
-    const mood = eyeMood();
+    const mood = document.body.dataset.mood || 'idle';
     const win = document.body.dataset.platform === 'win32';
     const eyeEdge = win ? 24 : 20.5;
     const centers = [eyeEdge, w - eyeEdge];
@@ -272,7 +416,7 @@
     }
     const gx = ui.reduceMotion ? 0 : eyeState.gaze.x;
     const gy = ui.reduceMotion ? 0 : eyeState.gaze.y;
-    ctx.fillStyle = offline ? 'rgba(240, 245, 255, 0.5)' : '#f0f5ff';
+    ctx.fillStyle = offline ? 'rgba(247, 243, 232, 0.4)' : '#f7f3e8';
     for (const cx of centers) {
       ctx.beginPath();
       ctx.roundRect(cx - eyeW / 2 + gx, baseY - eyeH / 2 + gy, eyeW, eyeH, eyeW / 2);
@@ -298,9 +442,23 @@
     if (!settled || now < eyeState.activeUntil) requestEyeFrame();
   }
 
+  function clamp(value, min, max) {
+    return Math.min(max, Math.max(min, value));
+  }
+
+  let eyeGazeRaf = 0;
+
+  function scheduleEyeGaze() {
+    if (eyeGazeRaf) return;
+    eyeGazeRaf = requestAnimationFrame(() => {
+      eyeGazeRaf = 0;
+      updateEyeGaze();
+    });
+  }
+
   function updateEyeGaze() {
     if (!dom.notchShell) return;
-    const rect = dom.notchShell.getBoundingClientRect();
+    const rect = eyeState.rect || dom.notchShell.getBoundingClientRect();
     const win = document.body.dataset.platform === 'win32';
     const centerX = rect.left + rect.width / 2;
     if (ui.reduceMotion) {
@@ -317,168 +475,177 @@
     requestEyeFrame();
   }
 
-  function clamp(value, min, max) {
-    return Math.min(max, Math.max(min, value));
-  }
-
-  // ─── Reactive dot-matrix field ────────────────────────────────────────
+  // ─── Quiet contour backdrop ───────────────────────────────────────────
   //
-  // A small glyph field etched beneath the command input. It stays still
-  // until the pointer crosses it, then bends and heats around the cursor like
-  // a thermal lens. While Maki is working a pulse runs through it. Rendering
-  // stops whenever the surface is closed or the heat has cooled.
+  // A static, monochrome topographic field drawn once per size: marching
+  // squares over value noise and a few soft hills, in white at very low
+  // opacity. No stars, washes, color arcs, or pointer tracking.
 
-  const field = {
+  const backdrop = {
     canvas: null,
     ctx: null,
     w: 0,
     h: 0,
     dpr: 1,
-    cols: 0,
-    rows: 0,
-    cellW: 8,
-    cellH: 10,
-    heat: new Float32Array(0),
-    pointer: { x: -999, y: -999, inside: false },
-    raf: 0,
-    lastDraw: 0,
-    working: false,
-    until: 0,
-    glyphs: ['·', '·', '·', '·', '+', '-', ':', '=', '∙', 'x', '/', '\\', '°', '∴'],
   };
 
-  function fieldHash(a, b) {
-    const value = Math.sin(a * 127.1 + b * 311.7 + 17.73) * 43758.5453;
-    return value - Math.floor(value);
+  function hash2(ix, iy, seed) {
+    let value = Math.imul(ix | 0, 374761393) + Math.imul(iy | 0, 668265263) + Math.imul(seed | 0, 1274126177);
+    value = Math.imul(value ^ (value >>> 13), 1274126177);
+    value ^= value >>> 16;
+    return (value >>> 0) / 4294967295;
   }
 
-  function setupField() {
-    field.canvas = dom.fieldCanvas;
-    field.ctx = field.canvas.getContext('2d');
+  function smoothstep(t) {
+    return t * t * (3 - 2 * t);
   }
 
-  function resizeField() {
-    if (!field.canvas || !field.ctx) return;
-    const rect = field.canvas.getBoundingClientRect();
-    const width = Math.max(1, Math.round(rect.width));
-    const height = Math.max(1, Math.round(rect.height));
-    if (!width || !height) return;
-    const dpr = Math.min(2, window.devicePixelRatio || 1);
-    if (field.w === width && field.h === height && field.dpr === dpr) return;
-    field.w = width;
-    field.h = height;
-    field.dpr = dpr;
-    field.canvas.width = Math.round(width * dpr);
-    field.canvas.height = Math.round(height * dpr);
-    field.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    field.cols = Math.max(1, Math.ceil(width / field.cellW));
-    field.rows = Math.max(1, Math.ceil(height / field.cellH));
-    field.heat = new Float32Array(field.cols * field.rows);
-    field.lastDraw = 0;
-    if (ui.reduceMotion) drawField(performance.now());
+  function valueNoise(x, y, seed) {
+    const ix = Math.floor(x);
+    const iy = Math.floor(y);
+    const fx = smoothstep(x - ix);
+    const fy = smoothstep(y - iy);
+    const a = hash2(ix, iy, seed);
+    const b = hash2(ix + 1, iy, seed);
+    const c = hash2(ix, iy + 1, seed);
+    const d = hash2(ix + 1, iy + 1, seed);
+    return a + (b - a) * fx + (c - a) * fy + (a - b - c + d) * fx * fy;
   }
 
-  function warmField(ms = 1100) {
-    if (ui.shell === 'compact' || dom.surfaceWrap.hidden) return;
-    if (ui.reduceMotion) {
-      drawField(performance.now());
-      return;
-    }
-    field.until = Math.max(field.until, performance.now() + ms);
-    if (!field.raf) field.raf = requestAnimationFrame(fieldFrame);
+  function terrain(px, py) {
+    const noise =
+      valueNoise(px * 2.4 + 1.3, py * 2.4 + 0.7, 17) * 0.55 +
+      valueNoise(px * 5.2 + 4.2, py * 5.2 + 2.8, 31) * 0.3 +
+      valueNoise(px * 11 + 7.7, py * 11 + 1.1, 53) * 0.15;
+    const hill = (cx, cy, sx, sy, amp) => {
+      const dx = (px - cx) / sx;
+      const dy = (py - cy) / sy;
+      return amp * Math.exp(-(dx * dx + dy * dy) * 0.5);
+    };
+    return (
+      noise * 0.45 +
+      hill(0.78, 0.18, 0.2, 0.22, 0.62) +
+      hill(0.18, 0.82, 0.22, 0.2, 0.46) +
+      hill(0.5, 0.5, 0.12, 0.16, 0.22)
+    );
   }
 
-  function stopField() {
-    if (field.raf) cancelAnimationFrame(field.raf);
-    field.raf = 0;
-    field.pointer.inside = false;
-    field.pointer.x = -999;
-    field.pointer.y = -999;
-    field.working = false;
-    field.heat.fill(0);
-  }
-
-  function fieldFrame(now) {
-    field.raf = 0;
-    if (ui.shell === 'compact' || dom.surfaceWrap.hidden) return;
-    if (field.lastDraw && now - field.lastDraw < 32) {
-      field.raf = requestAnimationFrame(fieldFrame);
-      return;
-    }
-    const energy = drawField(now);
-    field.lastDraw = now;
-    if (field.working) field.until = Math.max(field.until, now + 250);
-    if (now < field.until || energy > 0.03) {
-      field.raf = requestAnimationFrame(fieldFrame);
-    }
-  }
-
-  function drawField(now) {
-    const ctx = field.ctx;
-    if (!ctx || !field.cols || !field.rows) return 0;
-    const { cols, rows, cellW, cellH, glyphs } = field;
-    ctx.clearRect(0, 0, field.w, field.h);
-    ctx.font = '10px ui-monospace, "SF Mono", "Cascadia Mono", Menlo, monospace';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    const px = field.pointer.inside ? field.pointer.x : -999;
-    const py = field.pointer.inside ? field.pointer.y : -999;
-    const seconds = now * 0.001;
-    const still = ui.reduceMotion;
-    let energy = 0;
-    for (let row = 0; row < rows; row += 1) {
-      for (let col = 0; col < cols; col += 1) {
-        const index = row * cols + col;
-        const base = fieldHash(col * 1.7 + 0.3, row * 2.3 + 0.8);
-        let heat = still ? 0 : field.heat[index] * 0.93;
-        let cx = col * cellW + cellW / 2 + (fieldHash(col, row) - 0.5) * 1.4;
-        let cy = row * cellH + cellH / 2 + (fieldHash(row + 4, col + 9) - 0.5) * 2.2;
-        let dx = cx - px;
-        let dy = cy - py;
-        const distance = Math.hypot(dx, dy);
-        if (distance < 68) {
-          const push = 1 - distance / 68;
-          if (!still) heat = Math.min(1.3, heat + push * push * 0.6);
-          const shift = (still ? 0 : 8) * push * push;
-          cx += (dx / (distance || 1)) * shift;
-          cy += (dy / (distance || 1)) * shift;
-        }
-        if (!still) {
-          field.heat[index] = heat;
-          if (heat > 0.03) energy += heat;
-        }
-        if (base < 0.2) continue;
-        let alpha = 0.12 + base * 0.17;
-        let glyph = glyphs[Math.floor(fieldHash(col * 3.1 + 2, row * 1.9) * glyphs.length)];
-        let color = `rgba(186, 208, 245, ${alpha.toFixed(3)})`;
-        if (field.working && !still) {
-          const wave = Math.sin(col * 0.36 - seconds * 2.7 + row * 0.6);
-          const pulse = Math.max(0, wave);
-          alpha += pulse * 0.34;
-          if (pulse > 0.7) {
-            color = `rgba(200, 255, 58, ${(0.38 + pulse * 0.52).toFixed(3)})`;
-            glyph = glyphs[(Math.floor(fieldHash(col * 3.1 + 2, row * 1.9) * glyphs.length) + Math.floor(seconds * 9) + col) % glyphs.length];
-          } else {
-            color = `rgba(186, 208, 245, ${alpha.toFixed(3)})`;
-          }
-        }
-        if (heat > 0.06) {
-          const level = Math.min(1, heat);
-          const red = Math.round(186 + (200 - 186) * level);
-          const green = Math.round(208 + (255 - 208) * level);
-          const blue = Math.round(245 + (58 - 245) * level);
-          const alphaHeat = Math.min(1, alpha + level * 0.64);
-          color = `rgba(${red}, ${green}, ${blue}, ${alphaHeat.toFixed(3)})`;
-          glyph = glyphs[(glyphs.indexOf(glyph) + Math.floor(level * 3)) % glyphs.length];
-        }
-        ctx.fillStyle = color;
-        ctx.fillText(glyph, cx, cy);
+  function drawBackdrop() {
+    const ctx = backdrop.ctx;
+    const w = backdrop.w;
+    const h = backdrop.h;
+    if (!ctx || !w || !h) return;
+    ctx.clearRect(0, 0, w, h);
+    const step = 6;
+    const cols = Math.ceil(w / step) + 2;
+    const rows = Math.ceil(h / step) + 2;
+    const vals = new Float32Array(cols * rows);
+    let lo = Infinity;
+    let hi = -Infinity;
+    for (let j = 0; j < rows; j += 1) {
+      for (let i = 0; i < cols; i += 1) {
+        const value = terrain((i * step) / h, (j * step) / h);
+        vals[j * cols + i] = value;
+        if (value < lo) lo = value;
+        if (value > hi) hi = value;
       }
     }
-    return energy;
+    const span = hi - lo || 1;
+    for (let k = 0; k < vals.length; k += 1) vals[k] = (vals[k] - lo) / span;
+    const levelCount = 18;
+    const levels = [];
+    for (let k = 1; k < levelCount; k += 1) {
+      levels.push({ level: k / levelCount, major: k % 4 === 0, segs: [] });
+    }
+    for (let j = 0; j < rows - 1; j += 1) {
+      const y0 = j * step;
+      const y1 = y0 + step;
+      for (let i = 0; i < cols - 1; i += 1) {
+        const x0 = i * step;
+        const x1 = x0 + step;
+        const v00 = vals[j * cols + i];
+        const v10 = vals[j * cols + i + 1];
+        const v11 = vals[(j + 1) * cols + i + 1];
+        const v01 = vals[(j + 1) * cols + i];
+        const cmin = Math.min(v00, v10, v11, v01);
+        const cmax = Math.max(v00, v10, v11, v01);
+        for (const lv of levels) {
+          const level = lv.level;
+          if (level <= cmin || level >= cmax) continue;
+          const pts = [];
+          if ((v00 < level) !== (v10 < level)) {
+            const t = (level - v00) / (v10 - v00);
+            pts.push(x0 + t * step, y0);
+          }
+          if ((v10 < level) !== (v11 < level)) {
+            const t = (level - v10) / (v11 - v10);
+            pts.push(x1, y0 + t * step);
+          }
+          if ((v11 < level) !== (v01 < level)) {
+            const t = (level - v11) / (v01 - v11);
+            pts.push(x1 - t * step, y1);
+          }
+          if ((v01 < level) !== (v00 < level)) {
+            const t = (level - v01) / (v00 - v01);
+            pts.push(x0, y1 - t * step);
+          }
+          if (pts.length === 4) {
+            lv.segs.push(pts[0], pts[1], pts[2], pts[3]);
+          } else if (pts.length === 8) {
+            const mx = (x0 + x1) / 2;
+            const my = (y0 + y1) / 2;
+            lv.segs.push(pts[0], pts[1], mx, my, mx, my, pts[2], pts[3]);
+            lv.segs.push(pts[4], pts[5], mx, my, mx, my, pts[6], pts[7]);
+          }
+        }
+      }
+    }
+    ctx.lineCap = 'round';
+    for (const lv of levels) {
+      if (!lv.segs.length) continue;
+      ctx.beginPath();
+      for (let s = 0; s < lv.segs.length; s += 4) {
+        ctx.moveTo(lv.segs[s], lv.segs[s + 1]);
+        ctx.lineTo(lv.segs[s + 2], lv.segs[s + 3]);
+      }
+      ctx.strokeStyle = `rgba(244, 242, 238, ${lv.major ? 0.065 : 0.03})`;
+      ctx.lineWidth = lv.major ? 0.85 : 0.65;
+      ctx.stroke();
+    }
   }
 
-  // ─── Surface sizing & views ───────────────────────────────────────────
+  function setupBackdrop() {
+    backdrop.canvas = dom.backdrop;
+    if (!backdrop.canvas) return;
+    backdrop.ctx = backdrop.canvas.getContext('2d');
+    resizeBackdrop();
+  }
+
+  function resizeBackdrop() {
+    const canvas = backdrop.canvas;
+    if (!canvas || ui.shell !== 'panel' || ui.controlOpen) return;
+    const rect = canvas.getBoundingClientRect();
+    if (rect.width < 10 || rect.height < 10) return;
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const width = Math.round(rect.width);
+    const height = Math.round(rect.height);
+    if (backdrop.w === width && backdrop.h === height && backdrop.dpr === dpr) return;
+    backdrop.w = width;
+    backdrop.h = height;
+    backdrop.dpr = dpr;
+    canvas.width = Math.round(width * dpr);
+    canvas.height = Math.round(height * dpr);
+    backdrop.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    drawBackdrop();
+  }
+
+  // ─── Surface sizing & shell ───────────────────────────────────────────
+
+  function visibleSurface() {
+    if (ui.shell === 'glance') return dom.glanceView;
+    if (ui.shell === 'panel') return dom.workspaceView;
+    return null;
+  }
 
   function requestResize(force = false) {
     if (force) ui.resizeForce = true;
@@ -489,31 +656,13 @@
       const mustResize = ui.resizeForce;
       ui.resizeForce = false;
       if (ui.shell === 'compact' || dom.surfaceWrap.hidden) return;
-      const top = parseFloat(getComputedStyle(document.body).getPropertyValue('--surface-top')) || 38;
-      const desired = Math.ceil(top + dom.surface.getBoundingClientRect().height + 8);
+      const surface = visibleSurface();
+      if (!surface || surface.hidden) return;
+      const desired = Math.ceil(surface.getBoundingClientRect().bottom + 8);
       if (!mustResize && Math.abs(desired - ui.lastRequestedHeight) < 1) return;
       ui.lastRequestedHeight = desired;
       Promise.resolve(bridge.invoke('maki:resize', { height: desired })).catch(() => {});
     });
-  }
-
-  function setView(view) {
-    ui.view = view === 'sheet' ? 'sheet' : 'bar';
-    document.body.dataset.view = ui.view;
-    const sheet = ui.view === 'sheet';
-    dom.sheetView.hidden = !sheet;
-    dom.barFoot.hidden = sheet;
-    if (sheet) {
-      renderSheet(true);
-      requestAnimationFrame(() => {
-        dom.sheetScroll.scrollTop = 0;
-        resizeField();
-        warmField(650);
-        dom.sheetScroll.focus({ preventScroll: true });
-      });
-    }
-    invokeAction('view', { view: ui.view });
-    requestResize(true);
   }
 
   function applyNotchMetrics(metrics) {
@@ -533,161 +682,417 @@
     if (typeof shell === 'object' && shell.metrics) applyNotchMetrics(shell.metrics);
     const wasOpen = ui.shell === 'glance' || ui.shell === 'panel';
     ui.shell = state || 'compact';
-    document.body.dataset.shell = ui.shell;
     const open = ui.shell === 'glance' || ui.shell === 'panel';
     if (!open) {
-      ui.view = 'bar';
+      clearTimeout(ui.closeTimer);
+      ui.controlOpen = false;
+      ui.glanceAskAt = 0;
+      ui.glanceAskPending = false;
+      ui.glanceReply = null;
+      ui.glanceReplyKey = '';
+      setHidden(dom.glanceReply, true);
       document.body.dataset.view = 'bar';
-      dom.sheetView.hidden = true;
-      dom.barFoot.hidden = false;
+      dom.notchShell.setAttribute('aria-expanded', 'false');
+      if (wasOpen && !dom.surfaceWrap.hidden) {
+        // Slide the same surface back up into the notch. Keep the previous
+        // shell attribute until the animation finishes so the glance/panel
+        // geometry never jumps to full size mid-close.
+        dom.surfaceWrap.classList.add('is-closing');
+        ui.closeTimer = setTimeout(() => {
+          dom.surfaceWrap.hidden = true;
+          dom.surfaceWrap.classList.remove('is-closing');
+          dom.glanceView.hidden = true;
+          dom.workspaceView.hidden = true;
+          document.body.dataset.shell = 'compact';
+          requestAnimationFrame(resizeEyes);
+        }, 175);
+        return;
+      }
       dom.surfaceWrap.hidden = true;
-      stopField();
+      dom.glanceView.hidden = true;
+      dom.workspaceView.hidden = true;
+      document.body.dataset.shell = 'compact';
+      updateAll(true);
+      requestAnimationFrame(resizeEyes);
+      requestResize(true);
+      return;
+    }
+    clearTimeout(ui.closeTimer);
+    dom.surfaceWrap.classList.remove('is-closing');
+    document.body.dataset.shell = ui.shell;
+    if (!wasOpen) ui.lastRequestedHeight = 0;
+    dom.surfaceWrap.hidden = false;
+    dom.glanceView.hidden = ui.shell !== 'glance';
+    dom.workspaceView.hidden = ui.shell !== 'panel';
+    if (ui.shell === 'glance') {
+      document.body.dataset.view = 'bar';
+      renderGlance();
+      if (ui.pendingInputText) {
+        dom.glanceInput.value = ui.pendingInputText;
+        ui.pendingInputText = '';
+      }
     } else {
-      if (!wasOpen) setView('bar');
-      dom.surfaceWrap.hidden = false;
+      invokeAction('view', { view: ui.controlOpen ? 'control' : 'workspace' });
+      syncWorkspaceVisibility();
+      if (ui.pendingInputText) {
+        dom.composerInput.value = ui.pendingInputText;
+        ui.pendingInputText = '';
+        autosizeComposer();
+      }
+      renderWorkspace(true);
+      if (!ui.controlOpen) requestAnimationFrame(() => { if (ui.shell === 'panel' && !ui.controlOpen) focusComposer(); });
     }
     dom.notchShell.setAttribute('aria-expanded', ui.shell === 'panel' ? 'true' : 'false');
     requestAnimationFrame(() => {
       resizeEyes();
-      if (open) {
-        resizeField();
-        warmField(1000);
+      if (ui.shell === 'panel' && !ui.controlOpen) {
+        resizeBackdrop();
       }
     });
-    renderSurface();
-    if (ui.shell === 'panel') {
-      window.setTimeout(() => {
-        if (ui.shell === 'panel' && ui.view === 'bar') dom.composerInput.focus();
-      }, 110);
-    }
+    updateAll(true);
     requestResize(true);
   }
 
-  function renderSurface() {
-    updateChrome();
-    if (ui.view === 'sheet' && ui.shell !== 'compact') renderSheet(true);
-    requestResize();
+  function syncWorkspaceVisibility() {
+    const control = ui.controlOpen;
+    dom.mainPane.hidden = control;
+    dom.controlView.hidden = !control;
+    dom.controlButton.setAttribute('aria-pressed', control ? 'true' : 'false');
+    if (!control && ui.shell === 'panel') {
+      requestAnimationFrame(() => resizeBackdrop());
+    }
   }
 
-  function updateChrome() {
-    const snapshot = ui.snapshot;
-    if (!snapshot) return;
-    const connection = snapshot.connection || 'offline';
-    const live = connection === 'live';
-    document.body.dataset.connection = live ? 'live' : 'offline';
-    document.body.dataset.mood = moodFor(snapshot);
-    document.body.dataset.reducedMotion = ui.reduceMotion ? 'true' : 'false';
-    const voice = snapshot.voice || {};
-    ui.voice = voice;
-    const voiceActive = Boolean(voice.active);
-    const turnBusy = isBusy(snapshot);
-    const busy = turnBusy || voiceActive;
-    const shortcut = voice.shortcut || (snapshot.platform === 'win32' ? 'Ctrl+Shift+M' : '⌘⇧M');
-    dom.stopButton.hidden = !busy;
-    dom.sendButton.hidden = busy;
-    dom.composerInput.disabled = false;
-    dom.voiceToggle.hidden = voice.supported === false;
-    dom.voiceToggle.textContent = `${shortcut} ${voiceActive ? 'stop' : 'talk'}`;
-    dom.voiceToggle.classList.toggle('is-live', voiceActive);
-    dom.voiceToggle.setAttribute('aria-pressed', voiceActive ? 'true' : 'false');
-    dom.voiceToggle.title = voiceActive ? 'Stop listening' : 'Talk to Maki';
-    if (voiceActive) {
-      dom.composerInput.placeholder = voice.starting
-        ? 'Opening microphone…'
-        : voice.finishing
-          ? 'Finishing that thought…'
-          : 'Listening…';
-      const transcript = String(voice.transcript || '');
-      if (dom.composerInput.value !== transcript) dom.composerInput.value = transcript;
-      ui.voiceAppliedTranscript = transcript;
-    } else {
-      dom.composerInput.placeholder = turnBusy ? 'Add a note or say stop…' : 'Ask Maki…';
-      if (ui.voiceAppliedTranscript) {
-        if (dom.composerInput.value === ui.voiceAppliedTranscript) dom.composerInput.value = '';
-        ui.voiceAppliedTranscript = '';
-      }
-    }
-    updateQuestions(snapshot);
-    updateBarStatus();
-    const working = (live && turnBusy) || voiceActive;
-    if (working !== field.working) {
-      field.working = working;
-      warmField(working ? 2000 : 800);
-    }
-    if (snapshot.notice && snapshot.notice.id && snapshot.notice.id !== ui.noticeShownId) {
-      ui.noticeShownId = snapshot.notice.id;
-      showNotice(snapshot.notice.text);
-    }
-    updateEyeGaze();
-    if (ui.view === 'sheet' && ui.shell !== 'compact') renderSheet(false);
-    requestResize();
+  function collapse() {
+    bridge.invoke('maki:action', { type: 'collapse' }).catch(() => {});
   }
 
-  function updateBarStatus() {
-    let text = 'Ready';
-    let state = 'idle';
-    if (ui.noticeText && Date.now() < ui.noticeUntil) {
-      text = ui.noticeText;
-      state = 'notice';
-    } else {
-      const s = ui.snapshot;
-      const v = ui.voice || {};
-      if (v.active) {
-        state = 'working';
-        if (v.starting) text = 'Opening microphone';
-        else if (v.finishing) text = 'Finishing that thought';
-        else if (v.transcript) text = `Listening: ${shortText(v.transcript, 52)}`;
-        else text = 'Listening';
-      } else if (!s || s.connection !== 'live') {
-        text = 'Offline: gateway not answering';
-        state = 'offline';
-      } else if (s.status?.profile?.paused) {
-        text = 'Paused';
-      } else if (isBusy(s)) {
-        state = 'working';
-        if (s.desktop?.delivering) text = `Driving ${shortText(s.desktop.label || 'the desktop', 42)}`;
-        else if (s.activePrompt) text = `Working: ${shortText(s.activePrompt, 46)}`;
-        else text = 'Working';
-      } else if (s.lastReply?.text && Date.now() - (s.lastReply.at || 0) < 2500) {
-        text = 'Drawn on screen';
-      }
+  function openPanel() {
+    invokeAction('open');
+  }
+
+  function focusComposer() {
+    if (ui.shell !== 'panel' || ui.controlOpen) return;
+    try {
+      dom.composerInput.focus({ preventScroll: true });
+      const length = dom.composerInput.value.length;
+      dom.composerInput.setSelectionRange(length, length);
+    } catch {
+      // focus can race the window show
     }
-    dom.barStatus.textContent = text;
-    dom.barStatus.dataset.state = state;
-    dom.barStatus.title = text;
+  }
+
+  function autosizeComposer() {
+    const input = dom.composerInput;
+    input.style.height = 'auto';
+    const scroll = input.scrollHeight;
+    const next = Math.min(112, Math.max(24, scroll));
+    const nextHeight = `${next}px`;
+    if (input.style.height !== nextHeight) input.style.height = nextHeight;
+    const overflow = scroll > 112 ? 'auto' : 'hidden';
+    if (input.style.overflowY !== overflow) input.style.overflowY = overflow;
+  }
+
+  // ─── Chrome, voice & status ───────────────────────────────────────────
+
+  let noticeTick = 0;
+
+  function statusStateText(snapshot) {
+    if (ui.noticeText && Date.now() < ui.noticeUntil) return { text: ui.noticeText, state: 'notice' };
+    const voice = snapshot?.voice || {};
+    if (voice.active) {
+      if (voice.starting) return { text: 'Opening microphone', state: 'working' };
+      if (voice.finishing) return { text: 'Finishing that thought', state: 'working' };
+      if (voice.transcript) return { text: `Listening: ${shortText(voice.transcript, 46)}`, state: 'working' };
+      return { text: 'Listening', state: 'working' };
+    }
+    if (!snapshot || snapshot.connection !== 'live') return { text: 'Offline: gateway not answering', state: 'offline' };
+    if (snapshot.status?.profile?.paused) return { text: 'Paused', state: 'idle' };
+    const desktop = snapshot.desktop || {};
+    if (desktop.delivering) {
+      const step = desktop.total ? ` · ${desktop.step}/${desktop.total}` : '';
+      return { text: `Driving ${shortText(desktop.label || 'the desktop', 40)}${step}`, state: 'working' };
+    }
+    if (isBusy(snapshot)) {
+      if (snapshot.activePrompt) return { text: `Working: ${shortText(snapshot.activePrompt, 44)}`, state: 'working' };
+      return { text: 'Working', state: 'working' };
+    }
+    const task = activeTaskThread();
+    if (task) {
+      return task.status === 'waiting'
+        ? { text: 'Needs you', state: 'working' }
+        : { text: 'Working', state: 'working' };
+    }
+    if (snapshot.lastReply?.text && Date.now() - (snapshot.lastReply.at || 0) < 2500) {
+      return { text: 'Done on screen', state: 'idle' };
+    }
+    return { text: 'Ready', state: 'idle' };
   }
 
   function showNotice(text) {
     if (!text) return;
     ui.noticeText = shortText(text, 110);
     ui.noticeUntil = Date.now() + 6000;
-    updateBarStatus();
     clearTimeout(ui.noticeTimer);
     ui.noticeTimer = setTimeout(() => {
       ui.noticeText = '';
       ui.noticeUntil = 0;
-      updateBarStatus();
+      updateStatusTexts();
     }, 6100);
+    updateStatusTexts();
   }
 
-  function updateQuestions(snapshot) {
-    const questions = snapshot.connection === 'live' ? arrays(snapshot.questions) : [];
+  function updateStatusTexts() {
+    const s = ui.snapshot;
+    if (!s) return;
+    const { text, state } = statusStateText(s);
+    const key = `${text}|${state}`;
+    if (ui.statusKey === key) return;
+    ui.statusKey = key;
+    for (const el of [dom.glanceStatus, dom.composerStatus]) {
+      if (!el) continue;
+      setText(el, text);
+      if (el.dataset.state !== state) el.dataset.state = state;
+      if (el.title !== text) el.title = text;
+    }
+  }
+
+  function updateBody() {
+    const s = ui.snapshot;
+    if (!s) return;
+    const live = s.connection === 'live';
+    setBodyData('connection', live ? 'live' : 'offline');
+    setBodyData('mood', moodFor(s));
+    setBodyData('reducedMotion', ui.reduceMotion ? 'true' : 'false');
+    setBodyData('platform', s.platform || document.body.dataset.platform || 'darwin');
+    setBodyData('unread', (s.threadUnread || 0) > 0 ? 'true' : 'false');
+    // Rail status mark
+    let pillState = 'live';
+    let pillText = 'Ready';
+    if (!live) {
+      pillState = 'offline';
+      pillText = 'Offline';
+    } else if (s.status?.profile?.paused) {
+      pillState = 'paused';
+      pillText = 'Paused';
+    } else if (isBusy(s) || (s.threadActive || 0) > 0 || s.voice?.active) {
+      pillState = 'working';
+      pillText = 'Working';
+    }
+    if (dom.railStatus.dataset.state !== pillState) dom.railStatus.dataset.state = pillState;
+    setText(dom.railStatusText, pillText);
+  }
+
+  function syncVoiceButtons() {
+    const s = ui.snapshot;
+    if (!s) return;
+    const voice = s.voice || {};
+    ui.voice = voice;
+    const supported = voice.supported !== false;
+    const active = Boolean(voice.active);
+    const shortcut = voice.shortcut || (s.platform === 'win32' ? 'Ctrl+Shift+M' : '⌘⇧M');
+    const key = `${supported ? 1 : 0}|${active ? 1 : 0}|${shortcut}`;
+    if (ui.voiceButtonsKey === key) return;
+    ui.voiceButtonsKey = key;
+    setHidden(dom.glanceVoice, !supported);
+    setText(dom.glanceVoice, `${shortcut} ${active ? 'stop' : 'talk'}`);
+    setClass(dom.glanceVoice, 'is-live', active);
+    setAttr(dom.glanceVoice, 'aria-pressed', active ? 'true' : 'false');
+    const voiceTitle = active ? 'Stop listening' : 'Talk to Maki';
+    if (dom.glanceVoice.title !== voiceTitle) dom.glanceVoice.title = voiceTitle;
+
+    setHidden(dom.voiceButton, false);
+    if (dom.voiceButton.disabled === supported) dom.voiceButton.disabled = !supported;
+    setClass(dom.voiceButton, 'is-live', active);
+    setAttr(dom.voiceButton, 'aria-pressed', active ? 'true' : 'false');
+    setText(dom.voiceLabel, supported ? (active ? 'Stop listening' : 'Talk') : 'Voice unavailable');
+    setText(dom.voiceShortcut, shortcut);
+
+    setHidden(dom.voiceToggle, !supported);
+    setClass(dom.voiceToggle, 'is-live', active);
+    setAttr(dom.voiceToggle, 'aria-pressed', active ? 'true' : 'false');
+    if (dom.voiceToggle.title !== voiceTitle) dom.voiceToggle.title = voiceTitle;
+    setAttr(dom.voiceToggle, 'aria-label', voiceTitle);
+    if (dom.voiceToggle.disabled === supported) dom.voiceToggle.disabled = !supported;
+  }
+
+  function syncVoiceTranscript() {
+    const voice = ui.voice || {};
+    const active = Boolean(voice.active);
+    const composerVisible = ui.shell === 'panel' && !ui.controlOpen;
+    const target = composerVisible ? dom.composerInput : dom.glanceInput;
+    if (active) {
+      const transcript = String(voice.transcript || '');
+      if (target && target.value !== transcript) {
+        target.value = transcript;
+        if (composerVisible) autosizeComposer();
+      }
+      ui.voiceApplied = transcript;
+    } else if (ui.voiceApplied) {
+      for (const el of [dom.composerInput, dom.glanceInput]) {
+        if (el.value === ui.voiceApplied) {
+          el.value = '';
+          if (el === dom.composerInput) {
+            autosizeComposer();
+            updateComposerState();
+          }
+        }
+      }
+      ui.voiceApplied = '';
+    }
+  }
+
+  // ─── Glance ───────────────────────────────────────────────────────────
+
+  function updateGlanceTask() {
+    const s = ui.snapshot;
+    if (!s) return;
+    const active = s.activeTask && ['working', 'waiting', 'failed'].includes(s.activeTask.status) ? s.activeTask : null;
+    const unread = s.threadUnread || 0;
+    let mode = 'hidden';
+    let id = '';
+    let status = '';
+    let label = '';
+    let title = '';
+    if (active) {
+      mode = 'active';
+      id = active.id;
+      status = active.status;
+      label = active.status === 'waiting' ? 'Needs you' : active.status === 'failed' ? 'Needs a look' : 'Working';
+      title = active.title || 'Task';
+    } else if (unread > 0) {
+      mode = 'unread';
+      status = 'done';
+      label = 'History';
+      title = `${unread} finished task${unread === 1 ? '' : 's'} waiting`;
+    } else if (s.activeTask) {
+      mode = 'past';
+      id = s.activeTask.id;
+      status = s.activeTask.status;
+      label = THREAD_LABEL[s.activeTask.status] || 'Task';
+      title = s.activeTask.title || 'Task';
+    }
+    const key = `${mode}|${id}|${status}|${label}|${title}`;
+    if (ui.glanceTaskKey === key) return;
+    ui.glanceTaskKey = key;
+    ui.glanceTaskId = mode === 'active' || mode === 'past' ? id : '';
+    setHidden(dom.glanceTask, mode === 'hidden');
+    if (mode === 'hidden') return;
+    if (dom.glanceTask.dataset.id !== id) dom.glanceTask.dataset.id = id;
+    if (dom.glanceTask.dataset.status !== status) dom.glanceTask.dataset.status = status;
+    setText(dom.glanceTask.querySelector('.glance-task-label'), label);
+    setText(dom.glanceTaskTitle, title);
+  }
+
+  function renderGlanceReply() {
+    const el = dom.glanceReply;
+    if (!el) return;
+    const s = ui.snapshot || {};
+    const reply = s.lastReply;
+    if (ui.glanceAskPending) {
+      if (reply && String(reply.text || '').trim() && Number(reply.at || 0) >= ui.glanceAskAt) {
+        ui.glanceReply = {
+          at: Number(reply.at || 0),
+          text: String(reply.text || '').trim(),
+          failed: Boolean(reply.failed),
+        };
+        ui.glanceAskPending = false;
+      }
+    }
+    let text = '';
+    let state = '';
+    let failed = false;
+    if (ui.glanceReply) {
+      text = ui.glanceReply.text;
+      failed = Boolean(ui.glanceReply.failed);
+    } else if (ui.glanceAskPending) {
+      text = 'Working on it…';
+      state = 'working';
+    }
+    const key = `${state}|${failed}|${text}`;
+    if (ui.glanceReplyKey === key) return;
+    ui.glanceReplyKey = key;
+    setHidden(el, !text);
+    if (!text) return;
+    setText(el, text);
+    setAttr(el, 'data-state', state);
+    if (failed) setAttr(el, 'data-failed', 'true');
+    else el.removeAttribute('data-failed');
+  }
+
+  function renderGlance() {
+    const s = ui.snapshot;
+    if (!s) return;
+    syncVoiceTranscript();
+    updateStatusTexts();
+    renderGlanceReply();
+    updateGlanceTask();
+    const voice = s.voice || {};
+    if (!voice.active) {
+      dom.glanceInput.disabled = false;
+    }
+  }
+
+  async function sendFromGlance() {
+    const text = dom.glanceInput.value.trim();
+    ui.pendingFocus = false;
+    if (!text) {
+      if (ui.shell === 'glance') {
+        try {
+          dom.glanceInput.focus({ preventScroll: true });
+        } catch {
+          // focus can race a window activation
+        }
+        invokeAction('focus');
+      }
+      return;
+    }
+    dom.glanceInput.value = '';
+    // Keep the quick ask in the glance card: show a working row, then the
+    // reply inline instead of pulling the full workspace open.
+    ui.glanceAskAt = Date.now();
+    ui.glanceAskPending = true;
+    ui.glanceReply = null;
+    ui.glanceReplyKey = '';
+    ui.selectedThreadId = null;
+    ui.pendingThreadSelection = { id: null, at: Date.now() };
+    ui.transcriptSig = '';
+    ui.forceScroll = true;
+    renderGlanceReply();
+    requestResize(true);
+    await invokeAction('thread-home');
+    await invokeAction('prompt', { text });
+    if (ui.shell === 'glance') {
+      try {
+        dom.glanceInput.focus({ preventScroll: true });
+      } catch {
+        // focus can race a window activation
+      }
+    }
+  }
+
+  // ─── Questions ────────────────────────────────────────────────────────
+
+  function updateQuestions() {
+    const s = ui.snapshot;
+    const questions = s && s.connection === 'live' ? arrays(s.questions) : [];
     const sig = JSON.stringify(questions.map((q) => [q.requestId, q.question, q.options, q.allowOther]));
     if (sig === ui.questionSig) return;
     ui.questionSig = sig;
     dom.questionHost.replaceChildren();
+    dom.glanceQuestions.replaceChildren();
     dom.questionHost.hidden = !questions.length;
-    if (!questions.length) {
-      requestResize();
-      return;
+    dom.glanceQuestions.hidden = !questions.length;
+    for (const question of questions) {
+      dom.questionHost.append(renderQuestion(question));
+      dom.glanceQuestions.append(renderQuestion(question, true));
     }
-    for (const question of questions) dom.questionHost.append(renderQuestion(question));
     requestResize();
   }
 
-  function renderQuestion(question) {
+  function renderQuestion(question, compact = false) {
     const options = arrays(question.options);
-    const slip = h('div', { class: 'question-slip' },
+    const slip = h('div', { class: `question-slip${compact ? ' is-compact' : ''}` },
       h('p', { class: 'question-text' }, question.question || 'Maki has a question.'),
       h('div', { class: 'choice-row' },
         ...options.map((option) => h('button', {
@@ -719,10 +1124,8 @@
         maxlength: '4000',
         'aria-label': 'Your answer',
       });
-      const form = h('form', { class: 'inline-form' },
-        input,
-        h('button', { class: 'text-button', type: 'submit' }, 'Send'),
-      );
+      const form = h('form', { class: 'inline-form' }, input,
+        h('button', { class: 'text-button', type: 'submit' }, 'Send'));
       form.addEventListener('submit', (event) => {
         event.preventDefault();
         const value = input.value.trim();
@@ -739,140 +1142,1119 @@
     return slip;
   }
 
-  // ─── Manage sheet ─────────────────────────────────────────────────────
+  // ─── Workspace: sidebar ───────────────────────────────────────────────
 
-  function sheetSignature(snapshot) {
+  function currentThread() {
+    const s = ui.snapshot;
+    if (!s) return null;
+    if (ui.selectedThreadId) {
+      const open = s.openThread;
+      if (open && open.id === ui.selectedThreadId) return open;
+      const meta = arrays(s.threads).find((thread) => thread.id === ui.selectedThreadId);
+      return meta ? { ...meta, messages: null, loading: true } : null;
+    }
+    const home = s.homeThread;
+    if (home && home.kind === 'resident') return home;
+    if (s.residentThread) return { ...s.residentThread, messages: null, loading: true };
+    return null;
+  }
+
+  function activeTaskThread() {
+    const thread = currentThread();
+    if (!thread || thread.loading || thread.kind === 'resident') return null;
+    const active = (thread.activeWorkers || 0) > 0 || thread.status === 'working' || thread.status === 'waiting';
+    return active ? thread : null;
+  }
+
+  function taskStatus(thread) {
+    const status = String(thread.status || 'working');
+    if (['working', 'queued', 'pending'].includes(status)) return 'working';
+    if (['waiting', 'waiting_approval'].includes(status)) return 'waiting';
+    if (['done', 'complete'].includes(status)) return 'done';
+    if (['failed', 'error'].includes(status)) return 'failed';
+    if (status === 'interrupted' || status === 'cancelled') return 'interrupted';
+    return 'working';
+  }
+
+  function compactTime(value) {
+    return relativeLabel(value).replace(/ ago$/, '').replace(/^just now$/, 'now');
+  }
+
+  const SIDEBAR_STORE_KEY = 'maki.sidebar.collapsedFolders.v1';
+
+  function loadCollapsedFolders() {
+    try {
+      const raw = JSON.parse(localStorage.getItem('maki.sidebar.collapsedFolders.v1') || '[]');
+      return new Set(Array.isArray(raw) ? raw.filter((value) => typeof value === 'string') : []);
+    } catch {
+      return new Set();
+    }
+  }
+
+  function saveCollapsedFolders() {
+    try {
+      localStorage.setItem(SIDEBAR_STORE_KEY, JSON.stringify([...ui.collapsedFolders]));
+    } catch {
+      // Storage can be unavailable; collapse state is only cosmetic.
+    }
+  }
+
+  function sidebarActionKey(action) {
+    if (!action) return null;
+    return [action.type, action.threadId || '', action.folderId || ''];
+  }
+
+  function pruneSidebarAction(s) {
+    const action = ui.sidebarAction;
+    if (!action) return;
+    const threads = arrays(s.threads);
+    const folders = arrays(s.folders);
+    if (action.threadId && !threads.some((thread) => thread.id === action.threadId)) ui.sidebarAction = null;
+    if (action.folderId && !folders.some((folder) => folder.id === action.folderId)) ui.sidebarAction = null;
+  }
+
+  function toggleSidebarAction(action) {
+    const current = ui.sidebarAction;
+    const same = current
+      && current.type === action.type
+      && current.threadId === action.threadId
+      && current.folderId === action.folderId;
+    ui.sidebarAction = same ? null : action;
+    ui.sidebarSig = '';
+    renderSidebar(true);
+  }
+
+  function closeSidebarAction() {
+    if (!ui.sidebarAction) return;
+    ui.sidebarAction = null;
+    ui.sidebarSig = '';
+    renderSidebar(true);
+  }
+
+  function toggleFolder(folderId) {
+    if (ui.collapsedFolders.has(folderId)) ui.collapsedFolders.delete(folderId);
+    else ui.collapsedFolders.add(folderId);
+    saveCollapsedFolders();
+    ui.sidebarSig = '';
+    renderSidebar(true);
+  }
+
+  function sidebarSignature(s) {
     return JSON.stringify({
-      goals: snapshot.goals,
-      workers: snapshot.workers,
-      events: arrays(snapshot.events).slice(0, 8),
-      batches: snapshot.batches,
-      self: snapshot.selfModel || snapshot.status?.self,
-      life: snapshot.life || snapshot.status?.life,
-      memories: snapshot.memories,
-      initiative: snapshot.initiative || snapshot.status?.initiative,
-      mcp: snapshot.mcpServers,
-      settings: snapshot.settings,
-      voice: snapshot.voice,
-      permissions: snapshot.permissions,
-      connection: snapshot.connection,
-      connectionDetail: snapshot.connectionDetail,
-      paused: snapshot.status?.profile?.paused,
-      platform: snapshot.platform,
-      gateway: snapshot.gatewayOrigin,
-      version: snapshot.version,
+      threads: arrays(s.threads).map((t) => [t.id, t.title, t.status, t.unread, t.updatedAt, t.workerCount, t.activeWorkers, t.preview, t.folderId || '']),
+      folders: arrays(s.folders).map((f) => [f.id, f.name, f.position]),
+      resident: s.residentThread ? [s.residentThread.unread, s.residentThread.updatedAt, s.residentThread.preview] : null,
+      selected: ui.selectedThreadId,
+      control: ui.controlOpen,
+      unread: s.threadUnread,
+      homePreview: latestHomePreview(s),
+      action: sidebarActionKey(ui.sidebarAction),
+      collapsed: [...ui.collapsedFolders].sort(),
     });
   }
 
-  function renderSheet(force = false) {
-    const snapshot = ui.snapshot;
-    if (!snapshot) return;
-    const signature = sheetSignature(snapshot);
-    if (!force && signature === ui.sheetSig) return;
-    ui.sheetSig = signature;
-    const scrollTop = dom.sheetScroll.scrollTop;
-    dom.sheetHost.replaceChildren(buildSheet(snapshot));
-    dom.sheetScroll.scrollTop = scrollTop;
+  function latestHomePreview(s) {
+    const home = s.homeThread;
+    if (home && arrays(home.messages).length) {
+      const last = home.messages[home.messages.length - 1];
+      return shortText(last.content || '', 90);
+    }
+    return s.residentThread?.preview || '';
+  }
+
+  function sideForm(placeholder, initialValue, submitLabel, onSubmit) {
+    const input = h('input', { class: 'side-input', type: 'text', maxlength: '60', placeholder });
+    input.value = initialValue || '';
+    const form = h('form', {
+      class: 'side-form',
+      onsubmit: (event) => {
+        event.preventDefault();
+        const value = input.value.trim();
+        if (!value) {
+          input.focus();
+          return;
+        }
+        onSubmit(value);
+      },
+    }, input, h('button', { class: 'side-btn', type: 'submit' }, submitLabel));
+    return { form, input };
+  }
+
+  function submitThreadMove(threadId, folderId) {
+    if (folderId) {
+      ui.collapsedFolders.delete(folderId);
+      saveCollapsedFolders();
+    }
+    ui.sidebarAction = null;
+    ui.sidebarSig = '';
+    renderSidebar(true);
+    invokeAction('thread-move', { threadId, folderId: folderId || null });
+  }
+
+  function submitThreadDelete(threadId) {
+    ui.sidebarAction = null;
+    ui.sidebarSig = '';
+    renderSidebar(true);
+    invokeAction('thread-delete', { threadId });
+  }
+
+  function submitFolderCreate(name, threadId = '') {
+    ui.sidebarAction = null;
+    ui.sidebarSig = '';
+    renderSidebar(true);
+    const payload = { name };
+    if (threadId) payload.threadId = threadId;
+    invokeAction('folder-create', payload);
+  }
+
+  function submitFolderDelete(folderId) {
+    ui.sidebarAction = null;
+    ui.sidebarSig = '';
+    renderSidebar(true);
+    invokeAction('folder-delete', { folderId });
+  }
+
+  function submitFolderRename(folderId, name) {
+    ui.sidebarAction = null;
+    ui.sidebarSig = '';
+    renderSidebar(true);
+    invokeAction('folder-rename', { folderId, name });
+  }
+
+  function buildMovePanel(thread) {
+    const folders = arrays(ui.snapshot?.folders);
+    const options = [
+      h('button', {
+        class: `side-option${!thread.folderId ? ' is-current' : ''}`,
+        type: 'button',
+        onclick: () => submitThreadMove(thread.id, ''),
+      },
+        h('span', { class: 'side-option-label' }, 'No folder'),
+        !thread.folderId ? h('span', { class: 'side-option-mark' }, '✓') : null,
+      ),
+      ...folders.map((folder) => h('button', {
+        class: `side-option${thread.folderId === folder.id ? ' is-current' : ''}`,
+        type: 'button',
+        onclick: () => submitThreadMove(thread.id, folder.id),
+      },
+        h('span', { class: 'side-option-label' }, folder.name || 'Folder'),
+        thread.folderId === folder.id ? h('span', { class: 'side-option-mark' }, '✓') : null,
+      )),
+    ];
+    const { form } = sideForm('New folder…', '', 'Create', (name) => submitFolderCreate(name, thread.id));
+    return h('div', { class: 'side-panel' },
+      h('p', { class: 'side-panel-title' }, 'Move to folder'),
+      h('div', { class: 'side-options' }, options),
+      form,
+      h('button', { class: 'side-cancel', type: 'button', onclick: closeSidebarAction }, 'Cancel'),
+    );
+  }
+
+  function buildDeleteThreadPanel(thread) {
+    return h('div', { class: 'side-panel' },
+      h('p', { class: 'side-panel-title' }, 'Delete this chat?'),
+      h('p', { class: 'side-panel-note' }, 'Removes it from the sidebar and Maki’s history. This can’t be undone.'),
+      h('div', { class: 'side-panel-actions' },
+        h('button', { class: 'side-btn is-danger', type: 'button', onclick: () => submitThreadDelete(thread.id) }, 'Delete'),
+        h('button', { class: 'side-btn', type: 'button', onclick: closeSidebarAction }, 'Cancel'),
+      ),
+    );
+  }
+
+  function buildTaskRow(thread) {
+    const active = !ui.controlOpen && ui.selectedThreadId === thread.id;
+    const status = taskStatus(thread);
+    const idle = !['working', 'waiting'].includes(status);
+    const time = compactTime(thread.updatedAt || thread.lastMessageAt);
+    const meta = [THREAD_LABEL[thread.status] || thread.status || 'Task'];
+    if (thread.workerCount) meta.push(`${thread.workerCount} ${thread.workerCount === 1 ? 'worker' : 'workers'}`);
+    const action = ui.sidebarAction;
+    const itemAction = action && action.threadId === thread.id ? action.type : '';
+    const row = h('button', {
+      class: `task-row${active ? ' is-active' : ''}${idle ? ' is-idle' : ''}`,
+      type: 'button',
+      'aria-current': active ? 'true' : 'false',
+      dataset: { id: thread.id, status },
+      title: thread.title || 'Untitled task',
+      onclick: () => openThread(thread.id),
+    },
+      h('span', { class: 'task-dot', dataset: { status }, 'aria-hidden': 'true' }),
+      h('span', { class: 'task-text' },
+        h('span', { class: 'task-title' }, thread.title || 'Untitled task'),
+        h('span', { class: 'task-meta' }, meta.join(' · ')),
+      ),
+      h('span', { class: 'task-side' },
+        time ? h('span', { class: 'task-time' }, time) : null,
+        thread.unread ? h('span', { class: 'task-unread', 'aria-label': 'Unread' }) : null,
+      ),
+    );
+    const tools = h('div', { class: 'task-tools' },
+      h('button', {
+        class: `row-tool${itemAction === 'move-thread' ? ' is-on' : ''}`,
+        type: 'button',
+        title: 'Move to folder',
+        'aria-label': `Move ${thread.title || 'chat'} to folder`,
+        onclick: (event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          toggleSidebarAction({ type: 'move-thread', threadId: thread.id });
+        },
+        html: ICONS.folder,
+      }),
+      h('button', {
+        class: `row-tool is-danger${itemAction === 'confirm-delete-thread' ? ' is-on' : ''}`,
+        type: 'button',
+        title: 'Delete chat',
+        'aria-label': `Delete ${thread.title || 'chat'}`,
+        onclick: (event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          toggleSidebarAction({ type: 'confirm-delete-thread', threadId: thread.id });
+        },
+        html: ICONS.trash,
+      }),
+    );
+    const item = h('div', { class: `task-item${itemAction ? ' is-action' : ''}`, dataset: { id: thread.id } }, row, tools);
+    if (itemAction === 'move-thread') item.append(buildMovePanel(thread));
+    else if (itemAction === 'confirm-delete-thread') item.append(buildDeleteThreadPanel(thread));
+    return item;
+  }
+
+  function buildFolderBlock(folder, children) {
+    const action = ui.sidebarAction;
+    const collapsed = ui.collapsedFolders.has(folder.id);
+    const renaming = action && action.type === 'rename-folder' && action.folderId === folder.id;
+    const confirming = action && action.type === 'confirm-delete-folder' && action.folderId === folder.id;
+    let head;
+    if (renaming) {
+      let input;
+      const form = h('form', {
+        class: 'folder-rename-form',
+        onsubmit: (event) => {
+          event.preventDefault();
+          const value = input.value.trim();
+          if (!value) {
+            input.focus();
+            return;
+          }
+          submitFolderRename(folder.id, value);
+        },
+      });
+      input = h('input', { class: 'side-input', type: 'text', maxlength: '60', placeholder: 'Folder name', 'data-autofocus': 'true' });
+      input.value = folder.name || '';
+      form.append(input, h('button', { class: 'side-btn', type: 'submit' }, 'Save'));
+      head = h('div', { class: 'folder-row' },
+        h('span', { class: 'folder-chevron', 'aria-hidden': 'true', html: ICONS.chevron }),
+        form,
+      );
+    } else {
+      head = h('div', { class: 'folder-row' },
+        h('button', {
+          class: `folder-toggle${collapsed ? ' is-collapsed' : ''}`,
+          type: 'button',
+          'aria-expanded': collapsed ? 'false' : 'true',
+          title: collapsed ? 'Expand folder' : 'Collapse folder',
+          onclick: () => toggleFolder(folder.id),
+        },
+          h('span', { class: 'folder-chevron', 'aria-hidden': 'true', html: ICONS.chevron }),
+          h('span', { class: 'folder-name' }, folder.name || 'Folder'),
+          h('span', { class: 'folder-count' }, String(children.length)),
+        ),
+        h('div', { class: 'folder-tools' },
+          h('button', {
+            class: 'row-tool',
+            type: 'button',
+            title: 'Rename folder',
+            'aria-label': `Rename folder ${folder.name || ''}`.trim(),
+            onclick: (event) => {
+              event.preventDefault();
+              event.stopPropagation();
+              toggleSidebarAction({ type: 'rename-folder', folderId: folder.id });
+            },
+            html: ICONS.pencil,
+          }),
+          h('button', {
+            class: `row-tool is-danger${confirming ? ' is-on' : ''}`,
+            type: 'button',
+            title: 'Delete folder',
+            'aria-label': `Delete folder ${folder.name || ''}`.trim(),
+            onclick: (event) => {
+              event.preventDefault();
+              event.stopPropagation();
+              toggleSidebarAction({ type: 'confirm-delete-folder', folderId: folder.id });
+            },
+            html: ICONS.trash,
+          }),
+        ),
+      );
+    }
+    const block = h('div', { class: `folder-block${confirming ? ' is-action' : ''}`, dataset: { folderId: folder.id } }, head);
+    if (confirming) {
+      block.append(h('div', { class: 'side-panel' },
+        h('p', { class: 'side-panel-title' }, 'Delete this folder?'),
+        h('p', { class: 'side-panel-note' }, 'Chats inside stay in history and move to Unsorted.'),
+        h('div', { class: 'side-panel-actions' },
+          h('button', { class: 'side-btn is-danger', type: 'button', onclick: () => submitFolderDelete(folder.id) }, 'Delete folder'),
+          h('button', { class: 'side-btn', type: 'button', onclick: closeSidebarAction }, 'Cancel'),
+        ),
+      ));
+    }
+    if (!collapsed) {
+      block.append(h('div', { class: 'folder-children' },
+        children.length ? children.map((thread) => buildTaskRow(thread)) : h('p', { class: 'folder-empty' }, 'No chats'),
+      ));
+    }
+    return block;
+  }
+
+  function renderSidebar(force = false) {
+    const s = ui.snapshot;
+    if (!s) return;
+    pruneSidebarAction(s);
+    const sig = sidebarSignature(s);
+    if (!force && sig === ui.sidebarSig) return;
+    ui.sidebarSig = sig;
+    const scrollTop = dom.railScroll.scrollTop;
+    const threads = arrays(s.threads);
+    const folders = arrays(s.folders);
+    const folderIds = new Set(folders.map((folder) => folder.id));
+    const byFolder = new Map(folders.map((folder) => [folder.id, []]));
+    const loose = [];
+    for (const thread of threads) {
+      if (thread.folderId && folderIds.has(thread.folderId)) byFolder.get(thread.folderId).push(thread);
+      else loose.push(thread);
+    }
+    const homeActive = !ui.controlOpen && !ui.selectedThreadId;
+    const preview = latestHomePreview(s);
+    const homeUnread = Boolean(s.residentThread?.unread);
+
+    const homeRow = h('button', {
+      class: `chat-row chat-row-home${homeActive ? ' is-active' : ''}`,
+      type: 'button',
+      'aria-current': homeActive ? 'true' : 'false',
+      onclick: () => startNewChat(),
+    },
+      h('span', { class: 'chat-avatar orb orb--sm', 'aria-hidden': 'true' }, h('i'), h('i')),
+      h('span', { class: 'chat-row-text' },
+        h('span', { class: 'chat-row-title' }, 'Maki'),
+        h('span', { class: 'chat-row-preview' }, preview ? shortText(preview, 64) : 'Talk with Maki'),
+      ),
+      homeUnread ? h('span', { class: 'chat-row-unread', 'aria-label': 'Unread' }) : null,
+    );
+    dom.homeRowHost.replaceChildren(homeRow);
+
+    dom.taskCount.textContent = String(threads.length);
+    const nodes = [];
+    const action = ui.sidebarAction;
+    if (action && action.type === 'create-folder') {
+      let input;
+      const form = h('form', {
+        class: 'side-form',
+        onsubmit: (event) => {
+          event.preventDefault();
+          const value = input.value.trim();
+          if (!value) {
+            input.focus();
+            return;
+          }
+          submitFolderCreate(value);
+        },
+      });
+      input = h('input', { class: 'side-input', type: 'text', maxlength: '60', placeholder: 'Folder name', 'data-autofocus': 'true' });
+      form.append(input, h('button', { class: 'side-btn', type: 'submit' }, 'Create'));
+      nodes.push(h('div', { class: 'side-panel is-top' },
+        h('p', { class: 'side-panel-title' }, 'New folder'),
+        form,
+        h('button', { class: 'side-cancel', type: 'button', onclick: closeSidebarAction }, 'Cancel'),
+      ));
+    }
+    for (const folder of folders) nodes.push(buildFolderBlock(folder, byFolder.get(folder.id) || []));
+    if (folders.length && loose.length) nodes.push(h('div', { class: 'rail-sublabel' }, 'Unsorted'));
+    for (const thread of loose) nodes.push(buildTaskRow(thread));
+    if (!nodes.length) nodes.push(h('p', { class: 'rail-empty' }, 'No tasks yet. Ask Maki for something and it will appear here in history.'));
+    // Snapshot updates can arrive while an inline rename/create input is
+    // focused. Keep the typed value and caret instead of wiping the field.
+    const previousInput = dom.taskList.querySelector('input.side-input');
+    const savedInput = previousInput
+      ? {
+          value: previousInput.value,
+          start: previousInput.selectionStart,
+          end: previousInput.selectionEnd,
+          focused: document.activeElement === previousInput,
+        }
+      : null;
+    dom.taskList.replaceChildren(...nodes);
+    dom.railScroll.scrollTop = scrollTop;
+    if (savedInput) {
+      const nextInput = dom.taskList.querySelector('input.side-input');
+      if (nextInput) {
+        nextInput.value = savedInput.value;
+        if (savedInput.focused) {
+          requestAnimationFrame(() => {
+            nextInput.focus({ preventScroll: true });
+            try {
+              if (typeof savedInput.start === 'number') {
+                nextInput.setSelectionRange(savedInput.start, savedInput.end);
+              }
+            } catch {
+              // selection can race a non-text input
+            }
+          });
+        }
+      }
+    } else if (action && (action.type === 'create-folder' || action.type === 'rename-folder')) {
+      const input = dom.taskList.querySelector('[data-autofocus="true"]');
+      if (input) {
+        requestAnimationFrame(() => {
+          input.focus({ preventScroll: true });
+          if (typeof input.select === 'function') input.select();
+        });
+      }
+    }
+  }
+
+  // ─── Workspace: header, transcript, composer ──────────────────────────
+
+  function openThread(threadId) {
+    if (!threadId) return;
+    if (ui.controlOpen) {
+      ui.controlOpen = false;
+      invokeAction('view', { view: 'workspace' });
+    }
+    ui.selectedThreadId = threadId;
+    ui.pendingThreadSelection = { id: threadId, at: Date.now() };
+    ui.sidebarAction = null;
+    ui.forceScroll = true;
+    ui.transcriptSig = '';
+    ui.sidebarSig = '';
+    const thread = arrays(ui.snapshot?.threads).find((t) => t.id === threadId);
+    if (thread && thread.unread) {
+      thread.unread = false;
+      const unread = ui.snapshot.threadUnread || 0;
+      ui.snapshot.threadUnread = Math.max(0, unread - 1);
+      if (ui.snapshot.activeTask && ui.snapshot.activeTask.id === threadId) ui.snapshot.activeTask = { ...ui.snapshot.activeTask, unread: false };
+    }
+    syncWorkspaceVisibility();
+    renderWorkspace(true);
+    invokeAction('thread-open', { threadId });
     requestResize();
   }
 
-  function buildSheet(snapshot) {
-    const wrap = document.createDocumentFragment();
-    const live = snapshot.connection === 'live';
-    const paused = snapshot.status?.profile?.paused === true;
-    const goals = arrays(snapshot.goals);
-    const activeGoals = goals.filter((goal) => ['active', 'paused', 'pending'].includes(String(goal.status || '').toLowerCase()));
-    const finishedGoals = goals.filter((goal) => ['done', 'cancelled'].includes(String(goal.status || '').toLowerCase()));
-    const workers = arrays(snapshot.workers);
-    const activeWorkers = workers.filter((worker) => ['running', 'queued', 'pending', 'waiting_approval'].includes(String(worker.status || '').toLowerCase()));
-    const recentWorkers = workers.slice(0, 4);
-    const events = arrays(snapshot.events).filter((event) => !(event.source === 'overlay' && event.kind === 'sketch'));
-    const batches = arrays(snapshot.batches);
-    const selfModel = snapshot.selfModel || snapshot.status?.self || snapshot.status?.life?.self || {};
-    const life = snapshot.life || snapshot.status?.life || {};
-    const identity = selfModel.identity || {};
-    const traits = selfModel.traits || {};
-    const interests = arrays(selfModel.interests);
-    const opinions = arrays(selfModel.opinions);
-    const reflection = selfModel.reflection || {};
-    const projects = arrays(life.projects);
-    const recent = arrays(life.recent);
-    const memories = arrays(snapshot.memories);
-    const initiative = snapshot.initiative || snapshot.status?.initiative || life.initiative || {};
-    const settings = snapshot.settings || {};
-    const voice = snapshot.voice || {};
-    const permissions = snapshot.permissions || {};
-    const servers = arrays(snapshot.mcpServers);
-    const platform = snapshot.platform || 'darwin';
-    const desktop = snapshot.desktop || {};
+  function startNewChat() {
+    if (ui.shell !== 'panel') {
+      ui.pendingFocus = true;
+      invokeAction('open');
+    }
+    if (ui.controlOpen) {
+      ui.controlOpen = false;
+      invokeAction('view', { view: 'workspace' });
+    } else if (ui.shell === 'panel') {
+      invokeAction('view', { view: 'workspace' });
+    }
+    ui.selectedThreadId = null;
+    ui.pendingThreadSelection = { id: null, at: Date.now() };
+    ui.sidebarAction = null;
+    ui.forceScroll = true;
+    ui.transcriptSig = '';
+    ui.sidebarSig = '';
+    invokeAction('thread-home');
+    syncWorkspaceVisibility();
+    renderWorkspace(true);
+    requestResize();
+    requestAnimationFrame(() => focusComposer());
+  }
 
-    // Summary.
+  function headerInfo(s, thread) {
+    const live = s.connection === 'live';
+    const busy = isBusy(s);
+    const desktop = s.desktop || {};
+    const voice = s.voice || {};
+    if (!live) {
+      return { title: thread?.kind === 'resident' ? 'Maki' : (thread?.title || 'Maki'), chip: 'Offline', status: 'offline', sub: 'Can’t reach the local gateway' };
+    }
+    if (thread && thread.kind !== 'resident') {
+      const status = thread.status || 'working';
+      const chip = THREAD_LABEL[status] || status;
+      const agents = arrays(thread.agents).join(', ');
+      let sub = '';
+      if (status === 'working') {
+        if (desktop.delivering) sub = `Driving ${shortText(desktop.label || 'the desktop', 40)}`;
+        else if ((thread.activeWorkers || 0) > 1) sub = `${thread.activeWorkers} workers on it`;
+        else if (thread.activeWorkers === 1) sub = 'A worker is on it';
+        else sub = 'Maki is working on this';
+      } else if (status === 'waiting') {
+        sub = 'Waiting for your approval';
+      } else if (status === 'done') {
+        sub = `Finished ${relativeLabel(thread.updatedAt || thread.lastMessageAt)}`.trim();
+      } else if (status === 'failed') {
+        sub = `Hit a problem ${relativeLabel(thread.updatedAt)}`.trim();
+      } else {
+        sub = 'Stopped before Maki finished';
+      }
+      if (agents && status !== 'working') sub += ` · ${agents}`;
+      return { title: thread.title || 'Task', chip, status, sub };
+    }
+    if (voice.active) {
+      return { title: 'Maki', chip: 'Listening', status: 'working', sub: shortText(voice.transcript || 'Listening…', 70) };
+    }
+    if (s.status?.profile?.paused) {
+      return { title: 'Maki', chip: 'Paused', status: 'waiting', sub: 'Tasks wait until you resume' };
+    }
+    if (busy) {
+      let sub = 'Working';
+      if (desktop.delivering) sub = `Driving ${shortText(desktop.label || 'the desktop', 44)}`;
+      else if (s.activePrompt) sub = `Working on “${shortText(s.activePrompt, 56)}”`;
+      return { title: 'Maki', chip: 'Working', status: 'working', sub };
+    }
+    return { title: 'Maki', chip: 'Ready', status: 'idle', sub: 'Ask for anything' };
+  }
+
+  function setHeaderTitle(title) {
+    const words = String(title || '').trim().split(/\s+/).filter(Boolean);
+    const frag = document.createDocumentFragment();
+    if (words.length > 1) {
+      const strong = document.createElement('span');
+      strong.className = 'tt-strong';
+      strong.textContent = words.slice(0, -1).join(' ');
+      const dim = document.createElement('span');
+      dim.className = 'tt-dim';
+      dim.textContent = words[words.length - 1];
+      frag.append(strong, ' ', dim);
+    } else {
+      const strong = document.createElement('span');
+      strong.className = 'tt-strong';
+      strong.textContent = words.join(' ') || 'Maki';
+      frag.append(strong);
+    }
+    dom.chatTitle.replaceChildren(frag);
+    dom.chatTitle.title = title || '';
+  }
+
+  function renderHeader(s, thread) {
+    const info = headerInfo(s, thread);
+    const welcome = Boolean(thread && thread.kind === 'resident' && !thread.loading && !arrays(thread.messages).length);
+    const title = welcome ? 'What should we do?' : info.title;
+    if (ui.headerTitle !== title) {
+      ui.headerTitle = title;
+      setHeaderTitle(title);
+    }
+    setText(dom.chatCrumb, (!thread || thread.kind === 'resident') ? 'Chat' : 'Task');
+    setText(dom.chatSubtitle, welcome && info.status === 'idle' ? 'Ask for anything' : (info.sub || ''));
+    setText(dom.chatStatusChip, info.chip);
+    if (dom.chatStatusChip.dataset.status !== info.status) dom.chatStatusChip.dataset.status = info.status;
+    updateStopButtons();
+  }
+
+  function buildWelcome() {
+    const suggestions = ['Find hotels in Tokyo', 'What’s on my screen?', 'Plan my afternoon'];
+    return h('div', { class: 'welcome' },
+      h('div', { class: 'welcome-hero', 'aria-hidden': 'true' },
+        h('span', { class: 'welcome-face orb orb--lg' }, h('i'), h('i')),
+        h('span', { class: 'welcome-orbit' }, h('b', { class: 'welcome-moon' })),
+      ),
+      h('p', { class: 'welcome-copy' }, 'Ask for something. Maki takes it from here, follows the workers to the end, and keeps every task in its own chat.'),
+      h('div', { class: 'welcome-chips' },
+        ...suggestions.map((text) => h('button', {
+          class: 'chip-button',
+          type: 'button',
+          onclick: () => {
+            dom.composerInput.value = text;
+            autosizeComposer();
+            updateComposerState();
+            focusComposer();
+          },
+        }, text)),
+      ),
+    );
+  }
+
+  function makiAvatar() {
+    return h('span', { class: 'maki-avatar orb orb--sm', 'aria-hidden': 'true' }, h('i'), h('i'));
+  }
+
+  function buildMessage(msg) {
+    if (msg.role === 'user') {
+      return h('div', { class: 'msg msg-user' },
+        h('div', { class: 'msg-bubble' }, msg.content || ''),
+        h('span', { class: 'msg-meta' }, timeLabel(msg.createdAt)),
+      );
+    }
+    if (msg.role === 'assistant') {
+      const failed = msg.status === 'failed' || msg.metadata?.failed === true;
+      const body = h('div', { class: 'msg-body' },
+        msg.kind === 'update' ? h('span', { class: 'msg-tag' }, 'Update') : null,
+        h('div', { class: 'msg-text' }, richText(msg.content || '')),
+        h('div', { class: 'msg-foot' },
+          h('span', { class: 'msg-meta' }, timeLabel(msg.createdAt)),
+          failed ? h('span', { class: 'msg-meta' }, '· stopped') : null,
+        ),
+      );
+      return h('div', { class: `msg msg-maki${failed ? ' msg-failed' : ''}` }, makiAvatar(), body);
+    }
+    return h('div', { class: 'msg msg-system' }, msg.content || '');
+  }
+
+  function workerCardNode(card, liveWorkers) {
+    const live = liveWorkers.find((w) => (w.id && w.id === card.taskId) || (w.sessionId && card.workerId && w.sessionId === card.workerId));
+    let rawStatus = '';
+    if (live) rawStatus = String(live.status || '');
+    else if (card.resultStatus) rawStatus = String(card.resultStatus);
+    else rawStatus = 'running';
+    if (rawStatus === 'complete') rawStatus = 'complete';
+    const chipLabel = WORKER_LABEL[rawStatus] || rawStatus || 'Working';
+    const cardStatus = rawStatus === 'complete' || rawStatus === 'done' ? 'complete' : rawStatus === 'pending' ? 'queued' : rawStatus;
+    const hasResult = Boolean(card.result);
+    const finished = ['complete', 'error', 'cancelled', 'interrupted', 'failed'].includes(rawStatus);
+    const node = h('article', { class: 'work-card', dataset: { status: cardStatus } },
+      h('span', { class: 'work-glyph', html: ICONS[statusGlyphKey(cardStatus)] }),
+      h('div', { class: 'work-body' },
+        h('div', { class: 'work-head' },
+          h('span', { class: 'work-agent' }, card.agent || 'worker'),
+          h('span', { class: 'work-chip' }, chipLabel),
+          h('span', { class: 'work-time' }, timeLabel(card.finishedAt || card.startedAt || card.createdAt)),
+        ),
+        card.task ? h('p', { class: 'work-task' }, card.task) : null,
+        hasResult ? h('p', { class: 'work-result' }, card.result) : (finished ? h('p', { class: 'work-result is-empty' }, 'Finished without a written result.') : null),
+      ),
+    );
+    return node;
+  }
+
+  function liveInfo(snapshot, thread) {
+    if (!thread) return null;
+    const isHome = thread.kind === 'resident';
+    const busy = isBusy(snapshot);
+    const status = thread.status || '';
+    const liveStatus = status === 'working' || status === 'waiting';
+    if (isHome && !busy && !snapshot.status?.turnRunning) return null;
+    if (!isHome && !liveStatus && !(busy && ui.selectedThreadId === thread.id)) return null;
+    const desktop = snapshot.desktop || {};
+    let text;
+    if (status === 'waiting') text = 'Waiting for your approval to continue.';
+    else if (desktop.delivering) {
+      const step = desktop.total ? ` · step ${desktop.step} of ${desktop.total}` : '';
+      text = `Maki is driving ${shortText(desktop.label || 'the desktop', 42)}${step}`;
+    } else if (isHome && snapshot.activePrompt) text = `Maki is working on “${shortText(snapshot.activePrompt, 54)}”`;
+    else if (!isHome && (thread.activeWorkers || 0) > 0) text = `${thread.activeWorkers} worker${thread.activeWorkers === 1 ? '' : 's'} on it…`;
+    else text = isHome ? 'Maki is thinking…' : 'Maki is working on this…';
+    const canStop = thread.kind === 'task'
+      && (status === 'working' || status === 'waiting' || (thread.activeWorkers || 0) > 0);
+    return h('div', { class: 'live-row', role: 'status' },
+      h('span', { class: 'live-bars', 'aria-hidden': 'true' }, h('i'), h('i'), h('i')),
+      h('span', { class: 'live-text' }, text),
+      canStop ? h('button', {
+        class: 'live-stop',
+        type: 'button',
+        title: 'Stop the worker',
+        onclick: (event) => {
+          event.preventDefault();
+          invokeAction('thread-stop', { threadId: thread.id });
+        },
+      }, 'Stop') : null,
+    );
+  }
+
+  function transcriptMessagesSig(s, thread) {
+    if (!thread) return 'none';
+    const msgs = thread.messages;
+    const listPart = Array.isArray(msgs)
+      ? { count: msgs.length, last: msgs.length ? `${msgs[msgs.length - 1].id}:${msgs[msgs.length - 1].updatedAt || ''}:${msgs[msgs.length - 1].status || ''}` : '' }
+      : { loading: true };
+    const liveWorkers = arrays(s.workers).map((w) => [w.id, w.sessionId, w.status]);
+    return JSON.stringify({
+      id: thread.id,
+      kind: thread.kind,
+      title: thread.title,
+      messages: listPart,
+      workers: liveWorkers,
+      loading: Boolean(thread.loading),
+    });
+  }
+
+  function transcriptLiveSig(s, thread) {
+    if (!thread) return 'none';
+    const desktop = s.desktop || {};
+    return JSON.stringify({
+      id: thread.id,
+      status: thread.status,
+      activeWorkers: thread.activeWorkers,
+      busy: isBusy(s) || s.status?.turnRunning || false,
+      desktop: [desktop.delivering, desktop.label, desktop.step, desktop.total],
+      voice: Boolean(s.voice?.active),
+      activePrompt: s.activePrompt || '',
+    });
+  }
+
+  function renderTranscript(s, force = false) {
+    const thread = currentThread();
+    const threadId = thread?.id || 'none';
+    const msgsSig = transcriptMessagesSig(s, thread);
+    const liveSig = transcriptLiveSig(s, thread);
+    const threadChanged = ui.transcriptThreadId !== threadId;
+    const rebuild = force || threadChanged || msgsSig !== ui.transcriptMsgsSig;
+    const liveChanged = liveSig !== ui.transcriptLiveSig;
+    if (!rebuild && !liveChanged) return;
+    ui.transcriptMsgsSig = msgsSig;
+    ui.transcriptLiveSig = liveSig;
+    ui.transcriptThreadId = threadId;
+    const scroller = dom.messageScroll;
+    const nearBottom = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 90;
+    const previousTop = scroller.scrollTop;
+    if (rebuild) {
+      const frag = document.createDocumentFragment();
+      if (!thread) {
+        frag.append(h('p', { class: 'transcript-loading' }, 'Connecting to Maki…'));
+      } else if (thread.loading) {
+        frag.append(h('p', { class: 'transcript-loading' }, 'Opening chat…'));
+      } else {
+        const messages = arrays(thread.messages);
+        if (!messages.length && thread.kind === 'resident') {
+          frag.append(buildWelcome());
+        } else {
+          const liveWorkers = arrays(s.workers);
+          const items = [];
+          const cards = new Map();
+          for (const msg of messages) {
+            if (msg.kind === 'worker_started' || msg.kind === 'worker_result') {
+              const key = msg.metadata?.taskId || msg.metadata?.workerId || msg.id;
+              let card = cards.get(key);
+              if (!card) {
+                card = {
+                  taskId: key,
+                  workerId: msg.metadata?.workerId || '',
+                  agent: msg.metadata?.agent || 'worker',
+                  task: '',
+                  result: '',
+                  resultStatus: '',
+                  createdAt: msg.createdAt,
+                  startedAt: '',
+                  finishedAt: '',
+                };
+                cards.set(key, card);
+                items.push({ type: 'worker', card });
+              }
+              if (msg.kind === 'worker_started') {
+                card.task = msg.content || '';
+                card.startedAt = msg.createdAt;
+                card.agent = msg.metadata?.agent || card.agent;
+              } else {
+                card.result = msg.content || '';
+                card.resultStatus = msg.status || '';
+                card.finishedAt = msg.createdAt;
+                card.agent = msg.metadata?.agent || card.agent;
+              }
+            } else {
+              items.push({ type: 'message', msg });
+            }
+          }
+          let lastDay = '';
+          let firstDay = '';
+          const showDays = items.length > 3;
+          for (const item of items) {
+            const stamp = item.type === 'message'
+              ? item.msg.createdAt
+              : (item.card.finishedAt || item.card.startedAt || item.card.createdAt);
+            const day = dayLabel(stamp);
+            if (showDays && day) {
+              if (!firstDay) firstDay = day;
+              if (day !== lastDay && (lastDay || day !== firstDay)) {
+                frag.append(h('div', { class: 'day-divider' }, day));
+                lastDay = day;
+              } else if (!lastDay) {
+                lastDay = day;
+              }
+            }
+            if (item.type === 'message') frag.append(buildMessage(item.msg));
+            else frag.append(workerCardNode(item.card, liveWorkers));
+          }
+        }
+      }
+      dom.transcript.replaceChildren(frag);
+    }
+    // The live row is kept separate so status ticks update one small node
+    // instead of rebuilding the whole transcript while Maki works.
+    for (const node of dom.transcript.querySelectorAll('.live-row')) node.remove();
+    const live = liveInfo(s, thread);
+    if (live) dom.transcript.append(live);
+    const shouldStick = ui.forceScroll || threadChanged || nearBottom;
+    ui.forceScroll = false;
+    requestAnimationFrame(() => {
+      if (shouldStick) scroller.scrollTop = scroller.scrollHeight;
+      else if (rebuild) scroller.scrollTop = previousTop;
+    });
+  }
+
+  function updateComposerState() {
+    const s = ui.snapshot;
+    if (!s) return;
+    const voice = s.voice || {};
+    const voiceActive = Boolean(voice.active);
+    const thread = currentThread();
+    const isTask = Boolean(thread && thread.kind !== 'resident');
+    const task = voiceActive ? null : activeTaskThread();
+    const busyModel = isBusy(s);
+    const busy = busyModel || voiceActive;
+    const key = `${voiceActive ? 1 : 0}|${voice.starting ? 1 : 0}|${voice.finishing ? 1 : 0}|${busyModel ? 1 : 0}|${isTask ? 1 : 0}|${task ? task.status : ''}`;
+    if (ui.composerStateKey === key) return;
+    ui.composerStateKey = key;
+    const hideSend = voiceActive || (busyModel && !task);
+    setHidden(dom.sendButton, hideSend);
+    setHidden(dom.composerStop, !(busy || task));
+    if (dom.composerInput.disabled) dom.composerInput.disabled = false;
+    let placeholder;
+    if (voiceActive) {
+      placeholder = voice.starting
+        ? 'Opening microphone…'
+        : voice.finishing
+          ? 'Finishing that thought…'
+          : 'Listening…';
+    } else if (task) {
+      placeholder = task.status === 'waiting' ? 'Reply or steer the worker…' : 'Steer the worker…';
+    } else if (busyModel) {
+      placeholder = 'Add a note or stop…';
+    } else {
+      placeholder = isTask ? 'Reply in this task…' : 'Message Maki…';
+    }
+    if (dom.composerInput.placeholder !== placeholder) dom.composerInput.placeholder = placeholder;
+    let hint;
+    if (voiceActive) hint = 'Speak naturally · Esc stops listening';
+    else if (task) hint = 'Enter steers the worker · Stop stops it';
+    else if (busyModel) hint = 'Add a note to steer · Esc stops';
+    else if (isTask) hint = 'Reply to continue this task · Enter sends';
+    else hint = 'Enter to send · Shift+Enter for a new line';
+    setText(dom.composerHint, hint);
+  }
+
+  function updateComposer() {
+    const s = ui.snapshot;
+    if (!s) return;
+    updateComposerState();
+    syncVoiceTranscript();
+    updateStatusTexts();
+  }
+
+  function renderWorkspace(force = false) {
+    const s = ui.snapshot;
+    if (!s || ui.shell !== 'panel') return;
+    renderSidebar(force);
+    if (ui.controlOpen) {
+      syncWorkspaceVisibility();
+      renderControl(force);
+      return;
+    }
+    syncWorkspaceVisibility();
+    const thread = currentThread();
+    renderHeader(s, thread);
+    renderTranscript(s, force);
+    updateComposer();
+    updateQuestions();
+  }
+
+  function updateStopButtons() {
+    const s = ui.snapshot;
+    if (!s) return;
+    const voiceActive = Boolean(s.voice?.active);
+    const busy = isBusy(s) || voiceActive;
+    const task = activeTaskThread();
+    const stopping = busy || Boolean(task);
+    const hideSend = voiceActive || (isBusy(s) && !task);
+    const key = `${stopping ? 1 : 0}|${hideSend ? 1 : 0}`;
+    if (ui.stopStateKey === key) return;
+    ui.stopStateKey = key;
+    setHidden(dom.stopButton, !stopping);
+    setHidden(dom.composerStop, !stopping);
+    setHidden(dom.sendButton, hideSend);
+  }
+
+  // ─── Control view ─────────────────────────────────────────────────────
+
+  const TABS = [
+    { id: 'general', label: 'General' },
+    { id: 'work', label: 'Work' },
+    { id: 'connect', label: 'Connect' },
+    { id: 'memory', label: 'Memory' },
+    { id: 'maki', label: 'Maki' },
+  ];
+
+  function textButton(label, action, payload = {}, extraClass = '') {
+    return h('button', {
+      class: `text-button ${extraClass}`.trim(),
+      type: 'button',
+      onclick: (event) => {
+        event.preventDefault();
+        invokeAction(action, payload);
+      },
+    }, label);
+  }
+
+  function toggleSwitch(checked, onChange, label) {
+    return h('button', {
+      class: 'switch',
+      type: 'button',
+      role: 'switch',
+      'aria-checked': checked ? 'true' : 'false',
+      'aria-label': label,
+      onclick: () => onChange(!checked),
+    });
+  }
+
+  function panel(title, { meta = '', tools = null, children = [] } = {}) {
+    return h('section', { class: 'panel' },
+      h('div', { class: 'panel-head' },
+        h('h2', { class: 'panel-title' }, title),
+        meta || tools ? h('div', { class: 'panel-tools' },
+          meta ? h('span', { class: 'panel-meta' }, meta) : null,
+          tools,
+        ) : null,
+      ),
+      ...children.flat(),
+    );
+  }
+
+  function ledgerRow({ title, note = '', meta = '', metaClass = '', actions = null }) {
+    return h('div', { class: 'row' },
+      h('div', { class: 'row-main' },
+        h('p', { class: 'row-title' }, title),
+        note ? h('p', { class: 'row-note' }, note) : null,
+        actions && actions.length ? h('div', { class: 'row-actions' }, actions) : null,
+      ),
+      meta ? h('span', { class: `row-meta ${metaClass}`.trim() }, meta) : null,
+    );
+  }
+
+  function emptyCopy(text) {
+    return h('p', { class: 'empty-copy' }, text);
+  }
+
+  function facts(rows) {
+    const list = h('dl', { class: 'facts' });
+    for (const [label, value] of rows) {
+      list.append(h('dt', {}, label), h('dd', {}, value));
+    }
+    return list;
+  }
+
+  function eventText(event) {
+    const payload = event.payload || {};
+    if (event.source === 'screen' && event.kind === 'frontmost') {
+      return payload.app ? `Focused ${payload.app}` : 'Changed focus';
+    }
+    if (payload.outcome) return `${String(event.source || 'maki').replace(/\./g, ' ')}: ${payload.outcome}`;
+    if (payload.receipt) return `${String(event.source || 'maki').replace(/\./g, ' ')}: ${shortText(payload.receipt, 8)}`;
+    return `${String(event.source || 'maki').replace(/\./g, ' ')}: ${String(event.status || event.kind || 'event').replace(/_/g, ' ')}`;
+  }
+
+  function controlTabData(tab, s) {
+    const base = {
+      connection: s.connection,
+      connectionDetail: s.connectionDetail,
+      paused: s.status?.profile?.paused,
+      busy: isBusy(s),
+      voice: s.voice,
+      settings: s.settings,
+      permissions: s.permissions,
+      platform: s.platform,
+      gateway: s.gatewayOrigin,
+      version: s.version,
+      model: s.status?.model,
+      desktop: s.desktop,
+      activePrompt: s.activePrompt,
+    };
+    if (tab === 'general') return JSON.stringify(base);
+    if (tab === 'work') {
+      return JSON.stringify({
+        ...base,
+        goals: s.goals,
+        workers: s.workers,
+        batches: s.batches,
+        events: s.events,
+      });
+    }
+    if (tab === 'connect') return JSON.stringify({ servers: s.mcpServers });
+    if (tab === 'memory') {
+      return JSON.stringify({
+        memories: s.memories,
+        life: s.life,
+        initiative: s.initiative,
+        selfModel: s.selfModel,
+      });
+    }
+    const selfModel = s.selfModel || s.status?.self || s.status?.life?.self || {};
+    return JSON.stringify({
+      selfModel,
+      lifeName: s.life?.name || s.status?.profile?.name,
+      profile: s.status?.profile,
+    });
+  }
+
+  function renderControlTabs() {
+    const sig = TABS.map((t) => `${t.id}:${t.id === ui.controlTab}`).join('|');
+    if (sig === ui.controlTabsSig) return;
+    ui.controlTabsSig = sig;
+    dom.controlTabs.replaceChildren(...TABS.map((tab) => h('button', {
+      class: 'tab',
+      type: 'button',
+      role: 'tab',
+      id: `control-tab-${tab.id}`,
+      'aria-selected': tab.id === ui.controlTab ? 'true' : 'false',
+      tabindex: tab.id === ui.controlTab ? '0' : '-1',
+      onclick: () => setControlTab(tab.id),
+      onkeydown: (event) => {
+        if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return;
+        event.preventDefault();
+        const index = TABS.findIndex((item) => item.id === ui.controlTab);
+        const next = (index + (event.key === 'ArrowRight' ? 1 : -1) + TABS.length) % TABS.length;
+        setControlTab(TABS[next].id);
+        const target = dom.controlTabs.querySelector(`#control-tab-${TABS[next].id}`);
+        if (target) target.focus();
+      },
+    }, tab.label)));
+  }
+
+  function setControlTab(tabId) {
+    ui.controlTab = tabId;
+    ui.controlSig = '';
+    renderControl(true);
+    dom.controlScroll.scrollTop = 0;
+    dom.controlTabs.scrollLeft = 0;
+  }
+
+  function buildStatusBlock(s) {
+    const live = s.connection === 'live';
+    const paused = s.status?.profile?.paused === true;
+    const desktop = s.desktop || {};
     let title = 'Ready';
-    let detail = 'Ask below. Replies are drawn on screen.';
+    let detail = 'Ask for anything. Each task keeps its own chat';
     let actions = [];
     if (!live) {
       title = 'Machina is offline';
-      detail = snapshot.connectionDetail || 'Maki can’t reach the local gateway on port 8000.';
-      actions = [h('button', { class: 'text-button', type: 'button', onclick: () => invokeAction('retry') }, 'Try again')];
+      detail = s.connectionDetail || 'Maki can’t reach the local gateway on port 8000.';
+      actions = [textButton('Try again', 'retry')];
     } else if (paused) {
       title = 'Maki is paused';
       detail = 'Tasks wait until you resume.';
-      actions = [h('button', { class: 'text-button', type: 'button', onclick: () => invokeAction('profile-paused', { paused: false }) }, 'Resume')];
-    } else if (isBusy(snapshot)) {
+      actions = [textButton('Resume', 'profile-paused', { paused: false })];
+    } else if (isBusy(s)) {
       title = 'Working';
-      if (snapshot.activePrompt) detail = shortText(snapshot.activePrompt, 140);
-      else if (desktop.delivering) detail = `Driving ${shortText(desktop.label || 'the desktop', 70)}`;
+      if (desktop.delivering) detail = `Driving ${shortText(desktop.label || 'the desktop', 70)}`;
+      else if (s.activePrompt) detail = shortText(s.activePrompt, 140);
       else detail = 'Maki is in the middle of something.';
-      actions = [h('button', { class: 'text-button danger', type: 'button', onclick: () => invokeAction('stop') }, 'Stop')];
+      actions = [textButton('Stop', 'stop', {}, 'danger')];
     }
-    wrap.append(statusBlock(title, detail ? [detail] : [], actions));
+    return h('section', { class: 'panel status-block' },
+      h('h1', { class: 'status-title' }, title),
+      h('p', { class: 'status-text' }, detail),
+      actions.length ? h('div', { class: 'actions-row' }, ...actions) : null,
+    );
+  }
 
-    // Tasks.
-    const goalFormInput = h('input', {
-      class: 'inline-input',
-      type: 'text',
-      maxlength: '400',
-      placeholder: 'Add a task',
-      'aria-label': 'New task',
-    });
-    const goalForm = h('form', { class: 'inline-form' }, goalFormInput, h('button', { class: 'text-button', type: 'submit' }, 'Add'));
-    goalForm.addEventListener('submit', (event) => {
-      event.preventDefault();
-      const titleValue = goalFormInput.value.trim();
-      if (!titleValue) return;
-      invokeAction('goal-create', { title: titleValue });
-      goalFormInput.value = '';
-    });
-    const goalRows = [];
-    for (const goal of activeGoals.concat(finishedGoals).slice(0, 10)) {
-      const status = String(goal.status || '').toLowerCase();
-      const rowActions = [];
-      if (['active', 'paused', 'pending'].includes(status)) {
-        rowActions.push(textButton('Done', 'goal-status', { id: goal.id, status: 'done' }));
-        rowActions.push(textButton('Drop', 'goal-status', { id: goal.id, status: 'cancelled' }, 'danger'));
-      } else {
-        rowActions.push(textButton('Reopen', 'goal-status', { id: goal.id, status: 'active' }));
-      }
-      goalRows.push(ledgerRow({
-        title: goal.title || 'Untitled task',
-        note: goal.detail || '',
-        meta: status.replace(/_/g, ' '),
-        metaClass: ['active', 'running'].includes(status) ? 'working' : '',
-        actions: rowActions,
-      }));
-    }
-    wrap.append(section('Tasks', {
-      meta: activeGoals.length ? `${activeGoals.length} open` : 'none',
-      tools: h('button', {
-        class: 'text-button',
-        type: 'button',
-        onclick: () => invokeAction('profile-paused', { paused: !paused }),
-      }, paused ? 'Resume heartbeat' : 'Pause heartbeat'),
-      children: [goalForm, ...(goalRows.length ? goalRows : [emptyCopy('No tasks yet.')])],
-    }));
-
-    // Settings.
-    wrap.append(section('Settings', {
+  function buildGeneralTab(s) {
+    const settings = s.settings || {};
+    const voice = s.voice || {};
+    const permissions = s.permissions || {};
+    const platform = s.platform || 'darwin';
+    const nodes = [buildStatusBlock(s)];
+    nodes.push(panel('Settings', {
       children: [
         h('div', { class: 'setting-row' },
           h('div', { class: 'setting-text' },
@@ -881,13 +2263,11 @@
               ? 'Voice input is not available on this platform.'
               : `${voice.shortcut || '⌘⇧M'} anywhere to talk. Listening stops on silence, a second press, or Esc.`),
           ),
-          voice.supported === false
-            ? null
-            : h('button', {
-              class: 'text-button',
-              type: 'button',
-              onclick: () => invokeAction('voice-toggle'),
-            }, voice.active ? 'Stop listening' : 'Talk'),
+          voice.supported === false ? null : h('button', {
+            class: 'text-button',
+            type: 'button',
+            onclick: () => invokeAction('voice-toggle'),
+          }, voice.active ? 'Stop listening' : 'Talk'),
         ),
         h('div', { class: 'setting-row' },
           h('div', { class: 'setting-text' },
@@ -899,14 +2279,14 @@
         h('div', { class: 'setting-row' },
           h('div', { class: 'setting-text' },
             h('p', { class: 'setting-title' }, 'Start at login'),
-            h('p', { class: 'setting-note' }, 'Keep the notch and cursor ready after you sign in.'),
+            h('p', { class: 'setting-note' }, 'Keep Maki ready in the notch after you sign in.'),
           ),
           toggleSwitch(Boolean(settings.launchAtLogin), (value) => invokeAction('setting', { key: 'launchAtLogin', value }), 'Start at login'),
         ),
         h('div', { class: 'setting-row' },
           h('div', { class: 'setting-text' },
             h('p', { class: 'setting-title' }, 'Reduce motion'),
-            h('p', { class: 'setting-note' }, 'No trails or draw-on animation. Drawings appear complete.'),
+            h('p', { class: 'setting-note' }, 'Calm screen and cursor motion.'),
           ),
           toggleSwitch(Boolean(settings.reduceMotion), (value) => invokeAction('setting', { key: 'reduceMotion', value }), 'Reduce motion'),
         ),
@@ -929,12 +2309,118 @@
             h('p', { class: 'setting-title' }, 'Clear the glass'),
             h('p', { class: 'setting-note' }, 'Remove everything Maki has drawn on screen.'),
           ),
-          textButton('Clear', 'clear-ink'),
+          textButton('Clear ink', 'clear-ink'),
         ),
       ],
     }));
+    nodes.push(panel('Machine', {
+      children: [
+        facts([
+          ['Gateway', s.gatewayOrigin || 'http://127.0.0.1:8000'],
+          ['Version', s.version ? `v${s.version}` : 'unknown'],
+          ['Platform', formatPlatform(platform)],
+          ['Model', s.status?.model || 'unknown'],
+          ['Shortcut', platform === 'darwin' ? '⌃⇧Space' : 'Ctrl+Shift+Space'],
+        ]),
+      ],
+    }));
+    return nodes;
+  }
 
-    // Connections.
+  function buildWorkTab(s) {
+    const paused = s.status?.profile?.paused === true;
+    const goals = arrays(s.goals);
+    const activeGoals = goals.filter((goal) => ['active', 'paused', 'pending'].includes(String(goal.status || '').toLowerCase()));
+    const finishedGoals = goals.filter((goal) => ['done', 'cancelled'].includes(String(goal.status || '').toLowerCase()));
+    const workers = arrays(s.workers);
+    const activeWorkers = workers.filter((worker) => ['running', 'queued', 'pending', 'waiting_approval'].includes(String(worker.status || '').toLowerCase()));
+    const events = arrays(s.events).filter((event) => !(event.source === 'overlay' && event.kind === 'sketch'));
+    const batches = arrays(s.batches);
+    const nodes = [];
+
+    const goalInput = h('input', {
+      class: 'inline-input',
+      type: 'text',
+      maxlength: '400',
+      placeholder: 'Add a standing goal',
+      'aria-label': 'New goal',
+      'data-focus-id': 'goal-input',
+    });
+    const goalForm = h('form', { class: 'inline-form' }, goalInput,
+      h('button', { class: 'text-button', type: 'submit' }, 'Add'));
+    goalForm.addEventListener('submit', (event) => {
+      event.preventDefault();
+      const titleValue = goalInput.value.trim();
+      if (!titleValue) return;
+      invokeAction('goal-create', { title: titleValue });
+      goalInput.value = '';
+    });
+    const goalRows = [];
+    for (const goal of activeGoals.concat(finishedGoals).slice(0, 12)) {
+      const status = String(goal.status || '').toLowerCase();
+      const rowActions = [];
+      if (['active', 'paused', 'pending'].includes(status)) {
+        rowActions.push(textButton('Done', 'goal-status', { id: goal.id, status: 'done' }));
+        rowActions.push(textButton('Drop', 'goal-status', { id: goal.id, status: 'cancelled' }, 'danger'));
+      } else {
+        rowActions.push(textButton('Reopen', 'goal-status', { id: goal.id, status: 'active' }));
+      }
+      goalRows.push(ledgerRow({
+        title: goal.title || 'Untitled goal',
+        note: goal.detail || '',
+        meta: status.replace(/_/g, ' '),
+        metaClass: ['active', 'running'].includes(status) ? 'working' : '',
+        actions: rowActions,
+      }));
+    }
+    nodes.push(panel('Goals', {
+      meta: activeGoals.length ? `${activeGoals.length} open` : 'none',
+      tools: h('button', {
+        class: 'text-button',
+        type: 'button',
+        onclick: () => invokeAction('profile-paused', { paused: !paused }),
+      }, paused ? 'Resume heartbeat' : 'Pause heartbeat'),
+      children: [goalForm, ...(goalRows.length ? goalRows : [emptyCopy('No standing goals yet.')])],
+    }));
+
+    nodes.push(panel('Workers', {
+      meta: activeWorkers.length ? `${activeWorkers.length} active` : `${workers.length}`,
+      children: workers.length
+        ? workers.slice(0, 8).map((worker) => ledgerRow({
+          title: shortText(worker.task || worker.agent || 'Worker', 130),
+          note: worker.response ? shortText(worker.response, 220) : (worker.agent ? `Agent: ${worker.agent}` : ''),
+          meta: String(worker.status || '').replace(/_/g, ' '),
+          metaClass: ['running', 'queued', 'pending'].includes(String(worker.status || '').toLowerCase()) ? 'working' : '',
+        }))
+        : [emptyCopy('No workers yet. Delegated tasks show up here and in their own chat.')],
+    }));
+
+    if (batches.length) {
+      nodes.push(panel('Batches', {
+        children: batches.slice(0, 4).map((batch) => ledgerRow({
+          title: batch.goal || batch.id || 'Batch',
+          note: `${batch.done ?? 0} of ${batch.total ?? 0} done`,
+          meta: batch.status || '',
+          metaClass: batch.status === 'running' ? 'working' : '',
+        })),
+      }));
+    }
+
+    nodes.push(panel('Activity', {
+      meta: events.length ? `${events.length} recent` : '',
+      children: events.length
+        ? events.slice(0, 8).map((event) => h('div', { class: 'event-row' },
+          h('span', { class: 'event-time' }, timeLabel(event.created_at || event.createdAt)),
+          h('span', { class: 'event-text' }, eventText(event)),
+          h('span', { class: 'event-kind' }, event.kind || event.source || 'event'),
+        ))
+        : [emptyCopy('Nothing has happened yet.')],
+    }));
+    return nodes;
+  }
+
+  function buildConnectTab(s) {
+    const servers = arrays(s.mcpServers);
     const serverRows = servers.length
       ? servers.map((server) => ledgerRow({
         title: server.display_name || server.displayName || server.id || 'Connector',
@@ -948,41 +2434,52 @@
           textButton('Remove', 'mcp-remove', { id: server.id }, 'danger'),
         ].filter(Boolean),
       }))
-      : [emptyCopy('No connectors yet.')];
-    wrap.append(section('Connections', {
-      meta: servers.length ? `${servers.length}` : '',
-      tools: textButton('Add Context7', 'mcp-add-context7'),
-      children: serverRows,
-    }));
+      : [emptyCopy('No connectors yet. Add Context7 to give Maki current library docs.')];
+    return [
+      panel('Connections', {
+        meta: servers.length ? `${servers.length}` : '',
+        tools: textButton('Add Context7', 'mcp-add-context7'),
+        children: serverRows,
+      }),
+    ];
+  }
 
-    // Memory.
-    const memoryFormInput = h('input', {
+  function buildMemoryTab(s) {
+    const memories = arrays(s.memories);
+    const life = s.life || {};
+    const selfModel = s.selfModel || s.status?.self || s.status?.life?.self || {};
+    const initiative = s.initiative || s.status?.initiative || life.initiative || {};
+    const projects = arrays(life.projects);
+    const recent = arrays(life.recent);
+    const nodes = [];
+
+    const memoryInput = h('input', {
       class: 'inline-input',
       type: 'text',
       maxlength: '600',
       placeholder: 'Add a memory',
       'aria-label': 'Add memory',
+      'data-focus-id': 'memory-input',
     });
-    const memoryForm = h('form', { class: 'inline-form' }, memoryFormInput, h('button', { class: 'text-button', type: 'submit' }, 'Save'));
+    const memoryForm = h('form', { class: 'inline-form' }, memoryInput,
+      h('button', { class: 'text-button', type: 'submit' }, 'Save'));
     memoryForm.addEventListener('submit', (event) => {
       event.preventDefault();
-      const value = memoryFormInput.value.trim();
+      const value = memoryInput.value.trim();
       if (!value) return;
       invokeAction('memory-add', { value });
-      memoryFormInput.value = '';
+      memoryInput.value = '';
     });
     const memoryRows = memories.length
-      ? memories.slice(0, 10).map((memory) => ledgerRow({
+      ? memories.slice(0, 12).map((memory) => ledgerRow({
         title: memory.value || memory.key || '',
         note: memory.key || '',
         meta: [memory.category || '', memory.pinned ? 'pinned' : ''].filter(Boolean).join(' · '),
         actions: [textButton('Forget', 'memory-forget', { key: memory.key }, 'danger')],
       }))
       : [emptyCopy('Nothing kept yet.')];
-    wrap.append(section('Memory', { meta: `${memories.length}`, children: [memoryForm, ...memoryRows] }));
+    nodes.push(panel('Memory', { meta: `${memories.length}`, children: [memoryForm, ...memoryRows] }));
 
-    // Personal life.
-    const lifeToggle = toggleSwitch(Boolean(life.enabled), (value) => invokeAction('life-toggle', { enabled: value }), 'Independent activity');
     const projectRows = projects.slice(0, 4).map((project) => ledgerRow({
       title: project.title || 'Project',
       note: [project.interest ? `Interest: ${project.interest}` : '', project.observation || project.reflection || ''].filter(Boolean).join('\n'),
@@ -993,7 +2490,7 @@
         textButton('Drop', 'project-status', { id: project.id, status: 'abandoned' }, 'danger'),
       ],
     }));
-    wrap.append(section('Personal life', {
+    nodes.push(panel('Personal life', {
       meta: life.enabled ? 'on' : 'off',
       children: [
         h('div', { class: 'setting-row' },
@@ -1001,7 +2498,7 @@
             h('p', { class: 'setting-title' }, 'Independent activity'),
             h('p', { class: 'setting-note' }, life.enabled ? 'Maki can explore, make things, and tell you about it.' : 'Off. Maki waits for your requests.'),
           ),
-          lifeToggle,
+          toggleSwitch(Boolean(life.enabled), (value) => invokeAction('life-toggle', { enabled: value }), 'Independent activity'),
         ),
         ...(projectRows.length ? projectRows : [emptyCopy('No personal projects yet.')]),
         ...(recent.length ? recent.slice(0, 2).map((activity) => ledgerRow({
@@ -1012,11 +2509,10 @@
       ],
     }));
 
-    // Worth sharing.
     const pendingInitiative = arrays(initiative.pending).filter((item) =>
       ['ready', 'shared', 'claimed'].includes(String(item.state || item.status || 'ready')));
     if (pendingInitiative.length) {
-      wrap.append(section('Worth sharing', {
+      nodes.push(panel('Worth sharing', {
         children: pendingInitiative.slice(0, 3).map((item) => ledgerRow({
           title: shortText(item.summary || 'Something from Maki’s world', 150),
           note: item.reason || '',
@@ -1028,49 +2524,22 @@
         })),
       }));
     }
+    return nodes;
+  }
 
-    // Workers and activity.
-    if (recentWorkers.length) {
-      wrap.append(section('Workers', {
-        meta: activeWorkers.length ? `${activeWorkers.length} active` : `${recentWorkers.length}`,
-        children: recentWorkers.map((worker) => ledgerRow({
-          title: shortText(worker.task || worker.agent || 'Worker', 130),
-          note: worker.response ? shortText(worker.response, 200) : (worker.agent ? `Agent: ${worker.agent}` : ''),
-          meta: String(worker.status || '').replace(/_/g, ' '),
-          metaClass: ['running', 'queued', 'pending'].includes(String(worker.status || '').toLowerCase()) ? 'working' : '',
-        })),
-      }));
-    }
-
-    if (batches.length) {
-      wrap.append(section('Batches', {
-        children: batches.slice(0, 4).map((batch) => ledgerRow({
-          title: batch.goal || batch.id || 'Batch',
-          note: `${batch.done ?? 0} of ${batch.total ?? 0} done`,
-          meta: batch.status || '',
-          metaClass: batch.status === 'running' ? 'working' : '',
-        })),
-      }));
-    }
-
-    if (events.length) {
-      wrap.append(section('Activity', {
-        meta: `${events.length} recent`,
-        children: events.slice(0, 8).map((event) => h('div', { class: 'event-row' },
-          h('span', { class: 'event-time' }, timeLabel(event.created_at || event.createdAt)),
-          h('span', { class: 'event-text' }, eventText(event)),
-          h('span', { class: 'event-kind' }, event.kind || event.source || 'event'),
-        )),
-      }));
-    }
-
-    // World: identity, traits, memory of self.
-    const heroTitle = identity.name || snapshot.status?.profile?.name || 'Maki';
+  function buildMakiTab(s) {
+    const selfModel = s.selfModel || s.status?.self || s.status?.life?.self || {};
+    const identity = selfModel.identity || {};
+    const traits = selfModel.traits || {};
+    const interests = arrays(selfModel.interests);
+    const opinions = arrays(selfModel.opinions);
+    const reflection = selfModel.reflection || {};
     const values = arrays(identity.values);
+    const heroTitle = identity.name || s.status?.profile?.name || 'Maki';
     const traitRows = Object.entries(traits)
       .filter(([, value]) => typeof value === 'number')
       .sort((a, b) => b[1] - a[1])
-      .map(([name, value]) => h('div', { class: 'trait-row' },
+      .map(([name, value], index) => h('div', { class: 'trait-row', dataset: { tone: String(index % 5) } },
         h('span', { class: 'trait-name' }, name.replace(/_/g, ' ')),
         h('span', { class: 'trait-track' }, h('span', { class: 'trait-fill', style: { width: `${clamp(value, 0, 1) * 100}%` } })),
         h('span', { class: 'trait-value' }, value.toFixed(2)),
@@ -1087,199 +2556,333 @@
       note: opinion.stance || '',
       meta: typeof opinion.confidence === 'number' ? opinion.confidence.toFixed(2) : '',
     }));
-    wrap.append(section(heroTitle, {
-      meta: values.join(' · '),
-      children: [
-        reflection.lastSummary ? h('p', { class: 'status-text' }, shortText(reflection.lastSummary, 300)) : null,
-        ...traitRows,
-        h('h3', { class: 'subsection-title' }, 'Interests'),
-        ...interestRows,
-        ...(opinionRows.length ? [h('h3', { class: 'subsection-title' }, 'Opinions'), ...opinionRows] : []),
-      ].filter(Boolean),
-    }));
-
-    // Machine facts.
-    wrap.append(section('Machine', {
-      children: [
-        facts([
-          ['Gateway', snapshot.gatewayOrigin || 'http://127.0.0.1:8000'],
-          ['Version', snapshot.version ? `v${snapshot.version}` : 'unknown'],
-          ['Platform', formatPlatform(platform)],
-          ['Model', snapshot.status?.model || 'unknown'],
-          ['Shortcut', platform === 'darwin' ? '⌃⇧Space' : 'Ctrl+Shift+Space'],
-        ]),
-      ],
-    }));
-
-    return wrap;
+    return [
+      panel(heroTitle, {
+        meta: values.join(' · '),
+        children: [
+          reflection.lastSummary ? h('p', { class: 'status-text' }, shortText(reflection.lastSummary, 320)) : null,
+          ...traitRows,
+          h('h3', { class: 'subsection-title' }, 'Interests'),
+          ...interestRows,
+          ...(opinionRows.length ? [h('h3', { class: 'subsection-title' }, 'Opinions'), ...opinionRows] : []),
+        ].filter(Boolean),
+      }),
+    ];
   }
 
-  function eventText(event) {
-    const payload = event.payload || {};
-    if (event.source === 'screen' && event.kind === 'frontmost') {
-      return payload.app ? `Focused ${payload.app}` : 'Changed focus';
+  function renderControl(force = false) {
+    const s = ui.snapshot;
+    if (!s || !ui.controlOpen) return;
+    renderControlTabs();
+    const active = TABS.find((tab) => tab.id === ui.controlTab) || TABS[0];
+    dom.controlTitle.textContent = active.label;
+    dom.controlTabs.setAttribute('aria-label', 'Control sections');
+    const sig = `${ui.controlTab}|${s.connection}|${controlTabData(ui.controlTab, s)}`;
+    if (!force && sig === ui.controlSig) return;
+    ui.controlSig = sig;
+    const activeEl = document.activeElement;
+    const focusId = activeEl && activeEl.dataset ? activeEl.dataset.focusId : '';
+    const selection = focusId && typeof activeEl.selectionStart === 'number'
+      ? [activeEl.selectionStart, activeEl.selectionEnd]
+      : null;
+    const inputValue = focusId && activeEl && typeof activeEl.value === 'string'
+      && (activeEl.tagName === 'INPUT' || activeEl.tagName === 'TEXTAREA')
+      ? activeEl.value
+      : null;
+    let nodes;
+    switch (ui.controlTab) {
+      case 'work': nodes = buildWorkTab(s); break;
+      case 'connect': nodes = buildConnectTab(s); break;
+      case 'memory': nodes = buildMemoryTab(s); break;
+      case 'maki': nodes = buildMakiTab(s); break;
+      default: nodes = buildGeneralTab(s);
     }
-    if (payload.outcome) return `${String(event.source || 'maki').replace(/\./g, ' ')}: ${payload.outcome}`;
-    if (payload.receipt) return `${String(event.source || 'maki').replace(/\./g, ' ')}: ${shortText(payload.receipt, 8)}`;
-    return `${String(event.source || 'maki').replace(/\./g, ' ')}: ${String(event.status || event.kind || 'event').replace(/_/g, ' ')}`;
+    dom.controlHost.replaceChildren(...nodes);
+    if (focusId) {
+      const next = dom.controlHost.querySelector(`[data-focus-id="${focusId}"]`);
+      if (next) {
+        if (inputValue !== null && 'value' in next) next.value = inputValue;
+        next.focus({ preventScroll: true });
+        if (selection && typeof next.setSelectionRange === 'function') {
+          try { next.setSelectionRange(selection[0], selection[1]); } catch { /* noop */ }
+        }
+      }
+    }
   }
 
-  // ─── Keyboard / pointer / actions ─────────────────────────────────────
-
-  function collapse() {
-    bridge.invoke('maki:action', { type: 'collapse' }).catch(() => {});
+  function openControl() {
+    if (ui.shell !== 'panel') return;
+    ui.controlOpen = true;
+    ui.controlSig = '';
+    invokeAction('view', { view: 'control' });
+    syncWorkspaceVisibility();
+    renderWorkspace(true);
+    requestResize();
+    requestAnimationFrame(() => {
+      const selected = dom.controlTabs.querySelector('[aria-selected="true"]');
+      if (selected) selected.focus({ preventScroll: true });
+    });
   }
+
+  function closeControl() {
+    if (!ui.controlOpen) return;
+    ui.controlOpen = false;
+    ui.sidebarSig = '';
+    invokeAction('view', { view: 'workspace' });
+    syncWorkspaceVisibility();
+    renderWorkspace(true);
+    requestResize();
+    requestAnimationFrame(() => focusComposer());
+  }
+
+  // ─── Global update ────────────────────────────────────────────────────
+
+  function updateAll(force = false) {
+    const s = ui.snapshot;
+    if (!s) return;
+    updateBody();
+    syncVoiceButtons();
+    updateQuestions();
+    updateStatusTexts();
+    syncVoiceTranscript();
+    if (s.notice && s.notice.id && s.notice.id !== ui.noticeShownId) {
+      ui.noticeShownId = s.notice.id;
+      showNotice(s.notice.text);
+    }
+    if (ui.shell === 'glance') {
+      renderGlance();
+    } else if (ui.shell === 'panel') {
+      renderWorkspace(force);
+    }
+    updateEyeGaze();
+    requestResize();
+  }
+
+  function applySnapshot(snapshot) {
+    if (!snapshot) return;
+    ui.snapshot = snapshot;
+    if (snapshot.settings || 'reduceMotion' in snapshot) {
+      const reduced = Boolean(snapshot.reduceMotion ?? snapshot.settings?.reduceMotion);
+      if (reduced !== ui.reduceMotion) {
+        ui.reduceMotion = reduced;
+        // Both animated surfaces must repaint immediately with the new mode.
+        drawEyes(performance.now());
+        if (ui.shell === 'panel' && !ui.controlOpen) {
+          drawBackdrop();
+        }
+      }
+    }
+    if ('selectedThreadId' in snapshot) {
+      const selected = snapshot.selectedThreadId || null;
+      const pending = ui.pendingThreadSelection;
+      if (pending && (selected === pending.id || Date.now() - pending.at > 2000)) {
+        ui.pendingThreadSelection = null;
+      }
+      // Do not let an older snapshot undo the chat the user just clicked.
+      if (!ui.pendingThreadSelection && selected !== ui.selectedThreadId) {
+        ui.selectedThreadId = selected;
+        ui.transcriptSig = '';
+        ui.forceScroll = true;
+      }
+    }
+    updateAll(false);
+  }
+
+  // ─── Events ───────────────────────────────────────────────────────────
 
   function sendComposer() {
     const text = dom.composerInput.value.trim();
     if (!text) return;
     dom.composerInput.value = '';
+    autosizeComposer();
     if (text === '/clear' || text === '/clear-ink') {
       invokeAction('clear-ink');
-      setView('bar');
-      collapse();
       return;
     }
     if (text === '/stop') {
       invokeAction('stop');
-      setView('bar');
-      collapse();
       return;
     }
+    ui.forceScroll = true;
+    updateComposerState();
     invokeAction('prompt', { text });
+    focusComposer();
   }
 
   function bindEvents() {
     const hover = (inside) => bridge.send('maki:notch-hover', inside);
     dom.notchShell.addEventListener('mouseenter', () => hover(true));
     dom.notchShell.addEventListener('mouseleave', () => hover(false));
-    dom.surface.addEventListener('mouseenter', () => hover(true));
-    dom.surface.addEventListener('mouseleave', () => hover(false));
-    dom.surface.addEventListener('pointermove', (event) => {
-      const rect = dom.fieldCanvas.getBoundingClientRect();
-      field.pointer.x = event.clientX - rect.left;
-      const localY = event.clientY - rect.top;
-      field.pointer.y = Math.min(Math.max(localY, -12), rect.height + 14);
-      field.pointer.inside = true;
-      warmField(1450);
-    });
-    dom.surface.addEventListener('pointerleave', () => {
-      field.pointer.inside = false;
-      field.pointer.x = -999;
-      field.pointer.y = -999;
-      warmField(1500);
-    });
+    dom.workspaceView.addEventListener('mouseenter', () => hover(true));
+    dom.workspaceView.addEventListener('mouseleave', () => hover(false));
+    dom.glanceView.addEventListener('mouseenter', () => hover(true));
+    dom.glanceView.addEventListener('mouseleave', () => hover(false));
 
     dom.notchShell.addEventListener('click', (event) => {
       event.preventDefault();
-      invokeAction(ui.shell === 'panel' ? 'collapse' : 'open');
+      if (ui.shell === 'panel') collapse();
+      else if (ui.shell === 'glance') openPanel();
+      else openPanel();
     });
     dom.notchShell.addEventListener('keydown', (event) => {
       if (event.key === 'Enter' || event.key === ' ') {
         event.preventDefault();
-        invokeAction(ui.shell === 'panel' ? 'collapse' : 'open');
+        if (ui.shell === 'panel') collapse();
+        else openPanel();
       }
     });
+
+    // Glance
+    dom.glanceForm.addEventListener('submit', (event) => {
+      event.preventDefault();
+      sendFromGlance();
+    });
+    dom.glanceInput.addEventListener('pointerdown', () => {
+      if (ui.shell === 'glance') invokeAction('focus');
+    });
+    dom.glanceInput.addEventListener('focus', () => {
+      if (ui.shell === 'glance') invokeAction('focus');
+    });
+    dom.glanceInput.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        dom.glanceInput.value = '';
+        collapse();
+      }
+    });
+    dom.glanceOpen.addEventListener('click', () => {
+      ui.pendingFocus = true;
+      invokeAction('open');
+    });
+    dom.glanceVoice.addEventListener('click', () => invokeAction('voice-toggle'));
+    dom.glanceTask.addEventListener('click', async () => {
+      const id = dom.glanceTask.dataset.id;
+      if (id) {
+        ui.selectedThreadId = id;
+        ui.transcriptSig = '';
+        ui.forceScroll = true;
+        ui.pendingFocus = false;
+        await invokeAction('thread-open', { threadId: id });
+        await invokeAction('open');
+      } else {
+        ui.pendingFocus = false;
+        await invokeAction('open');
+      }
+    });
+
+    // Sidebar
+    dom.newChatButton.addEventListener('click', () => startNewChat());
+    dom.newFolderButton.addEventListener('click', (event) => {
+      event.stopPropagation();
+      toggleSidebarAction({ type: 'create-folder' });
+    });
+    document.addEventListener('pointerdown', (event) => {
+      if (!ui.sidebarAction) return;
+      const target = event.target;
+      if (target && typeof target.closest === 'function' && target.closest('.side-panel, .folder-rename-form, .row-tool, #newFolderButton')) return;
+      closeSidebarAction();
+    });
+    dom.railToggle.addEventListener('click', () => collapse());
+    dom.controlButton.addEventListener('click', () => {
+      if (ui.controlOpen) closeControl();
+      else openControl();
+    });
+    dom.voiceButton.addEventListener('click', () => invokeAction('voice-toggle'));
+    dom.controlBack.addEventListener('click', () => closeControl());
+
+    // Composer
     dom.composerForm.addEventListener('submit', (event) => {
       event.preventDefault();
       sendComposer();
     });
-    dom.composerInput.addEventListener('focus', () => {
-      if (ui.shell === 'glance' || ui.view === 'sheet') invokeAction('open');
+    dom.composerInput.addEventListener('input', () => {
+      autosizeComposer();
+      updateComposerState();
     });
     dom.composerInput.addEventListener('keydown', (event) => {
-      if (event.key === 'Escape') {
+      if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
         event.preventDefault();
-        if (ui.voice?.active) {
-          invokeAction('voice-cancel');
-        } else if (dom.composerInput.value) {
-          dom.composerInput.value = '';
-        } else if (isBusy(ui.snapshot)) {
-          invokeAction('stop');
-        } else {
-          collapse();
-        }
+        sendComposer();
       }
-    });
-    dom.stopButton.addEventListener('click', () => {
-      if (ui.voice?.active) invokeAction('voice-cancel');
-      else invokeAction('stop');
     });
     dom.voiceToggle.addEventListener('click', () => invokeAction('voice-toggle'));
-    dom.manageButton.addEventListener('click', () => {
-      if (ui.shell === 'glance') invokeAction('open');
-      setView('sheet');
+    dom.stopButton.addEventListener('click', () => {
+      if (ui.snapshot?.voice?.active) invokeAction('voice-cancel');
+      else invokeAction('stop');
     });
-    dom.sheetDone.addEventListener('click', () => {
-      setView('bar');
-      collapse();
+    dom.composerStop.addEventListener('click', () => {
+      if (ui.snapshot?.voice?.active) invokeAction('voice-cancel');
+      else invokeAction('stop');
     });
-    dom.sheetScroll.addEventListener('keydown', (event) => {
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        event.stopPropagation();
-        if (ui.voice?.active) {
-          invokeAction('voice-cancel');
-          return;
-        }
-        setView('bar');
-        if (ui.shell === 'panel') dom.composerInput.focus();
-      }
-    });
+    dom.messageScroll.addEventListener('scroll', () => {
+      ui.forceScroll = false;
+    }, { passive: true });
+
+    // Keyboard shortcuts
     document.addEventListener('keydown', (event) => {
+      const mod = event.metaKey || event.ctrlKey;
+      if (mod && !event.shiftKey && event.key.toLowerCase() === 'n' && ui.shell === 'panel') {
+        event.preventDefault();
+        startNewChat();
+        return;
+      }
       if (event.key !== 'Escape') return;
-      if (ui.voice?.active) {
+      if (ui.sidebarAction) {
+        event.preventDefault();
+        closeSidebarAction();
+        return;
+      }
+      if (ui.snapshot?.voice?.active) {
         event.preventDefault();
         invokeAction('voice-cancel');
         return;
       }
       if (ui.shell === 'compact') return;
-      if (event.target === dom.composerInput) return;
-      event.preventDefault();
-      if (ui.view === 'sheet') {
-        setView('bar');
-        if (ui.shell === 'panel') dom.composerInput.focus();
-      } else if (isBusy(ui.snapshot)) {
-        invokeAction('stop');
-      } else {
+      if (ui.shell === 'glance') {
+        event.preventDefault();
         collapse();
+        return;
       }
+      if (ui.controlOpen) {
+        event.preventDefault();
+        closeControl();
+        return;
+      }
+      if (document.activeElement === dom.composerInput && dom.composerInput.value) {
+        event.preventDefault();
+        dom.composerInput.value = '';
+        autosizeComposer();
+        updateComposerState();
+        return;
+      }
+      event.preventDefault();
+      if (isBusy(ui.snapshot) || activeTaskThread()) invokeAction('stop');
+      else collapse();
     });
+
     window.addEventListener('resize', () => {
       resizeEyes();
-      resizeField();
-      requestResize();
+      resizeBackdrop();
+      requestResize(true);
     });
     window.addEventListener('pointermove', (event) => {
       ui.pointer = { x: event.clientX, y: event.clientY };
-      updateEyeGaze();
-    });
+      if (!ui.reduceMotion) scheduleEyeGaze();
+    }, { passive: true });
   }
 
-  function applySnapshot(snapshot) {
-    if (!snapshot) return;
-    ui.snapshot = snapshot;
-    if (snapshot.settings) ui.reduceMotion = Boolean(snapshot.settings.reduceMotion);
-    updateChrome();
-    if (ui.shell === 'glance' || ui.shell === 'panel') {
-      const active = document.activeElement;
-      const editingInline = active && active.classList && active.classList.contains('inline-input');
-      if (!editingInline && ui.view === 'sheet') {
-        // sheet is re-rendered inside updateChrome when its signature changes
-      }
-    }
-  }
+  // ─── Boot ─────────────────────────────────────────────────────────────
 
   async function boot() {
     setupEyes();
-    setupField();
+    setupBackdrop();
     bindEvents();
     bridge.onState(applySnapshot);
     bridge.onShell(applyShell);
     bridge.onPointer((point) => {
       if (!point) return;
       ui.pointer = { x: Number(point.x) || 0, y: Number(point.y) || 0 };
-      updateEyeGaze();
+      if (!ui.reduceMotion) scheduleEyeGaze();
     });
     try {
       const info = await bridge.invoke('maki:hello', { role: 'presence' });
@@ -1287,14 +2890,18 @@
       if (info?.snapshot) applySnapshot(info.snapshot);
       if (info?.pointer) ui.pointer = info.pointer;
     } catch {
-      // Preview fallback already provides its own hello result.
+      // Preview fallback provides its own hello result.
     }
-    if (previewBridge && previewView === 'sheet' && ui.shell !== 'compact') {
-      setView('sheet');
-    }
-    if (ui.shell !== 'compact') {
-      resizeField();
-      warmField(800);
+    if (previewBridge) {
+      if (previewView === 'control') {
+        ui.controlOpen = true;
+        ui.controlTab = params.get('tab') || 'general';
+      }
+      applyShell(previewBridge.initialShell());
+      if (ui.controlOpen) {
+        syncWorkspaceVisibility();
+        renderWorkspace(true);
+      }
     }
   }
 
@@ -1303,9 +2910,66 @@
   function createPreviewBridge(initialShell) {
     const stateListeners = [];
     const shellListeners = [];
-    const pointerListeners = [];
     const now = Date.now();
-    const shellState = initialShell === 'sheet' ? 'panel' : initialShell;
+    const iso = (msAgo) => new Date(now - msAgo).toISOString();
+    const shellState = initialShell === 'panel' || initialShell === 'sheet'
+      ? 'panel'
+      : initialShell === 'glance'
+        ? 'glance'
+        : 'compact';
+    const minimalShell = shellState === 'compact';
+
+    const taskOneMessages = [
+      { id: 'm1', role: 'user', kind: 'prompt', content: 'Look for hotels in Tokyo for March 12–14. Quiet, walkable, under $300 a night.', status: '', metadata: { turnId: 'turn-1' }, createdAt: iso(6 * 60 * 1000) },
+      { id: 'm2', role: 'assistant', kind: 'reply', content: 'On it. I’m checking small, quiet stays near the river and will bring back a short list with walk times and prices.', status: 'complete', metadata: { turnId: 'turn-1' }, createdAt: iso(5.6 * 60 * 1000) },
+      { id: 'm3', role: 'worker', kind: 'worker_started', content: 'Search boutique hotels in Tokyo for 12–14 March, quiet streets, walkable, under $300/night', status: 'running', metadata: { agent: 'researcher', workerId: 'ws-1', taskId: 'task-w1' }, createdAt: iso(5.4 * 60 * 1000) },
+      { id: 'm4', role: 'worker', kind: 'worker_started', content: 'Cross-check neighborhood noise levels and walk times to stations', status: 'running', metadata: { agent: 'scout', workerId: 'ws-2', taskId: 'task-w2' }, createdAt: iso(5.2 * 60 * 1000) },
+      { id: 'm5', role: 'worker', kind: 'worker_result', content: 'Yanaka and Kiyosumi-Shirakawa are the quietest picks within budget. Walk times to the nearest station are all under 8 minutes.', status: 'complete', metadata: { agent: 'scout', workerId: 'ws-2', taskId: 'task-w2' }, createdAt: iso(2 * 60 * 1000) },
+    ];
+    const taskTwoMessages = [
+      { id: 't2m1', role: 'user', kind: 'prompt', content: 'Compare two flights to Lisbon in April and hold the cheaper one in a draft.', status: '', metadata: {}, createdAt: iso(46 * 60 * 1000) },
+      { id: 't2m2', role: 'worker', kind: 'worker_started', content: 'Compare TAP and United options for April 8–16', status: 'running', metadata: { agent: 'researcher', workerId: 'ws-3', taskId: 'task-w3' }, createdAt: iso(45 * 60 * 1000) },
+      { id: 't2m3', role: 'worker', kind: 'worker_result', content: 'TAP is €180 cheaper with one stop. Opening the airline hold page needs your approval.', status: 'waiting_approval', metadata: { agent: 'researcher', workerId: 'ws-3', taskId: 'task-w3' }, createdAt: iso(42 * 60 * 1000) },
+    ];
+    const taskThreeMessages = [
+      { id: 't3m1', role: 'user', kind: 'prompt', content: 'Draft the project brief from my notes.', status: '', metadata: {}, createdAt: iso(26 * 60 * 60 * 1000) },
+      { id: 't3m2', role: 'worker', kind: 'worker_started', content: 'Pull the decisions out of my notes and shape a one-page brief', status: 'running', metadata: { agent: 'builder', workerId: 'ws-4', taskId: 'task-w4' }, createdAt: iso(26 * 60 * 60 * 1000) },
+      { id: 't3m3', role: 'worker', kind: 'worker_result', content: 'Three sections laid out and checked against the notes. Saved to draft.md.', status: 'complete', metadata: { agent: 'builder', workerId: 'ws-4', taskId: 'task-w4' }, createdAt: iso(25.5 * 60 * 60 * 1000) },
+      { id: 't3m4', role: 'assistant', kind: 'update', content: 'The brief is drafted: goals, fixed decisions, and open questions, each on its own line. I saved it as `draft.md` and checked every decision against your notes.', status: 'complete', metadata: {}, createdAt: iso(25.4 * 60 * 60 * 1000) },
+    ];
+
+    const folders = [
+      { id: 'folder-travel', name: 'Travel planning', position: 0, createdAt: iso(2 * 24 * 60 * 60 * 1000), updatedAt: iso(60 * 60 * 1000) },
+    ];
+    const threads = [
+      { id: 'task-1', folderId: 'folder-travel', kind: 'task', title: 'Look for hotels in Tokyo', prompt: 'Look for hotels in Tokyo for March 12–14. Quiet, walkable, under $300 a night.', status: 'working', unread: true, createdAt: iso(6 * 60 * 1000), updatedAt: iso(2 * 60 * 1000), originTurnId: 'turn-1', workerCount: 2, activeWorkers: 1, agents: ['researcher', 'scout'], preview: 'Yanaka and Kiyosumi-Shirakawa are the quietest picks within budget.', lastRole: 'worker', lastMessageAt: iso(2 * 60 * 1000) },
+      { id: 'task-2', folderId: 'folder-travel', kind: 'task', title: 'Compare flights to Lisbon', prompt: 'Compare two flights to Lisbon in April and hold the cheaper one in a draft.', status: 'waiting', unread: true, createdAt: iso(46 * 60 * 1000), updatedAt: iso(42 * 60 * 1000), originTurnId: 'turn-2', workerCount: 1, activeWorkers: 1, agents: ['researcher'], preview: 'Opening the airline hold page needs your approval.', lastRole: 'worker', lastMessageAt: iso(42 * 60 * 1000) },
+      { id: 'task-3', folderId: '', kind: 'task', title: 'Draft the project brief', prompt: 'Draft the project brief from my notes.', status: 'done', unread: false, createdAt: iso(26 * 60 * 60 * 1000), updatedAt: iso(25.4 * 60 * 60 * 1000), originTurnId: 'turn-3', workerCount: 1, activeWorkers: 0, agents: ['builder'], preview: 'The brief is drafted: goals, fixed decisions, and open questions.', lastRole: 'assistant', lastMessageAt: iso(25.4 * 60 * 60 * 1000) },
+      { id: 'task-4', folderId: '', kind: 'task', title: 'Clean out old notes', prompt: 'Clean out my old notes and keep what still matters.', status: 'failed', unread: false, createdAt: iso(3 * 24 * 60 * 60 * 1000), updatedAt: iso(2.9 * 24 * 60 * 60 * 1000), originTurnId: 'turn-4', workerCount: 1, activeWorkers: 0, agents: ['researcher'], preview: 'The notes folder was locked by another app.', lastRole: 'assistant', lastMessageAt: iso(2.9 * 24 * 60 * 60 * 1000) },
+    ];
+    const messagesByThread = {
+      'task-1': { ...threads[0], messages: taskOneMessages },
+      'task-2': { ...threads[1], messages: taskTwoMessages },
+      'task-3': { ...threads[2], messages: taskThreeMessages },
+      'task-4': { ...threads[3], messages: [
+        { id: 't4m1', role: 'user', kind: 'prompt', content: 'Clean out my old notes and keep what still matters.', status: '', metadata: {}, createdAt: iso(3 * 24 * 60 * 60 * 1000) },
+        { id: 't4m2', role: 'assistant', kind: 'reply', content: 'The notes folder was locked by another app, so I left everything untouched. Close it and ask again.', status: 'failed', metadata: { failed: true }, createdAt: iso(2.9 * 24 * 60 * 60 * 1000) },
+      ] },
+    };
+    const residentThread = { id: 'home-1', kind: 'resident', title: 'Maki', prompt: '', status: 'done', unread: false, createdAt: iso(4 * 60 * 60 * 1000), updatedAt: iso(3 * 60 * 1000), originTurnId: '', workerCount: 0, activeWorkers: 0, agents: [], preview: 'I’m on it. I’ll check quiet hotels near the river and report back.', lastRole: 'assistant', lastMessageAt: iso(3 * 60 * 1000) };
+    const homeThread = {
+      ...residentThread,
+      messages: [
+        { id: 'h1', role: 'user', kind: 'prompt', content: 'What have you been up to?', status: '', metadata: {}, createdAt: iso(30 * 60 * 1000) },
+        { id: 'h2', role: 'assistant', kind: 'message', content: 'I sketched a tiny interface for the notebook project and took a walk through the transit diagrams I saved last week. Nothing needed your attention until you asked.', status: 'complete', metadata: {}, createdAt: iso(29.8 * 60 * 1000) },
+        { id: 'h3', role: 'user', kind: 'prompt', content: 'Look for hotels in Tokyo for March 12–14. Quiet, walkable, under $300 a night.', status: '', metadata: {}, createdAt: iso(6 * 60 * 1000) },
+        { id: 'h4', role: 'assistant', kind: 'message', content: 'On it. I’ve started a task chat for this so you can follow the workers and come back to it later.', status: 'complete', metadata: {}, createdAt: iso(5.8 * 60 * 1000) },
+      ],
+    };
+
+    let selectedThreadId = null;
+    let previewShellState = shellState;
+
     const sample = {
       platform: 'darwin',
       version: '2.10.28',
@@ -1341,20 +3005,22 @@
         pendingApprovals: 0,
         workers: [],
         handoffs: [],
+        turnRunning: false,
       },
       goals: [
         { id: 'g1', title: 'Draft the project brief', detail: 'Put the real decisions on one page.', status: 'active' },
         { id: 'g2', title: 'Clean out old notes', detail: 'Keep what still matters.', status: 'done' },
       ],
       workers: [
-        { id: 'w1', agent: 'researcher', task: 'Compare two flight options and hold the cheaper one in a draft.', status: 'running' },
-        { id: 'w2', agent: 'builder', task: 'Sketch a clean landing page for the side project.', status: 'complete', response: 'Three sections laid out and checked.' },
+        { id: 'task-w1', sessionId: 'ws-1', agent: 'researcher', task: 'Search boutique hotels in Tokyo for 12–14 March', status: 'running', response: '' },
+        { id: 'task-w2', sessionId: 'ws-2', agent: 'scout', task: 'Cross-check neighborhood noise levels and walk times to stations', status: 'complete', response: 'Yanaka and Kiyosumi-Shirakawa are the quietest picks within budget.' },
+        { id: 'task-w3', sessionId: 'ws-3', agent: 'researcher', task: 'Compare TAP and United options for April 8–16', status: 'waiting_approval', response: 'TAP is €180 cheaper with one stop.' },
       ],
       events: [
-        { id: 'e1', source: 'desktop', kind: 'desktop.finish', status: 'pressed', created_at: new Date(now - 40000).toISOString(), payload: { outcome: 'pressed' } },
-        { id: 'e2', source: 'resident', kind: 'approval.resolve', status: 'approved', created_at: new Date(now - 120000).toISOString(), payload: { outcome: 'approved' } },
-        { id: 'e3', source: 'screen', kind: 'frontmost', status: 'queued', created_at: new Date(now - 240000).toISOString(), payload: { app: 'Paint' } },
-        { id: 'e4', source: 'resident', kind: 'turn.complete', status: 'done', created_at: new Date(now - 360000).toISOString() },
+        { id: 'e1', source: 'desktop', kind: 'desktop.finish', status: 'pressed', created_at: iso(40000), payload: { outcome: 'pressed' } },
+        { id: 'e2', source: 'resident', kind: 'approval.resolve', status: 'approved', created_at: iso(120000), payload: { outcome: 'approved' } },
+        { id: 'e3', source: 'screen', kind: 'frontmost', status: 'queued', created_at: iso(240000), payload: { app: 'Preview' } },
+        { id: 'e4', source: 'resident', kind: 'turn.complete', status: 'done', created_at: iso(360000) },
       ],
       selfModel: {
         identity: { name: 'Maki', role: 'persistent digital companion', values: ['curiosity', 'care', 'candor'] },
@@ -1371,17 +3037,17 @@
         enabled: true,
         state: 'active',
         projects: [
-          { id: 'p1', title: 'Notebook of quiet interfaces', status: 'active', interest: 'generative typography', observation: 'Trying a layout where Maki answers only on the glass.', engagement_count: 5, updated_at: new Date(now - 3600000).toISOString() },
-          { id: 'p2', title: 'Tiny chess boards', status: 'active', interest: 'small mechanical objects', observation: 'The knight is still the hardest piece to draw well.', engagement_count: 2, updated_at: new Date(now - 10800000).toISOString() },
+          { id: 'p1', title: 'Notebook of quiet interfaces', status: 'active', interest: 'generative typography', observation: 'Trying a layout where Maki answers only on the glass.', engagement_count: 5, updated_at: iso(3600000) },
+          { id: 'p2', title: 'Tiny chess boards', status: 'active', interest: 'small mechanical objects', observation: 'The knight is still the hardest piece to draw well.', engagement_count: 2, updated_at: iso(10800000) },
         ],
         recent: [
-          { id: 'a1', status: 'completed', observation: 'Tested a pen-only response on the glass; text stays readable over both bright and dark windows.', started_at: new Date(now - 7200000).toISOString(), finished_at: new Date(now - 7000000).toISOString() },
+          { id: 'a1', status: 'completed', observation: 'Tested a pen-only response on the glass; text stays readable over both bright and dark windows.', started_at: iso(7200000), finished_at: iso(7000000) },
         ],
       },
       initiative: { pending: [] },
       memories: [
-        { key: 'prefers direct answers', value: 'Prefers direct answers and no corporate fluff.', category: 'preference', pinned: true, updated_at: new Date(now - 86400000).toISOString() },
-        { key: 'uses macOS', value: 'Works on macOS with a Paint-shaped hole in his heart.', category: 'fact', pinned: false, updated_at: new Date(now - 172800000).toISOString() },
+        { key: 'prefers direct answers', value: 'Prefers direct answers and no corporate fluff.', category: 'preference', pinned: true, updated_at: iso(86400000) },
+        { key: 'uses macOS', value: 'Works on macOS with a Paint-shaped hole in his heart.', category: 'fact', pinned: false, updated_at: iso(172800000) },
       ],
       mcpServers: [
         { id: 'context7', display_name: 'Context7', transport: 'streamable_http', endpoint: 'https://mcp.context7.com/mcp', state: 'connected' },
@@ -1389,14 +3055,49 @@
       ],
       questions: [],
       notice: null,
+      threads: threads.map((t) => ({ ...t })),
+      folders: folders.map((f) => ({ ...f })),
+      residentThread: { ...residentThread },
+      selectedThreadId: null,
+      homeThread: { ...homeThread, messages: homeThread.messages.map((m) => ({ ...m })) },
+      openThread: null,
+      activeTask: { ...threads[0] },
+      threadUnread: 2,
+      threadActive: 2,
     };
 
-    return {
+    function publish() {
+      const active = sample.threads.find((t) => ['working', 'waiting'].includes(t.status)) || null;
+      sample.activeTask = active ? { ...active } : null;
+      sample.threadUnread = sample.threads.filter((t) => t.unread).length;
+      sample.threadActive = sample.threads.filter((t) => ['working', 'waiting'].includes(t.status)).length;
+      sample.residentThread = { ...residentThread };
+      sample.selectedThreadId = selectedThreadId;
+      if (selectedThreadId && messagesByThread[selectedThreadId]) {
+        sample.openThread = { ...messagesByThread[selectedThreadId] };
+      } else {
+        sample.openThread = null;
+      }
+      for (const callback of stateListeners) callback(sample);
+    }
+
+    const preview = {
       platform: 'darwin',
+      initialShell: () => shellState,
       invoke: async (channel, payload) => {
+        const p = payload || {};
         if (channel === 'maki:hello') {
           const nw = Number.isFinite(previewNotch[0]) ? previewNotch[0] : 264;
           const nh = Number.isFinite(previewNotch[1]) ? previewNotch[1] : 32;
+          if (shellState === 'panel' && previewThread && messagesByThread[previewThread]) {
+            selectedThreadId = previewThread;
+            messagesByThread[selectedThreadId].unread = false;
+            const row = threads.find((t) => t.id === selectedThreadId);
+            if (row) row.unread = false;
+            const sampleRow = sample.threads.find((t) => t.id === selectedThreadId);
+            if (sampleRow) sampleRow.unread = false;
+          }
+          publish();
           return {
             shell: {
               state: shellState,
@@ -1408,29 +3109,117 @@
                 notchRadius: nw < 250 ? 13 : 16,
                 notchTopGap: 0,
                 surfaceTop: nh + 4,
+                panelWidth: 780,
+                glanceWidth: 460,
               },
             },
             snapshot: sample,
             pointer: { x: 420, y: 320 },
           };
         }
-        if (channel === 'maki:resize') {
-          return { ok: true };
-        }
+        if (channel === 'maki:resize') return { ok: true };
         if (channel === 'maki:action') {
-          if (payload?.type === 'open') {
-            shellListeners.forEach((callback) => callback({ state: 'panel', platform: 'darwin' }));
-          } else if (payload?.type === 'collapse') {
+          if (p.type === 'open') {
+            previewShellState = 'panel';
+            shellListeners.forEach((callback) => callback({ state: 'panel', platform: 'darwin', metrics: { surfaceTop: (Number.isFinite(previewNotch[1]) ? previewNotch[1] : 32) + 4, panelWidth: 780, glanceWidth: 460 } }));
+          } else if (p.type === 'collapse') {
+            previewShellState = 'compact';
             shellListeners.forEach((callback) => callback({ state: 'compact', platform: 'darwin' }));
-          } else if (payload?.type === 'prompt') {
-            const prompt = payload.text;
-            const reply = prompt.toLowerCase().includes('chess')
-              ? 'Chessboard is on your screen.'
-              : prompt.toLowerCase().includes('tic')
-                ? 'Tic-tac-toe is on your screen.'
-                : 'Done. It’s on your screen.';
-            sample.lastReply = { text: reply, at: Date.now() };
-            stateListeners.forEach((callback) => callback(sample));
+          } else if (p.type === 'focus') {
+            // Real shell focuses the presence window without changing state.
+          } else if (p.type === 'thread-open') {
+            selectedThreadId = p.threadId || null;
+            if (messagesByThread[selectedThreadId]) messagesByThread[selectedThreadId].unread = false;
+            const row = sample.threads.find((t) => t.id === selectedThreadId);
+            if (row) row.unread = false;
+            publish();
+          } else if (p.type === 'thread-home') {
+            selectedThreadId = null;
+            residentThread.unread = false;
+            publish();
+          } else if (p.type === 'thread-stop') {
+            const id = String(p.threadId || selectedThreadId || '');
+            const row = sample.threads.find((t) => t.id === id);
+            if (row) {
+              row.status = 'done';
+              row.activeWorkers = 0;
+            }
+            if (messagesByThread[id]) {
+              messagesByThread[id].status = 'done';
+              messagesByThread[id].activeWorkers = 0;
+            }
+            publish();
+          } else if (p.type === 'thread-steer') {
+            const id = String(p.threadId || selectedThreadId || '');
+            const target = messagesByThread[id];
+            const text = String(p.text || '').trim();
+            if (target && text) {
+              target.messages.push({ id: `s-${Date.now()}`, role: 'user', kind: 'steering', content: text, status: '', metadata: { steering: true }, createdAt: new Date().toISOString() });
+              target.updatedAt = new Date().toISOString();
+              messagesByThread[id] = { ...target, messages: target.messages };
+              publish();
+            }
+          } else if (p.type === 'thread-delete') {
+            const id = String(p.threadId || '');
+            sample.threads = sample.threads.filter((t) => t.id !== id);
+            delete messagesByThread[id];
+            if (selectedThreadId === id) selectedThreadId = null;
+            publish();
+          } else if (p.type === 'thread-move') {
+            const id = String(p.threadId || '');
+            const folderId = p.folderId && sample.folders.some((f) => f.id === p.folderId) ? String(p.folderId) : '';
+            const row = sample.threads.find((t) => t.id === id);
+            if (row) row.folderId = folderId;
+            if (messagesByThread[id]) messagesByThread[id].folderId = folderId;
+            publish();
+          } else if (p.type === 'folder-create') {
+            const name = String(p.name || '').trim() || 'New folder';
+            const folder = { id: `folder-${Date.now()}`, name, position: sample.folders.length, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() };
+            sample.folders.push(folder);
+            if (p.threadId) {
+              const row = sample.threads.find((t) => t.id === p.threadId);
+              if (row) row.folderId = folder.id;
+            }
+            publish();
+          } else if (p.type === 'folder-rename') {
+            const folder = sample.folders.find((f) => f.id === p.folderId);
+            if (folder) folder.name = String(p.name || '').trim() || folder.name;
+            publish();
+          } else if (p.type === 'folder-delete') {
+            const id = String(p.folderId || '');
+            sample.folders = sample.folders.filter((f) => f.id !== id);
+            for (const row of sample.threads) if (row.folderId === id) row.folderId = '';
+            for (const row of Object.values(messagesByThread)) if (row.folderId === id) row.folderId = '';
+            publish();
+          } else if (p.type === 'prompt') {
+            const text = String(p.text || '').trim();
+            if (text) {
+              const target = selectedThreadId && messagesByThread[selectedThreadId]
+                ? messagesByThread[selectedThreadId]
+                : homeThread;
+              target.messages.push({ id: `u-${Date.now()}`, role: 'user', kind: 'prompt', content: text, status: '', metadata: {}, createdAt: new Date().toISOString() });
+              if (target !== homeThread) target.updatedAt = new Date().toISOString();
+              if (selectedThreadId && messagesByThread[selectedThreadId]) {
+                messagesByThread[selectedThreadId] = { ...target, messages: target.messages };
+              }
+              if (previewShellState === 'glance') {
+                sample.lastReply = { text: `On it — ${text}`, at: Date.now(), failed: false };
+              }
+              publish();
+            }
+          } else if (p.type === 'setting') {
+            if (p.key in sample.settings) sample.settings[p.key] = Boolean(p.value);
+            publish();
+          } else if (p.type === 'goal-status') {
+            const goal = sample.goals.find((g) => g.id === p.id);
+            if (goal) goal.status = p.status;
+            publish();
+          } else if (p.type === 'goal-create') {
+            sample.goals.unshift({ id: `g-${Date.now()}`, title: String(p.title || 'Goal'), detail: '', status: 'active' });
+            publish();
+          } else if (p.type === 'profile-paused') {
+            sample.status.profile.paused = Boolean(p.paused);
+            publish();
           }
           return { ok: true };
         }
@@ -1439,8 +3228,9 @@
       send: () => {},
       onState: (callback) => { stateListeners.push(callback); return () => {}; },
       onShell: (callback) => { shellListeners.push(callback); return () => {}; },
-      onPointer: (callback) => { pointerListeners.push(callback); return () => {}; },
+      onPointer: () => () => {},
     };
+    return preview;
   }
 
   boot();

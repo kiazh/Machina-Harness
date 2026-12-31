@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import uuid
 from typing import Any
 
@@ -12,19 +13,38 @@ from machina.gateway.local_transport import notch_local
 MEMORY_CATEGORIES = ("preference", "decision", "fact", "event", "transient")
 
 
+def _oidc_host_opt_in() -> bool:
+    return os.environ.get("MACHINA_OIDC_ALLOW_HOST", "").strip().lower() in {
+        "1",
+        "true",
+        "yes",
+        "on",
+    }
+
+
 def _require_local_transport(gw: Any, method: str) -> None:
     """Refuse a local-only capability on the shared HTTP gateway.
 
     The API key authenticates the HTTP surface, but it is not the human at
     the terminal: host browser credentials and external-harness execution
     must not be reachable through ``POST /rpc``. The stdio transport (the
-    TUI's own channel) remains allowed.
+    TUI's own channel) remains allowed. An OIDC principal may reach host
+    methods only when the operator explicitly opted in with
+    ``MACHINA_OIDC_ALLOW_HOST=1`` (remote-setup deployments), matching the
+    RPC route's own gate.
     """
-    if not bool(getattr(gw, "_local_only", True)) and not notch_local():
-        raise RpcError(
-            UNAUTHORIZED,
-            f"{method} is available only on the local terminal channel",
-        )
+    if bool(getattr(gw, "_local_only", True)) or notch_local():
+        return
+    if method.startswith("host.") and _oidc_host_opt_in():
+        from machina.gateway.context import rpc_actor_override
+
+        actor = rpc_actor_override()
+        if actor and actor.get("method") == "oidc":
+            return
+    raise RpcError(
+        UNAUTHORIZED,
+        f"{method} is available only on the local terminal channel",
+    )
 
 
 def notify_approval_resolved(

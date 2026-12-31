@@ -124,7 +124,7 @@ def test_deep_model_covers_every_live_tool_provider_surface_and_workflow() -> No
 
 def test_canonical_counts_match_live_sources() -> None:
     counts = self_model.canonical_counts()
-    assert counts["tools"] == len(registry.visible_tools) == 89
+    assert counts["tools"] == len(registry.visible_tools) == 90
     assert counts["tool_groups"] == len(self_model.TOOL_GROUPS) == 16
     assert counts["providers"] == len(PROVIDERS) == 20
     assert counts["surfaces"] == len(self_model.SURFACES) == 9
@@ -226,8 +226,8 @@ def test_deep_brief_has_no_secrets_or_private_paths() -> None:
 def test_deep_brief_size_and_depth_budget() -> None:
     text = _brief()
     # Context OS (standalone server/CLI/plugin) adds ~300 chars of surface prose.
-    assert len(text) <= 34_600
-    assert get_token_count(text) <= 7_750
+    assert len(text) <= 34_800
+    assert get_token_count(text) <= 7_760
     for required in (
         "## Identity and scope",
         "## Architecture and request lifecycle",

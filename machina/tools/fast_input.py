@@ -57,7 +57,7 @@ def _helper_path() -> Path | None:
 class FastInput:
     """Line-delimited JSON client for ``MakiInput --server``."""
 
-    def __init__(self, helper: Path | str | None = None, *, timeout: float = 2.0) -> None:
+    def __init__(self, helper: Path | str | None = None, *, timeout: float = 4.0) -> None:
         self.helper = Path(helper).expanduser() if helper else _helper_path()
         self.timeout = float(timeout)
         self._proc: subprocess.Popen[str] | None = None
@@ -106,6 +106,16 @@ class FastInput:
         except Exception:
             try:
                 proc.kill()
+            except Exception:
+                pass
+            try:
+                proc.wait(timeout=1.0)
+            except Exception:
+                pass
+        for stream in (proc.stdout,):
+            try:
+                if stream is not None:
+                    stream.close()
             except Exception:
                 pass
 

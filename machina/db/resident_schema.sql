@@ -48,6 +48,30 @@ CREATE TABLE IF NOT EXISTS resident_core_memory (
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+-- Web-learned notes Maki writes when it does not know something. Kept apart
+-- from operator core memory and from growth notes so "learn everything" has
+-- its own bounded, inspectable, source-attributed store.
+CREATE TABLE IF NOT EXISTS resident_learnings (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    topic_key TEXT NOT NULL UNIQUE,
+    question TEXT NOT NULL,
+    summary TEXT NOT NULL,
+    steps JSONB NOT NULL DEFAULT '[]'::jsonb,
+    caveats JSONB NOT NULL DEFAULT '[]'::jsonb,
+    sources JSONB NOT NULL DEFAULT '[]'::jsonb,
+    confidence DOUBLE PRECISION NOT NULL DEFAULT 0.6
+        CHECK (confidence >= 0 AND confidence <= 1),
+    origin TEXT NOT NULL DEFAULT 'web',
+    search_query TEXT NOT NULL DEFAULT '',
+    times_used INT NOT NULL DEFAULT 0 CHECK (times_used >= 0),
+    last_used_at TIMESTAMPTZ,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    fresh_until TIMESTAMPTZ NOT NULL DEFAULT now() + interval '30 days'
+);
+CREATE INDEX IF NOT EXISTS idx_resident_learnings_recent
+    ON resident_learnings ((COALESCE(last_used_at, updated_at)) DESC, updated_at DESC);
+
 CREATE TABLE IF NOT EXISTS resident_grants (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     scope JSONB NOT NULL DEFAULT '{}'::jsonb,

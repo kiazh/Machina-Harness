@@ -83,6 +83,48 @@ def test_private_browser_click_is_a_send() -> None:
     assert "private-browser-send" in spec["capabilities"]
 
 
+def test_run_batch_inherits_nested_browser_send_review() -> None:
+    from machina.permissions.policy import ActionRequest, decide
+
+    def full_grant(session_id: str) -> list[dict]:
+        return [
+            {
+                "session_id": session_id,
+                "agent_id": "harness",
+                "mode": "full",
+                "capability": "session",
+                "scope_type": "file",
+                "grant_kind": "session",
+                "digest": "full-mode-session",
+            }
+        ]
+
+    cases = [
+        (
+            {"action": "browser", "site": "twitter", "command": "post", "args": ["hi"]},
+            "opencli-send",
+        ),
+        (
+            {"action": "browser", "backend": "private", "command": "click", "args": ["e1"]},
+            "private-browser-send",
+        ),
+    ]
+    for step, capability in cases:
+        spec = action_spec({"action": "run", "steps": [step]})
+        assert spec["operation"] == "tool.computer"
+        assert capability in spec["capabilities"]
+        req = ActionRequest(
+            operation=spec["operation"],
+            capabilities=list(spec["capabilities"]),
+            mode="full",
+            session_id="00000000-0000-0000-0000-000000000001",
+            agent_id="harness",
+        )
+        decision = decide(req, full_grant(req.session_id))
+        assert decision.verdict == "pending"
+        assert "external send" in decision.reason
+
+
 def test_private_browser_wait_and_close_are_reads() -> None:
     wait = action_spec(
         {
@@ -673,3 +715,92 @@ else:
             held.__exit__(None, None, None)
     finally:
         current_session_id.reset(token)
+
+
+@pytest.mark.asyncio
+async def test_read_and_observe_default_to_the_active_app(monkeypatch):
+    from contextlib import contextmanager
+
+    from machina.tools import computer as computer_mod
+
+    @contextmanager
+    def fake_lock():
+        yield
+
+    calls = []
+
+    async def fake_run(args, **kwargs):
+        calls.append(list(args))
+        if args[0] == "launch":
+            return {"ok": True, "data": {}}
+        if args[0] == "snapshot":
+            assert "--app" in args and args[args.index("--app") + 1] == "Discord", args
+            return {
+                "ok": True,
+                "data": {
+                    "app": "Discord",
+                    "snapshot_id": "s1",
+                    "ref_count": 0,
+                    "complete": True,
+                    "tree": {"role": "window", "name": "Discord", "children": []},
+                },
+            }
+        raise AssertionError(args)
+
+    monkeypatch.setattr(computer_mod, "acting_lock", fake_lock)
+    monkeypatch.setattr(computer_mod, "_run_agent_desktop", fake_run)
+
+    async def check():
+        token = computer_mod._active_app.set("")
+        try:
+            await computer_mod.computer(action="launch", app="Discord", headed=False)
+            await computer_mod.computer(action="read", headed=False)
+            await computer_mod.computer(action="observe", headed=False)
+        finally:
+            computer_mod._active_app.reset(token)
+
+
+    await check()
+    snapshots = [call for call in calls if call[0] == "snapshot"]
+    assert len(snapshots) == 2
+    assert all(call[call.index("--app") + 1] == "Discord" for call in snapshots)
+
+
+@pytest.mark.asyncio
+async def test_read_falls_back_to_frontmost_app_when_global_inventory_times_out(monkeypatch):
+
+    from machina.tools import computer as computer_mod
+
+    calls = []
+
+    async def fake_run(args, **kwargs):
+        calls.append(list(args))
+        if args[0] == "snapshot" and "--app" not in args:
+            raise ToolError(
+                "Global application window inventory did not stabilize before deadline. "
+                "Use observe for a fresh reference."
+            )
+        return {
+            "ok": True,
+            "data": {
+                "app": "Discord",
+                "snapshot_id": "s1",
+                "ref_count": 0,
+                "complete": True,
+                "tree": {"role": "window", "name": "Discord", "children": []},
+            },
+        }
+
+    async def fake_hint():
+        return "Discord"
+
+    monkeypatch.setattr(computer_mod, "_run_agent_desktop", fake_run)
+    monkeypatch.setattr(computer_mod, "_frontmost_app_hint", fake_hint)
+    token = computer_mod._active_app.set("")
+    try:
+        await computer_mod.computer(action="read", headed=False)
+    finally:
+        computer_mod._active_app.reset(token)
+    snapshots = [call for call in calls if call[0] == "snapshot"]
+    assert len(snapshots) == 1
+    assert snapshots[0][snapshots[0].index("--app") + 1] == "Discord"

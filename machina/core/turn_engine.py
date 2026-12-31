@@ -836,11 +836,13 @@ class TurnEngine:
         logger.warning("turn release %s; claim falls back to TTL expiry", why)
         return True
 
-    @staticmethod
-    def _observe_release(task: asyncio.Task) -> None:
-        """Consume a retained release's outcome so it is never a silent orphan."""
-        if not task.cancelled():
-            task.exception()
+    def _observe_release(self, task: asyncio.Task) -> None:
+        """Observe a retained release's outcome; failures are recorded, not lost."""
+        if task.cancelled():
+            return
+        exc = task.exception()
+        if exc is not None:
+            self._record("release_observed", exc)
 
     def schedule_auto_compact(self, on_compacted: Callable[[], None] | None = None) -> None:
         """Fire-and-forget threshold compaction after ownership is released.
@@ -857,8 +859,22 @@ class TurnEngine:
                 if result and on_compacted:
                     on_compacted()
 
+            def _compact_done(t: asyncio.Task) -> None:
+                if t.cancelled():
+                    return
+                exc = t.exception()
+                if exc is None:
+                    return
+                self._record("compact", exc)
+                try:
+                    _services._record_compaction_status(
+                        "failed", error_class=type(exc).__name__
+                    )
+                except Exception:
+                    pass
+
             task = asyncio.create_task(compact())
-            task.add_done_callback(lambda t: t.exception() if not t.cancelled() else None)
+            task.add_done_callback(_compact_done)
             # Recorded at schedule time, before the task can acquire a claim
             # (§14.7): a scheduled-but-never-started task stays distinguishable
             # from one whose `started` counter fires only on claim acquisition.

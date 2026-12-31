@@ -7,31 +7,41 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 
-from machina.api.auth import require_api_key
+from machina.api.auth import AuthContext, require_operator
 from machina.api.routes.models import CreateJobRequest
+from machina.api.team_guard import require_optional_session_access, require_session_access
 from machina.core.session import session_manager
 
 router = APIRouter()
 
 
-@router.delete("/api/v1/jobs/{job_id}", dependencies=[Depends(require_api_key)])
-async def delete_job(job_id: uuid.UUID) -> dict[str, bool]:
+@router.delete("/api/v1/jobs/{job_id}")
+async def delete_job(
+    job_id: uuid.UUID, auth: AuthContext = Depends(require_operator)
+) -> dict[str, bool]:
     from machina.core.scheduler import job_store
 
+    job = await job_store.get(job_id)
+    if job is None:
+        raise HTTPException(404, "job not found")
+    await require_optional_session_access(auth, job.session_id, "write", field="sessionId")
     if not await job_store.delete(job_id):
         raise HTTPException(404, "job not found")
     return {"deleted": True}
 
 
-@router.post("/api/v1/sessions/{session_id}/jobs", dependencies=[Depends(require_api_key)])
+@router.post("/api/v1/sessions/{session_id}/jobs")
 # legacy alias — preserved per the removal plan in routes/__init__.py; do not remove.
-@router.post("/sessions/{session_id}/jobs", dependencies=[Depends(require_api_key)])
-async def create_job(session_id: str, req: CreateJobRequest) -> dict[str, Any]:
+@router.post("/sessions/{session_id}/jobs")
+async def create_job(
+    session_id: str, req: CreateJobRequest, auth: AuthContext = Depends(require_operator)
+) -> dict[str, Any]:
     """Create a new job."""
     try:
         sid = uuid.UUID(session_id)
     except ValueError:
         raise HTTPException(400, "invalid session ID") from None
+    await require_session_access(auth, sid, "write")
     session = await session_manager.get(sid)
     if session is None:
         raise HTTPException(404, "session not found")
@@ -81,15 +91,20 @@ async def create_job(session_id: str, req: CreateJobRequest) -> dict[str, Any]:
     return {"job": job.to_dict()}
 
 
-@router.get("/api/v1/sessions/{session_id}/jobs", dependencies=[Depends(require_api_key)])
+@router.get("/api/v1/sessions/{session_id}/jobs")
 # legacy alias — preserved per the removal plan in routes/__init__.py; do not remove.
-@router.get("/sessions/{session_id}/jobs", dependencies=[Depends(require_api_key)])
-async def list_jobs(session_id: str, limit: int = Query(100, ge=1, le=500)) -> dict[str, Any]:
+@router.get("/sessions/{session_id}/jobs")
+async def list_jobs(
+    session_id: str,
+    limit: int = Query(100, ge=1, le=500),
+    auth: AuthContext = Depends(require_operator),
+) -> dict[str, Any]:
     """List jobs for a session."""
     try:
         sid = uuid.UUID(session_id)
     except ValueError:
         raise HTTPException(400, "invalid session ID") from None
+    await require_session_access(auth, sid, "read")
     session = await session_manager.get(sid)
     if session is None:
         raise HTTPException(404, "session not found")

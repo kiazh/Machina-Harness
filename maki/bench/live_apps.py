@@ -758,6 +758,7 @@ def _wait_for_text(
     *,
     min_count: int = 1,
     timeout_ms: int = 5000,
+    selector: dict[str, Any] | None = None,
 ) -> int:
     wanted = str(text or "").strip()
     if not wanted:
@@ -766,11 +767,17 @@ def _wait_for_text(
     last = 0
     while True:
         snapshot = runner.snapshot(app, interactive_only=False, label="verify snapshot")
-        last = runner.count_text(snapshot["elements"], wanted)
+        elements = snapshot["elements"]
+        if selector:
+            elements = [element for element in elements if _matches(element, selector)]
+        last = runner.count_text(elements, wanted)
         if last >= min_count:
             return last
         if time.monotonic() >= deadline:
-            raise ActionFailed(f"text {wanted!r} appeared {last} time(s), expected >= {min_count}")
+            scope = f" in {_selector_label(selector)}" if selector else ""
+            raise ActionFailed(
+                f"text {wanted!r} appeared {last} time(s){scope}, expected >= {min_count}"
+            )
         time.sleep(0.12)
 
 
@@ -1023,12 +1030,16 @@ def _run_step(
     if op in {"wait_text", "verify_text"}:
         text = str(step.get("text") or "")
         minimum = int(step.get("min_count") or 1)
+        # Optional selector fields scope the text check to matching elements
+        # (e.g. the Calculator display rather than a keypad button label).
+        selector = _selector(step) or None
         count = _wait_for_text(
             runner,
             app,
             text,
             min_count=minimum,
             timeout_ms=timeout_ms if op == "wait_text" else 0,
+            selector=selector,
         )
         return {"text": text, "count": count}
     if op == "verify_value":
@@ -1097,6 +1108,8 @@ def run_spec(
     values.setdefault("__timestamp__", str(int(time.time())))
     steps = _render_templates(raw_steps, values)
     out_dir.mkdir(parents=True, exist_ok=True)
+    actions_start = len(runner.actions)
+    helper_ms_start = runner.helper_ms
     started_at = time.perf_counter()
     evidence_ms = 0.0
     error = ""
@@ -1143,7 +1156,8 @@ def run_spec(
         )
     total_wall_s = time.perf_counter() - started_at
     wall_s = max(0.0, total_wall_s - evidence_ms / 1000.0)
-    actions = runner.actions
+    actions = runner.actions[actions_start:]
+    helper_ms = max(0.0, runner.helper_ms - helper_ms_start)
     report: dict[str, Any] = {
         "scenario": name,
         "app": app,
@@ -1156,12 +1170,12 @@ def run_spec(
         "retries": 0,
         "actions": len(actions),
         "snapshots": sum(1 for action in actions if action["command"] == "snapshot"),
-        "helper_ms": round(runner.helper_ms, 1),
+        "helper_ms": round(helper_ms, 1),
         "wall_ms": round(wall_s * 1000.0, 1),
         "wall_s": round(wall_s, 3),
         "total_wall_s": round(total_wall_s, 3),
         "evidence_ms": round(evidence_ms, 1),
-        "ms_per_action": round(runner.helper_ms / len(actions), 1) if actions else 0.0,
+        "ms_per_action": round(helper_ms / len(actions), 1) if actions else 0.0,
         "actions_per_s": round(len(actions) / wall_s, 2) if wall_s > 0 else 0.0,
         "action_log": actions,
         "steps": witnesses,
@@ -1261,7 +1275,11 @@ def calculator_spec(
                 raise ActionFailed(f"unsupported calculator character: {char!r}")
         steps.append({"op": "click", "role": "button", "name": button, "reuse_snapshot": True})
     steps.append({"op": "click", "role": "button", "name": "Equals", "reuse_snapshot": True})
-    steps.append({"op": "verify_text", "text": result, "min_count": 1})
+    # Scope the text assertion to the display: a one-digit result must not
+    # match a keypad button carrying the same digit.
+    steps.append(
+        {"op": "verify_text", "text": result, "min_count": 1, "role": "statictext"}
+    )
     steps.append({"op": "screenshot", "path": f"calculator-{slug(cleaned)}.png"})
     return {
         "name": f"calculator-{cleaned}",
@@ -1345,6 +1363,8 @@ def run_message(
 ) -> dict[str, Any]:
     """Send one real message and verify a fresh snapshot contains it."""
     out_dir.mkdir(parents=True, exist_ok=True)
+    actions_start = len(runner.actions)
+    helper_ms_start = runner.helper_ms
     started = time.perf_counter()
     error = ""
     verified_count = 0
@@ -1384,7 +1404,8 @@ def run_message(
         passed = False
         error = str(failure)
     wall_s = time.perf_counter() - started
-    actions = runner.actions
+    actions = runner.actions[actions_start:]
+    helper_ms = max(0.0, runner.helper_ms - helper_ms_start)
     screenshot, window_screenshot = _save_screenshot(out_dir, runner, app, "message")
     report = {
         "scenario": "message",
@@ -1402,10 +1423,10 @@ def run_message(
         "retries": 0,
         "actions": len(actions),
         "snapshots": sum(1 for action in actions if action["command"] == "snapshot"),
-        "helper_ms": round(runner.helper_ms, 1),
+        "helper_ms": round(helper_ms, 1),
         "wall_ms": round(wall_s * 1000.0, 1),
         "wall_s": round(wall_s, 3),
-        "ms_per_action": round(runner.helper_ms / len(actions), 1) if actions else 0.0,
+        "ms_per_action": round(helper_ms / len(actions), 1) if actions else 0.0,
         "actions_per_s": round(len(actions) / wall_s, 2) if wall_s > 0 else 0.0,
         "action_log": actions,
         "screenshot": screenshot,

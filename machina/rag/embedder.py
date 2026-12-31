@@ -32,6 +32,11 @@ def _core_symbol(module: str, name: str):
 
 logger = logging.getLogger(__name__)
 
+#: pgvector columns in Machina's schema are fixed ``vector(1536)``. Every
+#: embedder must emit exactly this many floats (truncate wider models, zero-pad
+#: narrower ones) or database writes and cosine comparisons fail.
+MAX_STORAGE_DIMENSIONS = 1536
+
 
 class Embedder(ABC):
     """Abstract interface for text embedding models."""
@@ -108,20 +113,26 @@ class OpenAIEmbedder(Embedder):
                 "No API key found. Set OPENAI_API_KEY or OPENROUTER_API_KEY."
             )
 
-        self._model = _api_model_for_endpoint(model, base_url)
         self._base_url = base_url.rstrip("/")
+        # Normalize the model id AFTER the OpenRouter fallback above so a
+        # qualified ``openai/...`` id is kept for OpenRouter (which requires it)
+        # and stripped only for OpenAI.
+        self._model = _api_model_for_endpoint(model, self._base_url)
         self._batch_size = batch_size
         self._timeout = timeout
         self._cache_size = cache_size
         env_dim = os.getenv("EMBEDDING_DIMENSIONS")
         if dimensions is not None:
-            self._dimensions = dimensions
+            requested = int(dimensions)
         elif env_dim and env_dim.isdigit():
-            self._dimensions = int(env_dim)
+            requested = int(env_dim)
         else:
             # Dimension lookup uses the bare model id: OpenRouter-qualified
             # ids (``openai/text-embedding-3-large``) name the same model.
-            self._dimensions = self.MODEL_DIMENSIONS.get(_strip_api_provider(self._model), 1536)
+            requested = self.MODEL_DIMENSIONS.get(_strip_api_provider(self._model), 1536)
+        # The storage schema is fixed vector(1536): clamp configured/model
+        # widths so API and store can never disagree.
+        self._dimensions = max(1, min(int(requested), MAX_STORAGE_DIMENSIONS))
 
         # LRU cache: hash(model:base_url:text) → embedding (guarded by lock)
         self._cache: OrderedDict[str, list[float]] = OrderedDict()
@@ -252,10 +263,15 @@ class OpenAIEmbedder(Embedder):
         )
 
         try:
-            resp = await self._client.post(
-                "/embeddings",
-                json={"model": self._model, "input": texts},
-            )
+            payload: dict[str, object] = {"model": self._model, "input": texts}
+            if _strip_api_provider(self._model) in {
+                "text-embedding-3-small",
+                "text-embedding-3-large",
+            }:
+                # Supported by the OpenAI v3 embedding models; keeps a wide
+                # model (3-large = 3072) inside the fixed vector(1536) column.
+                payload["dimensions"] = self._dimensions
+            resp = await self._client.post("/embeddings", json=payload)
             resp.raise_for_status()
             data = resp.json()
         except Exception as e:
@@ -289,7 +305,7 @@ class OpenAIEmbedder(Embedder):
             if "index" not in item:
                 raise ValueError("Embedding API response missing 'index' field")
         items.sort(key=lambda x: x["index"])
-        embeddings = [item["embedding"] for item in items]
+        embeddings = [_zero_pad_rows([list(item["embedding"])], self.dimensions)[0] for item in items]
 
         _core_symbol("machina.core.provider", "audit_log")(
             "rag_embed_complete",
@@ -323,7 +339,9 @@ def _zero_pad_rows(rows: list[list[float]], width: int) -> list[list[float]]:
     against the fixed ``vector(1536)`` schema without a migration.
     """
     for row in rows:
-        if len(row) < width:
+        if len(row) > width:
+            del row[width:]
+        elif len(row) < width:
             row.extend([0.0] * (width - len(row)))
     return rows
 
@@ -355,7 +373,7 @@ class _LocalEmbedderBase(Embedder):
         env_pad = os.getenv("EMBEDDING_DIMENSIONS", "")
         if pad_to is None:
             pad_to = int(env_pad) if env_pad.isdigit() else self.DEFAULT_PAD_DIMENSIONS
-        self._pad_to = pad_to
+        self._pad_to = max(1, min(int(pad_to), MAX_STORAGE_DIMENSIONS))
         self._model = None
         self._native_dimensions: int | None = None
         self._dimensions: int | None = None
@@ -380,7 +398,12 @@ class _LocalEmbedderBase(Embedder):
         """Effective (stored) width: padded when the schema is wider."""
         if self._dimensions is None:
             native = self.native_dimensions
-            self._dimensions = self._pad_to if self._pad_to >= native else native
+            # Fixed vector(1536) storage: clamp wide models (truncate in
+            # _zero_pad_rows) instead of emitting an unstorable width.
+            self._dimensions = min(
+                MAX_STORAGE_DIMENSIONS,
+                self._pad_to if self._pad_to >= native else native,
+            )
         return self._dimensions
 
     async def embed(self, text: str) -> list[float]:

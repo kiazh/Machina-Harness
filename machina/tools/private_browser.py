@@ -28,7 +28,7 @@ from pathlib import Path
 from typing import Any
 
 from machina.memory.redaction import redact_secrets
-from machina.tools.web_browse import _blocked_request, validate_public_url
+from machina.tools.web_browse import _blocked_request, _blocked_request_async, validate_public_url
 
 _MAX_TEXT = 12_000
 _MAX_STATE = 24_000
@@ -242,9 +242,38 @@ def _json(payload: dict[str, Any]) -> str:
     return json.dumps(payload, ensure_ascii=False)
 
 
+def _sanitize_page_data(data: dict[str, Any]) -> dict[str, Any]:
+    """Redact and bound page-derived strings before returning them to a model."""
+    out = dict(data)
+    if isinstance(out.get("url"), str):
+        out["url"] = _safe(out["url"], 2_000)
+    if isinstance(out.get("title"), str):
+        out["title"] = _safe(out["title"], 300)
+    elements = out.get("elements")
+    if isinstance(elements, list):
+        clean: list[dict[str, Any]] = []
+        for item in elements[:_MAX_ELEMENTS]:
+            if not isinstance(item, dict):
+                continue
+            row = dict(item)
+            for key, limit in (("name", 160), ("value", 160), ("href", 300), ("role", 40), ("tag", 20), ("type", 40)):
+                if key in row:
+                    row[key] = _safe(row[key], limit)
+            clean.append(row)
+        out["elements"] = clean
+    return out
+
+
+_DNS_CACHE: dict[str, bool] = {}
+
+
 async def _guard(route) -> None:
     try:
-        if _blocked_request(route.request.url):
+        # Resolve every request hostname, not just literal IPs: a redirect or
+        # subresource to a hostname that resolves to loopback/RFC1918 must be
+        # blocked too (DNS-based SSRF).
+        url = route.request.url
+        if _blocked_request(url) or await _blocked_request_async(url, _DNS_CACHE):
             await route.abort()
         else:
             await route.continue_()
@@ -335,19 +364,20 @@ class _Manager:
                 pass
 
     async def page(self, session: str) -> Any:
-        await self._ensure()
-        await self._prune()
-        page = self.pages.get(session)
-        if page is not None and not page.is_closed():
+        async with self.lock:
+            await self._ensure()
+            await self._prune()
+            page = self.pages.get(session)
+            if page is not None and not page.is_closed():
+                self.last_used[session] = time.monotonic()
+                return page
+            if len(self.pages) >= _MAX_PAGES:
+                oldest = min(self.last_used, key=self.last_used.get)
+                await self._close_locked(oldest)
+            page = await self.context.new_page()
+            self.pages[session] = page
             self.last_used[session] = time.monotonic()
             return page
-        if len(self.pages) >= _MAX_PAGES:
-            oldest = min(self.last_used, key=self.last_used.get)
-            await self._close_locked(oldest)
-        page = await self.context.new_page()
-        self.pages[session] = page
-        self.last_used[session] = time.monotonic()
-        return page
 
     async def close_session(self, session: str) -> None:
         async with self.lock:
@@ -409,10 +439,10 @@ async def _open(page: Any, url: str, timeout_ms: int) -> str:
         {
             "ok": True,
             "backend": "private",
-            "url": page.url,
-            "title": await page.title(),
+            "url": _safe(page.url, 2_000),
+            "title": _safe(await page.title(), 300),
             "text": _safe(text, _MAX_TEXT),
-            "prompt_candidates": prompt_candidates,
+            "prompt_candidates": [_safe(item, 100) for item in prompt_candidates[:25]],
         }
     )
 
@@ -422,8 +452,7 @@ async def _state(page: Any) -> str:
     if not isinstance(data, dict) or data.get("error"):
         raise PrivateBrowserError("The page could not be read. Reload it and try again.")
     data["backend"] = "private"
-    elements = data.get("elements") or []
-    data["elements"] = elements[:_MAX_ELEMENTS]
+    data = _sanitize_page_data(data)
     while len(_json(data)) > _MAX_STATE and data["elements"]:
         data["elements"].pop()
     return _json(data)
@@ -459,6 +488,13 @@ async def _get(page: Any, args: list[str], timeout_ms: int) -> str:
         value = await locator.evaluate(
             "el => Object.fromEntries(Array.from(el.attributes).map(a => [a.name, a.value]))"
         )
+    if isinstance(value, dict):
+        bounded: dict[str, str] = {}
+        for key, item in list(value.items())[:200]:
+            bounded[_safe(key, 100)] = _safe(item, 4_000)
+        value = bounded
+    else:
+        value = _safe(value, _MAX_TEXT if field in {"text", "html"} else 4_000)
     return _json({"ok": True, "field": field, "value": value})
 
 
@@ -467,7 +503,7 @@ async def _find(page: Any, selector: str) -> str:
     if not isinstance(data, dict) or data.get("error"):
         raise PrivateBrowserError("find requires a valid CSS selector")
     data["backend"] = "private"
-    data["elements"] = (data.get("elements") or [])[:_MAX_ELEMENTS]
+    data = _sanitize_page_data(data)
     return _json(data)
 
 
@@ -496,13 +532,15 @@ async def _wait(page: Any, args: list[str], timeout_ms: int) -> str:
         raise PrivateBrowserError(f"wait {kind} is not available in Machina's private browser")
     else:
         raise PrivateBrowserError("wait kind must be selector, text, or time")
-    return _json({"ok": True, "waited": kind, "value": value})
+    return _json({"ok": True, "waited": kind, "value": _safe(value, 500)})
 
 
 async def _click(page: Any, target: str, timeout_ms: int) -> str:
     await page.locator(_target(target)).first.click(timeout=min(timeout_ms, _ELEMENT_TIMEOUT_MS))
     await page.wait_for_timeout(300)
-    return _json({"ok": True, "url": page.url, "title": await page.title()})
+    return _json(
+        {"ok": True, "url": _safe(page.url, 2_000), "title": _safe(await page.title(), 300)}
+    )
 
 
 async def _type(page: Any, args: list[str], timeout_ms: int, *, fill: bool) -> str:
@@ -554,7 +592,7 @@ async def run(
         if command == "extract":
             selector = values[0] if values else "body"
             text = await page.inner_text(selector, timeout=timeout_ms)
-            return _json({"ok": True, "url": page.url, "text": _safe(text, _MAX_TEXT)})
+            return _json({"ok": True, "url": _safe(page.url, 2_000), "text": _safe(text, _MAX_TEXT)})
         if command == "wait":
             return await _wait(page, values, timeout_ms)
         if command == "scroll":
@@ -571,7 +609,9 @@ async def run(
             response = await page.go_back(wait_until="domcontentloaded", timeout=timeout_ms)
             if response is None:
                 raise PrivateBrowserError("There is no previous page in this browser tab.")
-            return _json({"ok": True, "url": page.url, "title": await page.title()})
+            return _json(
+                {"ok": True, "url": _safe(page.url, 2_000), "title": _safe(await page.title(), 300)}
+            )
         if command == "close":
             await _manager.close_session(name)
             return _json({"ok": True, "closed": name})
@@ -625,8 +665,8 @@ async def run(
                     "clicked": True,
                     "matched": data["matched"],
                     "dismissed": dismissed,
-                    "url": page.url,
-                    "title": await page.title(),
+                    "url": _safe(page.url, 2_000),
+                    "title": _safe(await page.title(), 300),
                 }
             )
         if command == "type":

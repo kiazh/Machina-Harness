@@ -240,9 +240,12 @@ async def resident_reply_entry(session_id: uuid.UUID, turn_id: str) -> dict[str,
     )
     if row is None:
         raise RpcError(INVALID_PARAMS, "Maki's session changed. Reopen its conversation.")
+    if row["running"]:
+        # The reply may already be stored while the turn is still finishing
+        # teardown/receipt finalization. Reporting finished early lets a
+        # successor start against the still-owned session.
+        return {"state": "running"}
     if row["id"] is None:
-        if row["running"]:
-            return {"state": "running"}
         row = await db.fetchrow(
             """
             SELECT chunk_id AS id,chunk_type,

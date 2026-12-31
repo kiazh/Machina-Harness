@@ -178,3 +178,36 @@ async def apply_steering(session_id: UUID, agent_id: str, messages: list) -> boo
         delivered.append(item.view())
     inbox.notify(delivered)
     return True
+
+
+# Live delegated workers register an inbox keyed by their child session id so
+# operator steering from Maki's task chat reaches the running worker at its
+# next safe model-step boundary. Delegation sets the steering_inbox
+# ContextVar from this inbox, so the normal apply_steering path delivers it.
+_worker_inboxes: dict[UUID, SteeringInbox] = {}
+
+
+def register_worker_inbox(session_id: UUID, inbox: SteeringInbox) -> None:
+    _worker_inboxes[session_id] = inbox
+
+
+def unregister_worker_inbox(session_id: UUID, inbox: SteeringInbox) -> None:
+    if _worker_inboxes.get(session_id) is inbox:
+        _worker_inboxes.pop(session_id, None)
+
+
+def queue_worker_steering(session_id: UUID, text: str) -> bool:
+    """Queue steering on a live delegated worker. False when no worker inbox is live."""
+    inbox = _worker_inboxes.get(session_id)
+    if inbox is None:
+        return False
+    try:
+        inbox.add(text)
+    except ValueError:
+        return False
+    return True
+
+
+def worker_inbox_live(session_id: UUID) -> bool:
+    inbox = _worker_inboxes.get(session_id)
+    return inbox is not None

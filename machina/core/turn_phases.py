@@ -17,6 +17,7 @@ from typing import Any
 from machina.core.agent_support import assistant_chunk as _assistant_chunk
 from machina.core.assembler import get_token_count
 from machina.core.context import context_manager
+from machina.core.exceptions import DatabaseError, UsageBudgetExceededError
 from machina.core.models import AgentResponse, LLMResponse
 from machina.core.provider import audit_log
 from machina.core.repair_gate import (
@@ -225,6 +226,8 @@ class TurnPhases:
             )
             tokens = int((response.usage or {}).get("total_tokens", 0) or 0)
             return response, recovery_messages, tokens
+        except (UsageBudgetExceededError, DatabaseError):
+            raise
         except Exception as exc:
             logger.warning("Empty-tool continuation recovery failed: %s", exc)
             return None, recovery_messages, 0
@@ -297,6 +300,8 @@ class TurnPhases:
                 logger.warning("Empty-final recovery returned tool-call syntax; using fallback")
                 recovered = ""
             tokens = int((response.usage or {}).get("total_tokens", 0) or 0)
+        except (UsageBudgetExceededError, DatabaseError):
+            raise
         except Exception as exc:
             logger.warning("Empty-final summary recovery failed: %s", exc)
         used_fallback = not recovered
@@ -337,8 +342,17 @@ class TurnPhases:
             chunk["payload"].update(receipt.metadata(failed=outcome != "completed"))
         pending_chunks.append(chunk)
         flushed = await self.agent._flush_pending_chunks(pending_chunks)
-        if receipt and flushed:
-            receipt.persisted = True
+        if receipt:
+            if flushed:
+                receipt.persisted = True
+            try:
+                from machina.resident import threads as resident_threads
+
+                await resident_threads.record_assistant_reply(
+                    session_id, receipt.turn_id, content, failed=outcome != "completed"
+                )
+            except Exception as error:
+                record_failure("resident.threads.reply", error)
         try:
             await session_manager.update_activity(session_id)
         except asyncio.CancelledError:
@@ -434,13 +448,16 @@ class TurnPhases:
                 logger.warning("Cancellation-safe flush failed: %s", e)
         if receipt and receipt.persisted:
             return
+        marker_text = (
+            "This turn was interrupted."
+            if receipt
+            else f"[{note}] Turn interrupted; partial effects above are retained."
+        )
         try:
             marker = _assistant_chunk(
                 session_id,
                 self.agent.agent_id,
-                "This turn was interrupted."
-                if receipt
-                else f"[{note}] Turn interrupted; partial effects above are retained.",
+                marker_text,
             )
             if receipt:
                 marker["id"] = str(receipt.chunk_id)
@@ -460,3 +477,12 @@ class TurnPhases:
                 )
         except Exception as e:
             logger.warning("Could not record interruption marker: %s", e)
+        if receipt:
+            try:
+                from machina.resident import threads as resident_threads
+
+                await resident_threads.record_assistant_reply(
+                    session_id, receipt.turn_id, marker_text, failed=True
+                )
+            except Exception as error:
+                record_failure("resident.threads.reply", error)

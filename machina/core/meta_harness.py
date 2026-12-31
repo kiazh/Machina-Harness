@@ -1067,16 +1067,24 @@ def _route_one(
     external = [card for card in cards if card.kind == "external"]
     query_tokens = set(_tokens(prompt))
     query_vector = _embed(prompt)
-    candidates = tuple(
-        sorted(
-            (
-                _score_card(descriptor, prompt, query_vector, query_tokens, card)
-                for card in external
-            ),
-            key=lambda candidate: (-candidate.score, candidate.name),
-        )[:top_n]
+    ranked = sorted(
+        (
+            _score_card(descriptor, prompt, query_vector, query_tokens, card)
+            for card in external
+        ),
+        key=lambda candidate: (-candidate.score, candidate.name),
     )
-    available = [candidate for candidate in candidates if candidate.available]
+    available = [candidate for candidate in ranked if candidate.available]
+    selected = list(ranked[:top_n])
+    if available and available[0] not in selected:
+        # Never report "no runnable harness" just because the top_n highest
+        # scoring cards happen to be unavailable; surface the best available.
+        if selected:
+            selected[-1] = available[0]
+        else:
+            selected = [available[0]]
+        selected.sort(key=lambda candidate: (-candidate.score, candidate.name))
+    candidates = tuple(selected)
     if descriptor.task_class == "conversational" or not available:
         return (
             "machina",

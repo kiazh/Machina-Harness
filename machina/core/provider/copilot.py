@@ -30,6 +30,7 @@ GitHub token is long-lived and a revoked one surfaces as a typed 401.
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import time
 import uuid
@@ -99,6 +100,8 @@ class _ToolCallAccumulator:
         if isinstance(name, str) and name:
             entry["name"] = name
         arguments = function.get("arguments")
+        if isinstance(arguments, dict):
+            arguments = json.dumps(arguments, ensure_ascii=False, separators=(",", ":"))
         if isinstance(arguments, str) and arguments:
             entry["arguments"] += arguments
 

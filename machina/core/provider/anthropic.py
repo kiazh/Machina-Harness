@@ -214,7 +214,7 @@ class AnthropicProvider(LLMProvider, RateLimitBinding):
             "messages": anthropic_messages,
             **thinking,
         }
-        if system and not cache_breakpoints:
+        if system:
             payload["system"] = system
         if temperature != 1.0:
             payload["temperature"] = temperature
@@ -222,13 +222,14 @@ class AnthropicProvider(LLMProvider, RateLimitBinding):
         if tools:
             # Two ends of the stable prefix: the last tool schema, and (via
             # the shared helper) the conversation tail so tool continuations
-            # reuse the growing prefix. Breakpoints stay capability-gated.
+            # reuse the growing prefix. Breakpoints stay capability-gated:
+            # the base fields are always present; the helper replaces them
+            # with marked copies only when the prefix qualifies.
             tool_defs = [
                 {"name": t.name, "description": t.description, "input_schema": t.parameters}
                 for t in tools
             ]
-            if not cache_breakpoints:
-                payload["tools"] = tool_defs
+            payload["tools"] = tool_defs
         if stream:
             payload["stream"] = True
         system_marked = tools_marked = tail_marked = False

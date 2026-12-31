@@ -12,6 +12,7 @@ mod placement;
 mod poller;
 mod sketch;
 mod state;
+mod threads;
 mod turns;
 mod voice;
 mod windows;
@@ -62,7 +63,7 @@ fn resolve_source_root() -> PathBuf {
 
 fn create_windows(app: &AppHandle, state: &Arc<AppState>) -> tauri::Result<()> {
     let (mx, my, mw, mh) = windows::monitor_logical(app);
-    let (w, h, x, y) = {
+    let (x, y, w, h) = {
         let core = state.core.lock().unwrap();
         windows::presence_fixed_bounds(state, &core, mx, my, mw, mh)
     };
@@ -387,6 +388,10 @@ fn main() {
         if let tauri::RunEvent::Exit = event {
             native::stop_input_helper();
             let state = app_handle.state::<Arc<AppState>>().inner().clone();
+            if state.core.lock().unwrap().cursor_system_hidden {
+                state.core.lock().unwrap().cursor_system_hidden = false;
+                native::hide_system_cursor(false);
+            }
             voice::shutdown(&state);
         }
     });

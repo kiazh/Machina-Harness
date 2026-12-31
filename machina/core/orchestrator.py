@@ -36,7 +36,6 @@ from machina.core.delegation_gate import (
 )
 from machina.core.exceptions import DelegationAccountingError
 from machina.core.session import session_manager
-from machina.core.task_run import task_run_limits
 from machina.core.team_mesh import record_event, root_session, team_context
 from machina.db.connection import db, parse_command_count
 from machina.memory.redaction import redact_diagnostic
@@ -986,6 +985,8 @@ class Orchestrator:
         worktree_record: dict | None = None
         worktree_info: dict | None = None
         worker_status: str | None = None
+        worker_inbox = None
+        steering_token = None
 
         async def cleanup_agent() -> None:
             if agent is not None:
@@ -1310,15 +1311,18 @@ class Orchestrator:
                     raise RuntimeError("delegated stream ended without a result")
                 return result
 
-            async def run_once(prompt: str):
-                if not desktop_worker:
-                    return await run_once_inner(prompt)
-                with task_run_limits(max_turns=24, max_tool_calls=32):
-                    return await run_once_inner(prompt)
-
             known_tokens = 0
             iterations = 0
             continuations = 0
+            from machina.core.steering import (
+                SteeringInbox,
+                register_worker_inbox,
+                steering_inbox,
+            )
+
+            worker_inbox = SteeringInbox(child.id)
+            register_worker_inbox(child.id, worker_inbox)
+            steering_token = steering_inbox.set(worker_inbox)
             with approval_turn(child_turn):
                 if streaming:
                     announce("start", agent_name)
@@ -1327,7 +1331,7 @@ class Orchestrator:
                     if not nested_delegation:
                         await stack.enter_async_context(_delegate_capacity.slot())
                     await self._record_status(message_id, "running")
-                    response = await run_once(child_task)
+                    response = await run_once_inner(child_task)
                     known_tokens += int(getattr(response, "tokens_used", 0) or 0)
                     iterations += int(getattr(response, "iterations", 0) or 0)
                     # A partial research result gets bounded follow-ups on the
@@ -1351,7 +1355,7 @@ class Orchestrator:
                             "status",
                             f"continuation {continuations}: {gap}",
                         )
-                        response = await run_once(follow_up)
+                        response = await run_once_inner(follow_up)
                         known_tokens += int(getattr(response, "tokens_used", 0) or 0)
                         iterations += int(getattr(response, "iterations", 0) or 0)
                     if (
@@ -1495,7 +1499,7 @@ class Orchestrator:
                     "Runtime shutdown or lost ownership interrupted the worker. Review its child session and "
                     "resume with delegate using the child session ID; effects may be uncertain."
                     if shutdown or lost
-                    else "cancelled"
+                    else "Stopped before finishing."
                 )
                 tokens = 0
                 try:
@@ -1572,6 +1576,20 @@ class Orchestrator:
                     question_broker.unbind(child.id)
                 # The remaining cleanup is bounded. Stop renewal first so its
                 # loss callback cannot cancel the owner during teardown.
+                if worker_inbox is not None:
+                    try:
+                        from machina.core.steering import unregister_worker_inbox
+
+                        unregister_worker_inbox(child.id, worker_inbox)
+                    except Exception as _boundary_error:
+                        record_failure("orchestrator.delegate", _boundary_error)
+                if steering_token is not None:
+                    try:
+                        from machina.core.steering import steering_inbox
+
+                        steering_inbox.reset(steering_token)
+                    except Exception as _boundary_error:
+                        record_failure("orchestrator.delegate", _boundary_error)
                 if ownership is not None:
                     await ownership.stop_renewal()
                 if depth_token is not None:
@@ -2067,10 +2085,19 @@ class Orchestrator:
         child_session_id: uuid.UUID | None = None,
     ) -> uuid.UUID:
         message_id = uuid.uuid4()
+        thread_id = None
+        if session_id is not None:
+            try:
+                from machina.resident import threads as resident_threads
+
+                thread_id = await resident_threads.thread_for_parent(session_id)
+            except Exception as error:
+                record_failure("resident.threads.worker_parent", error)
         await db.execute(
             """
-            INSERT INTO agent_messages (id, session_id, from_agent, to_agent, task, status, child_session_id)
-            VALUES ($1, $2, $3, $4, $5, 'queued', $6)
+            INSERT INTO agent_messages
+                (id, session_id, from_agent, to_agent, task, status, child_session_id, thread_id)
+            VALUES ($1, $2, $3, $4, $5, 'queued', $6, $7)
             """,
             message_id,
             session_id,
@@ -2078,7 +2105,23 @@ class Orchestrator:
             to_agent,
             task,
             child_session_id,
+            thread_id,
         )
+        if thread_id is not None:
+            try:
+                from machina.resident import threads as resident_threads
+
+                await resident_threads.record_worker_started(
+                    thread_id,
+                    message_id,
+                    session_id,
+                    from_agent,
+                    to_agent,
+                    task,
+                    child_session_id,
+                )
+            except Exception as error:
+                record_failure("resident.threads.worker_started", error)
         return message_id
 
     async def _record_end(
@@ -2104,6 +2147,12 @@ class Orchestrator:
             _redacted(response),
             tokens,
         )
+        try:
+            from machina.resident import threads as resident_threads
+
+            await resident_threads.record_worker_finished(message_id, status, response)
+        except Exception as error:
+            record_failure("resident.threads.worker_finished", error)
         if status in {"complete", "error"}:
             try:
                 from machina.resident.worker_updates import nudge

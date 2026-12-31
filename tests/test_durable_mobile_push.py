@@ -148,6 +148,13 @@ def test_web_push_validation_redaction_dedupe_and_failure_kernels(
         "not a url",
         "",
         "https://" + "a" * 3000 + ".test/x",
+        "https://localhost/push",
+        "https://push.localhost/push",
+        "https://127.0.0.1:8443/push",
+        "https://169.254.169.254/latest/meta-data/",
+        "https://100.100.100.200/push",
+        "https://10.0.0.5/push",
+        "https://[::1]/push",
     ):
         assert validate_endpoint(bad)[0] is False, bad
     _key, p256dh, auth = _subscription_keys()

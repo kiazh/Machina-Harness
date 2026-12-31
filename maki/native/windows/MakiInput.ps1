@@ -84,31 +84,99 @@ function Escape-SendKeys([string]$text) {
 
 function Open-Target([string]$bundle) {
   if ([string]::IsNullOrWhiteSpace($bundle)) { return $false }
+  $target = $bundle.Trim()
+  if ($target -match '[\x00-\x1f\x7f"]') { return $false }
   try {
-    Start-Process -FilePath $bundle | Out-Null
+    Start-Process -FilePath $target -ErrorAction Stop | Out-Null
     Start-Sleep -Milliseconds 350
     return $true
   } catch {
+    # Fall back to a PATH-resolved executable without ever invoking cmd.exe
+    # (cmd /c start would interpret & | ^ % in the target as shell syntax).
     try {
-      Start-Process -FilePath "cmd.exe" -ArgumentList @("/c", "start", "", $bundle) -WindowStyle Hidden | Out-Null
-      Start-Sleep -Milliseconds 450
-      return $true
-    } catch { return $false }
+      $resolved = Get-Command -Name $target -ErrorAction Stop
+      if ($resolved -and $resolved.Source) {
+        Start-Process -FilePath $resolved.Source -ErrorAction Stop | Out-Null
+        Start-Sleep -Milliseconds 350
+        return $true
+      }
+    } catch {}
+    return $false
   }
 }
 
+function Read-ForegroundText {
+  try {
+    Add-Type -AssemblyName UIAutomationClient -ErrorAction Stop
+    Add-Type -AssemblyName UIAutomationTypes -ErrorAction Stop
+    $hwnd = [MakiWin]::GetForegroundWindow()
+    if ($hwnd -eq [IntPtr]::Zero) { return $null }
+    $root = [System.Windows.Automation.AutomationElement]::FromHandle($hwnd)
+    if ($null -eq $root) { return $null }
+    $scope = [System.Windows.Automation.TreeScope]::Descendants
+    $parts = New-Object System.Collections.Generic.List[string]
+    foreach ($want in @(
+      [System.Windows.Automation.ControlType]::Text,
+      [System.Windows.Automation.ControlType]::Document,
+      [System.Windows.Automation.ControlType]::Edit
+    )) {
+      $cond = New-Object System.Windows.Automation.PropertyCondition(
+        [System.Windows.Automation.AutomationElement]::ControlTypeProperty, $want)
+      $nodes = $root.FindAll($scope, $cond)
+      if ($null -eq $nodes) { continue }
+      $limit = [Math]::Min($nodes.Count, 400)
+      for ($i = 0; $i -lt $limit; $i++) {
+        $node = $nodes.Item($i)
+        if ($null -eq $node) { continue }
+        $name = ""
+        try { $name = [string]$node.Current.Name } catch { $name = "" }
+        if (-not [string]::IsNullOrWhiteSpace($name)) { [void]$parts.Add($name.Trim()) }
+        try {
+          $pattern = $null
+          if ($node.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$pattern)) {
+            $value = [string]$pattern.Current.Value
+            if (-not [string]::IsNullOrWhiteSpace($value)) { [void]$parts.Add($value.Trim()) }
+          }
+        } catch {}
+        if ($parts.Count -ge 400) { break }
+      }
+      if ($parts.Count -ge 400) { break }
+    }
+    $joined = (($parts | Select-Object -Unique) -join "`n").Trim()
+    if ([string]::IsNullOrWhiteSpace($joined)) { return $null }
+    if ($joined.Length -gt 12000) { return $joined.Substring(0, 12000) }
+    return $joined
+  } catch { return $null }
+}
+
 function Move-Pointer([int]$x, [int]$y) {
-  $point = New-Object System.Drawing.Point([int]$x, [int]$y)
+  # Fast, human-looking glide: quick launch, smooth deceleration, slight arc.
   $current = [System.Windows.Forms.Cursor]::Position
-  $steps = 12
-  for ($i = 1; $i -le $steps; $i++) {
-    $t = 1 - [Math]::Pow(1 - ($i / $steps), 3)
-    $nx = [int]($current.X + ($x - $current.X) * $t)
-    $ny = [int]($current.Y + ($y - $current.Y) * $t)
-    [void][MakiWin]::SetCursorPos($nx, $ny)
-    Start-Sleep -Milliseconds 7
+  $dx = $x - $current.X
+  $dy = $y - $current.Y
+  $distance = [Math]::Sqrt($dx * $dx + $dy * $dy)
+  if ($distance -lt 1) {
+    [void][MakiWin]::SetCursorPos($x, $y)
+    return
   }
-  [void][MakiWin]::SetCursorPos($point.X, $point.Y)
+  $duration = [Math]::Min(0.21, [Math]::Max(0.06, 0.05 + $distance * 0.00021))
+  $frames = [Math]::Max(5, [int]($duration * 120))
+  $arcSign = if (($dx * 0.6 + $dy) -ge 0) { 1 } else { -1 }
+  $arc = [Math]::Min(20.0, $distance * 0.04) * $arcSign
+  $nx = -$dy / $distance
+  $ny = $dx / $distance
+  $watch = [System.Diagnostics.Stopwatch]::StartNew()
+  for ($i = 1; $i -le $frames; $i++) {
+    $t = $i / $frames
+    $eased = 1 - [Math]::Pow(1 - $t, 2.4)
+    $bow = [Math]::Sin([Math]::PI * $t)
+    $px = [int][Math]::Round($current.X + $dx * $eased + $nx * $arc * $bow)
+    $py = [int][Math]::Round($current.Y + $dy * $eased + $ny * $arc * $bow)
+    [void][MakiWin]::SetCursorPos($px, $py)
+    $wait = [int]($duration * 1000 * $t - $watch.Elapsed.TotalMilliseconds)
+    if ($wait -gt 0) { Start-Sleep -Milliseconds $wait }
+  }
+  [void][MakiWin]::SetCursorPos($x, $y)
 }
 
 function Get-KeySequence([string]$name) {
@@ -143,10 +211,16 @@ function Invoke-MakiAction($request) {
         Write-Reply @{ outcome = "unavailable"; detail = "app unavailable" }
       }
       "navigate" {
-        $address = [string]$request.url
-        if ($address -notmatch '^https?://') { Write-Reply @{ outcome = "unavailable"; detail = "bad url" } }
+        $address = ([string]$request.url).Trim()
+        $uri = $null
+        if ($address -match '[\x00-\x1f\x7f"]' -or $address.Length -gt 2048 -or
+            -not [System.Uri]::TryCreate($address, [System.UriKind]::Absolute, [ref]$uri) -or
+            ($uri.Scheme -ne "http" -and $uri.Scheme -ne "https") -or
+            [string]::IsNullOrWhiteSpace($uri.Host)) {
+          Write-Reply @{ outcome = "unavailable"; detail = "bad url" }
+        }
         try {
-          Start-Process $address | Out-Null
+          Start-Process -FilePath $uri.AbsoluteUri -ErrorAction Stop | Out-Null
           Start-Sleep -Milliseconds 400
           Write-Reply @{ outcome = "ok" }
         } catch {
@@ -196,7 +270,9 @@ function Invoke-MakiAction($request) {
         Require-Foreground $bundle
         $wait = [int]$request.waitMs
         if ($wait -gt 0) { Start-Sleep -Milliseconds ([Math]::Min($wait, 2500)) }
-        Write-Reply @{ outcome = "ok" }
+        $text = Read-ForegroundText
+        if ($null -eq $text) { Write-Reply @{ outcome = "unavailable"; detail = "No readable window text" } }
+        Write-Reply @{ outcome = "ok"; observation = $text }
       }
       "press_control" {
         Write-Reply @{ outcome = "unavailable"; detail = "Use a desktop sequence on Windows" }

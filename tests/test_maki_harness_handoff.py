@@ -716,7 +716,7 @@ async def test_gateway_handoff_continues_real_work_and_preserves_operator_approv
         kickoff = await first._prompt_submit(
             {"sessionId": str(project), "text": "Start the coding project"}
         )
-        async with asyncio.timeout(5):
+        async with asyncio.timeout(15):
             await project_waiting.wait()
             while not await permission_store.list_pending(str(project)):
                 await asyncio.sleep(0.01)

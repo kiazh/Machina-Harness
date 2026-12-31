@@ -446,7 +446,15 @@ class SecretRedactor:
 
         for key, value in data.items():
             redacted_value, names = self._redact_value(value)
-            redacted_dict[key] = redacted_value
+            if isinstance(key, str):
+                # Secrets can appear in mapping keys too; preserve normal keys
+                # exactly, but redact any secret-shaped key.
+                key_result = self.redact(key)
+                redacted_key: object = key_result.text
+                names = [*key_result.redactions, *names]
+            else:
+                redacted_key = key
+            redacted_dict[redacted_key] = redacted_value
             all_redactions.extend(names)
 
         return redacted_dict, all_redactions

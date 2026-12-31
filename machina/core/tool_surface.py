@@ -21,7 +21,13 @@ def visible_tool_definitions(agent: Any) -> list[ToolDefinition]:
     """Tool definitions offered to the model, honoring the allow-list."""
     defs = registry.get_tool_definitions()
     if agent.delegated:
-        hidden = {"learn_personality", "delegate", "delegate_status", "list_agents"}
+        hidden = {
+            "learn_personality",
+            "delegate",
+            "delegate_status",
+            "list_agents",
+            "harness_team",
+        }
         defs = [definition for definition in defs if definition.name not in hidden]
     elif not config.get("personality_growth_enabled") or not config.get("memory_enabled"):
         defs = [definition for definition in defs if definition.name != "learn_personality"]

@@ -205,7 +205,7 @@ def _bounded_view(
 
     lines = output.splitlines()
     head = lines[:6]
-    tail = lines[-6:]
+    tail = lines[-6:] if len(lines) > 12 else []
     if artifact_id:
         note = (
             f"\n[full output retained as artifact {artifact_id}; "
@@ -217,7 +217,7 @@ def _bounded_view(
     half = max(80, (_VIEW_CHARS - reserve) // 2)
     head_pack = pack_lines(head, half, pointer_for=pointer_for)
     tail_pack = pack_lines(
-        ["…"] + tail if len(lines) > 12 else tail,
+        ["…"] + tail if len(lines) > 12 else [],
         half,
         pointer_for=pointer_for,
     )

@@ -201,6 +201,7 @@ class ContextOSStore:
         self._local = threading.local()
         self._closed = False
         self._lock = threading.RLock()
+        self._connections: set[sqlite3.Connection] = set()
         self._verify_or_prepare_file(create=create)
         self._initialize_schema()
 
@@ -261,6 +262,11 @@ class ContextOSStore:
             os.chmod(self.path, 0o600)
         except OSError:
             pass
+        with self._lock:
+            if self._closed:
+                conn.close()
+                raise StoreUnavailableError("store is closed")
+            self._connections.add(conn)
         self._local.conn = conn
         return conn
 
@@ -376,6 +382,14 @@ class ContextOSStore:
             if "malformed" in text or "not a database" in text or "corrupt" in text:
                 raise StoreCorruptError(f"store is corrupt: {error}") from None
             raise StoreError("store_error", f"store operation failed: {error}") from None
+        except BaseException:
+            # Any non-SQLite exception from the transaction body must still
+            # roll back so the connection is not left inside an open txn.
+            try:
+                conn.execute("ROLLBACK")
+            except sqlite3.DatabaseError:
+                pass
+            raise
         else:
             try:
                 conn.execute("COMMIT")
@@ -1405,13 +1419,20 @@ class ContextOSStore:
         return {"ok": ok, "checks": checks, "size_bytes": self.database_size_bytes()}
 
     def close(self) -> None:
-        conn = getattr(self._local, "conn", None)
-        if conn is not None:
+        with self._lock:
+            self._closed = True
+            connections = list(self._connections)
+            self._connections.clear()
+            local = getattr(self._local, "conn", None)
+            if local is not None:
+                self._local.conn = None
+                if local not in connections:
+                    connections.append(local)
+        for conn in connections:
             try:
                 conn.close()
             except sqlite3.DatabaseError:
                 pass
-            self._local.conn = None
 
     def __enter__(self) -> ContextOSStore:
         return self

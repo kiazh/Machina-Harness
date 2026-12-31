@@ -34,7 +34,7 @@ async def _usage_totals() -> dict[str, int]:
 @router.get("/health")
 async def health() -> dict[str, str]:
     """Return service health status and version."""
-    return {"status": "ok", "version": __version__}
+    return {"status": "ok", "service": "machina", "version": __version__}
 
 
 # legacy alias — preserved per the removal plan in routes/__init__.py; do not remove.

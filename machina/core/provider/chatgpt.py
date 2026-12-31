@@ -139,6 +139,28 @@ class _FunctionCallAccumulator:
         call_id = str(item.get("call_id") or "")
         item_id = str(item.get("id") or "")
         if call_id:
+            # A call_id may arrive after the item was already keyed by its
+            # item id/output index. Migrate that accumulated entry instead of
+            # leaving a duplicate in _order.
+            mapped = self._by_item.get(item_id) if item_id else None
+            if mapped is None and output_index in self._by_index:
+                mapped = self._by_index[output_index]
+            if mapped and mapped != call_id:
+                prior = self._calls.pop(mapped, None)
+                try:
+                    self._order.remove(mapped)
+                except ValueError:
+                    pass
+                entry = self._ensure(call_id)
+                if prior:
+                    if not entry["name"] and prior.get("name"):
+                        entry["name"] = prior["name"]
+                    if not entry["arguments"] and prior.get("arguments"):
+                        entry["arguments"] = prior["arguments"]
+                if item_id and self._by_item.get(item_id) == mapped:
+                    self._by_item[item_id] = call_id
+                if output_index is not None and self._by_index.get(output_index) == mapped:
+                    self._by_index[output_index] = call_id
             key = call_id
         elif item_id and item_id in self._by_item:
             key = self._by_item[item_id]

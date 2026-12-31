@@ -197,14 +197,19 @@ def merge_archive_hits(
         key=lambda entry: (-entry["matches"], -entry["score"], str(entry["hit"])),
     )
     selected: list[tuple[Any, float]] = []
+    seen_digests: set[str] = set()
     used = 0
     for entry in ordered:
+        digest = str(entry.get("digest") or "")
+        if digest in seen_digests:
+            continue
         size = len(_chunk_text(entry["hit"]))
         if selected and used + size > max_chars:
-            break
+            continue
         chunk = entry["hit"][0] if isinstance(entry["hit"], tuple) else entry["hit"]
         score = entry["score"] + 0.05 * (entry["matches"] - 1)
         selected.append((chunk, score))
+        seen_digests.add(digest)
         used += size
         if len(selected) >= max_items:
             break

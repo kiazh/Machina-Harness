@@ -20,15 +20,19 @@ payloads are never sent unencrypted.
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import contextlib
 import hashlib
 import hmac
+import ipaddress
 import json
 import logging
 import os
 import re
 import secrets
+import socket
+import ssl
 import struct
 import time
 import uuid
@@ -132,6 +136,19 @@ def validate_endpoint(endpoint: str) -> tuple[bool, str]:
         return False, "endpoint must not include credentials"
     if parts.fragment:
         return False, "endpoint must not include a fragment"
+    try:
+        parts.port
+    except ValueError:
+        return False, "endpoint has an invalid port"
+    host = parts.hostname.lower().rstrip(".")
+    if host in {"localhost", "localhost.localdomain"} or host.endswith(".localhost"):
+        return False, "endpoint must not target localhost"
+    try:
+        literal = ipaddress.ip_address(host)
+    except ValueError:
+        literal = None
+    if literal is not None and (literal.is_multicast or not literal.is_global):
+        return False, "endpoint must target a public address"
     return True, ""
 
 
@@ -412,14 +429,113 @@ def build_vapid_header(endpoint: str, vapid: dict[str, Any], *, now: int | None 
     return f"vapid t={token}, k={vapid['public']}"
 
 
+def _pinned_push_post(
+    endpoint: str, body: bytes, headers: dict[str, str], timeout: float
+) -> int:
+    """POST to a push endpoint over a DNS-pinned, public-address-only socket.
+
+    Push endpoints are user-supplied, so the server must not be steerable to
+    loopback, private, link-local, or cloud-metadata addresses (SSRF). The
+    hostname is resolved once, every address must be public, and the TCP
+    connection opens to the validated IP while TLS verifies the original host.
+    """
+    from machina.security.fetch import FetchError, _bounded_resolve, _check_ip_public
+
+    parsed = urlsplit(endpoint)
+    if parsed.scheme != "https" or not parsed.hostname:
+        raise PushDeliveryError(0, "push endpoint must be an https URL")
+    hostname = parsed.hostname.encode("idna").decode("ascii")
+    if hostname.lower().rstrip(".") in {"localhost", "localhost.localdomain"}:
+        raise PushDeliveryError(0, "push endpoint must not target localhost")
+    try:
+        port = parsed.port or 443
+    except ValueError as error:
+        raise PushDeliveryError(0, "push endpoint has an invalid port") from error
+    try:
+        ips = _bounded_resolve(hostname, timeout=min(5.0, max(0.1, timeout)))
+        for ip in ips:
+            _check_ip_public(ip)
+    except FetchError as error:
+        raise PushDeliveryError(0, f"push endpoint address rejected: {error}") from error
+    path = parsed.path or "/"
+    if parsed.query:
+        path += "?" + parsed.query
+    deadline = time.monotonic() + max(0.1, float(timeout))
+    authority = hostname if port == 443 else f"{hostname}:{port}"
+    payload = bytearray()
+    for key, value in headers.items():
+        if any(ch in value for ch in "\r\n"):
+            raise PushDeliveryError(0, "push header contains a control character")
+        payload.extend(f"{key}: {value}\r\n".encode("ascii"))
+    payload.extend(f"Host: {authority}\r\nConnection: close\r\n".encode("ascii"))
+    payload.extend(f"Content-Length: {len(body)}\r\n\r\n".encode("ascii"))
+    payload.extend(body)
+
+    raw: socket.socket | None = None
+    connect_error: OSError | None = None
+    for target_ip in ips:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise PushDeliveryError(0, "push delivery exceeded its deadline")
+        candidate: socket.socket | None = None
+        try:
+            candidate = socket.socket(
+                socket.AF_INET6 if ":" in target_ip else socket.AF_INET,
+                socket.SOCK_STREAM,
+            )
+            candidate.settimeout(remaining)
+            candidate.connect((target_ip, port))
+        except OSError as error:
+            connect_error = error
+            if candidate is not None:
+                with contextlib.suppress(OSError):
+                    candidate.close()
+            continue
+        raw = candidate
+        break
+    if raw is None:
+        raise PushDeliveryError(0, f"push connection failed: {connect_error}")
+    sock: socket.socket = raw
+    try:
+        ctx = ssl.create_default_context()
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise PushDeliveryError(0, "push delivery exceeded its deadline")
+        raw.settimeout(remaining)
+        sock = ctx.wrap_socket(raw, server_hostname=hostname)
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise PushDeliveryError(0, "push delivery exceeded its deadline")
+        sock.settimeout(remaining)
+        request = f"POST {path} HTTP/1.1\r\n".encode("ascii") + bytes(payload)
+        sock.sendall(request)
+        pending = b""
+        while b"\n" not in pending and len(pending) < 4096:
+            chunk = sock.recv(1024)
+            if not chunk:
+                break
+            pending += chunk
+        line = pending.split(b"\n", 1)[0].strip()
+        parts = line.split(b" ")
+        if len(parts) < 2 or not parts[1].isdigit():
+            raise PushDeliveryError(0, "push service returned an invalid response")
+        return int(parts[1])
+    except PushDeliveryError:
+        raise
+    except (OSError, ssl.SSLError) as error:
+        raise PushDeliveryError(0, f"push transport failed: {type(error).__name__}") from error
+    finally:
+        with contextlib.suppress(OSError):
+            sock.close()
+        if sock is not raw:
+            with contextlib.suppress(OSError):
+                raw.close()
+
+
 async def _default_transport(
     endpoint: str, body: bytes, headers: dict[str, str], timeout: float
 ) -> int:
-    import httpx
-
-    async with httpx.AsyncClient(timeout=timeout, follow_redirects=False) as client:
-        response = await client.post(endpoint, content=body, headers=headers)
-        return int(response.status_code)
+    return await asyncio.to_thread(_pinned_push_post, endpoint, body, headers, timeout)
 
 
 async def send_web_push(

@@ -26,6 +26,12 @@ def current_rpc_actor() -> dict[str, str]:
     }
 
 
+def rpc_actor_override() -> dict[str, str] | None:
+    """The explicitly authenticated HTTP/stdio actor, or None for legacy defaults."""
+    value = _rpc_auth_var.get()
+    return dict(value) if value else None
+
+
 def set_rpc_actor(actor: dict[str, Any] | None):
     if actor is None:
         return _rpc_auth_var.set(None)

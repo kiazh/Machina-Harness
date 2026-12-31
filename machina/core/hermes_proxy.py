@@ -566,6 +566,7 @@ def install(*, wait: bool = True) -> tuple[bool, str]:
         )
     if not wait:
         try:
+            _log_path().parent.mkdir(parents=True, exist_ok=True, mode=0o700)
             log = open(_log_path(), "a", encoding="utf-8")  # noqa: SIM115 - child owns it
             try:
                 subprocess.Popen(

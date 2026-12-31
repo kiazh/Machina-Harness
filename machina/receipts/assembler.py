@@ -9,6 +9,7 @@ invented.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import os
@@ -273,6 +274,130 @@ def _git_blob(workspace: Path, base_commit: str, path: str) -> tuple[bool, str |
     if too_large or proc.returncode != 0:
         return False, None, 0, False
     return True, digest.hexdigest(), total, b"\0" in head[:8192]
+
+
+def _git_blob_batch(
+    workspace: Path, base_commit: str, paths: list[str]
+) -> dict[str, tuple[bool, str | None, int, bool]]:
+    """Resolve many base blobs with one git invocation instead of two per path."""
+    results: dict[str, tuple[bool, str | None, int, bool]] = {}
+    pending: list[str] = []
+    for path in paths:
+        if "\n" in path or "\r" in path:
+            results[path] = _git_blob(workspace, base_commit, path)
+        else:
+            pending.append(path)
+    if not pending:
+        return results
+
+    def fallback(items: list[str]) -> None:
+        for path in items:
+            results[path] = _git_blob(workspace, base_commit, path)
+
+    config = [
+        "git",
+        "-C",
+        str(workspace),
+        "-c",
+        "core.fsmonitor=false",
+        "-c",
+        "core.hooksPath=" + os.devnull,
+        "-c",
+        "core.pager=cat",
+        "cat-file",
+    ]
+    specs = [f"{base_commit}:{path}" for path in pending]
+    try:
+        checked = subprocess.run(
+            [*config, "--batch-check"],
+            input=("\n".join(specs) + "\n").encode("utf-8", "surrogateescape"),
+            capture_output=True,
+            timeout=30,
+            check=False,
+            env=_git_env(),
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        fallback(pending)
+        return results
+    lines = checked.stdout.splitlines()
+    if checked.returncode != 0 or len(lines) != len(pending):
+        fallback(pending)
+        return results
+    fetch: list[tuple[str, str, int]] = []
+    for path, line in zip(pending, lines, strict=True):
+        parts = line.split()
+        if len(parts) != 3 or parts[1] != b"blob":
+            results[path] = (False, None, 0, False)
+            continue
+        try:
+            size = int(parts[2])
+        except ValueError:
+            results[path] = (False, None, 0, False)
+            continue
+        if size < 0 or size > MAX_HASH_FILE_BYTES:
+            results[path] = (False, None, 0, False)
+            continue
+        fetch.append((path, f"{base_commit}:{path}", size))
+    if not fetch:
+        return results
+    try:
+        proc = subprocess.Popen(
+            [*config, "--batch"],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            env=_git_env(),
+        )
+    except OSError:
+        fallback([path for path, _spec, _size in fetch])
+        return results
+    assert proc.stdin is not None and proc.stdout is not None
+    try:
+        proc.stdin.write(
+            ("\n".join(spec for _p, spec, _s in fetch) + "\n").encode("utf-8", "surrogateescape")
+        )
+        proc.stdin.close()
+        for path, _spec, expected in fetch:
+            header = proc.stdout.readline()
+            parts = header.split()
+            if len(parts) != 3 or parts[1] != b"blob":
+                raise ValueError("unexpected cat-file header")
+            size = int(parts[2])
+            if size != expected:
+                raise ValueError("unexpected cat-file size")
+            digest = hashlib.sha256()
+            head = b""
+            remaining = size
+            while remaining > 0:
+                chunk = proc.stdout.read(min(1024 * 1024, remaining))
+                if not chunk:
+                    raise ValueError("truncated cat-file payload")
+                if len(head) < 8192:
+                    head += chunk[: 8192 - len(head)]
+                digest.update(chunk)
+                remaining -= len(chunk)
+            if proc.stdout.read(1) != b"\n":
+                raise ValueError("malformed cat-file terminator")
+            results[path] = (True, digest.hexdigest(), size, b"\0" in head)
+    except (OSError, ValueError):
+        try:
+            proc.kill()
+        except OSError:
+            pass
+        fallback([path for path, _spec, _size in fetch])
+    finally:
+        try:
+            proc.stdout.close()
+        except OSError:
+            pass
+        try:
+            proc.wait(timeout=10)
+        except (OSError, subprocess.TimeoutExpired):
+            try:
+                proc.kill()
+            except OSError:
+                pass
+    return results
 
 
 def _hash_workspace_file(path: Path) -> tuple[str | None, int, bool, str]:
@@ -1053,6 +1178,34 @@ def _snapshot_files(
     return files, gaps, meta
 
 
+def _git_final_state(workspace: Path, base_commit: str) -> tuple[bool, dict[str, str], str]:
+    """Probe git and collect finalize-time changes without blocking the loop."""
+    probe = _git(workspace, ["rev-parse", "--is-inside-work-tree"], timeout=5)
+    if probe is None or probe.returncode != 0 or probe.stdout.strip() != b"true":
+        return False, {}, ""
+    actual_changes = _git_changed(workspace, base_commit)
+    head = _git(workspace, ["rev-parse", "HEAD"], timeout=5)
+    head_at_finalize = (
+        head.stdout.decode("utf-8", "replace").strip()
+        if head is not None and head.returncode == 0
+        else ""
+    )
+    return True, actual_changes, head_at_finalize
+
+
+def _post_snapshot_gaps(
+    workspace: Path, files_map: dict[str, dict[str, Any]]
+) -> list[dict[str, Any]]:
+    gaps: list[dict[str, Any]] = []
+    for rel, entry in list(files_map.items()):
+        if entry.get("change") == "deleted" or entry.get("after_sha256") is None:
+            continue
+        current_hash, _size, _binary, _err = _hash_workspace_file(workspace / rel)
+        if current_hash is not None and current_hash != entry.get("after_sha256"):
+            gaps.append({"code": "post_snapshot_mutation", "path": rel})
+    return gaps
+
+
 def _merge_git_changes(
     files: dict[str, dict[str, Any]],
     gaps: list[dict[str, Any]],
@@ -1060,12 +1213,11 @@ def _merge_git_changes(
     base_commit: str,
     actual_changes: dict[str, str],
 ) -> None:
-    for rel, change in sorted(actual_changes.items()):
-        if rel in files:
-            continue
-        before_exists, before_hash, _before_size, before_binary = _git_blob(
-            workspace, base_commit, rel
-        )
+    missing = [rel for rel in sorted(actual_changes) if rel not in files]
+    before_blobs = _git_blob_batch(workspace, base_commit, missing)
+    for rel in missing:
+        change = actual_changes[rel]
+        before_exists, before_hash, _before_size, before_binary = before_blobs[rel]
         digest, size, binary_now, error = _hash_workspace_file(workspace / rel)
         if error:
             gaps.append({"code": "unbound_file", "path": rel, "detail": error})
@@ -1388,8 +1540,13 @@ async def assemble_turn_receipt(
             }
     openspec_entries, plan_commands = await _openspec(str(workspace), sid, start_window)
 
-    # Workspace snapshot + git fallback binding.
-    snapshot_payload = _find_snapshot(workspace, str(sid), turn_id, started_at, now)
+    # Workspace snapshot + git fallback binding. Git probes and file hashing can
+    # take seconds on large repositories, so keep them off the event loop: a
+    # synchronous git call here stalls every concurrent gateway RPC during
+    # turn finalization.
+    snapshot_payload = await asyncio.to_thread(
+        _find_snapshot, workspace, str(sid), turn_id, started_at, now
+    )
     files_map: dict[str, dict[str, Any]] = {}
     coverage_gaps: list[dict[str, Any]] = []
     snapshot_meta: dict[str, Any] | None = None
@@ -1407,32 +1564,25 @@ async def assemble_turn_receipt(
     head_at_finalize = ""
     actual_changes: dict[str, str] = {}
     if base_commit:
-        probe = _git(workspace, ["rev-parse", "--is-inside-work-tree"], timeout=5)
-        if probe is not None and probe.returncode == 0 and probe.stdout.strip() == b"true":
-            actual_changes = _git_changed(workspace, base_commit)
-            head = _git(workspace, ["rev-parse", "HEAD"], timeout=5)
-            head_at_finalize = (
-                head.stdout.decode("utf-8", "replace").strip()
-                if head is not None and head.returncode == 0
-                else ""
-            )
-        else:
+        is_git, actual_changes, head_at_finalize = await asyncio.to_thread(
+            _git_final_state, workspace, base_commit
+        )
+        if not is_git:
             base_commit = ""
             vcs = "none"
     if snapshot_payload is not None:
-        files_map, snapshot_gaps, snapshot_meta = _snapshot_files(snapshot_payload, workspace)
+        files_map, snapshot_gaps, snapshot_meta = await asyncio.to_thread(
+            _snapshot_files, snapshot_payload, workspace
+        )
         coverage_gaps.extend(snapshot_gaps)
     if base_commit:
         if snapshot_payload is not None:
             # Flag snapshot paths whose workspace bytes changed before settle
             # (parallel session or between snapshot and finalize).
-            for rel, entry in list(files_map.items()):
-                if entry.get("change") == "deleted" or entry.get("after_sha256") is None:
-                    continue
-                current_hash, _size, _binary, _err = _hash_workspace_file(workspace / rel)
-                if current_hash is not None and current_hash != entry.get("after_sha256"):
-                    coverage_gaps.append({"code": "post_snapshot_mutation", "path": rel})
-        _merge_git_changes(files_map, coverage_gaps, workspace, base_commit, actual_changes)
+            coverage_gaps.extend(await asyncio.to_thread(_post_snapshot_gaps, workspace, files_map))
+        await asyncio.to_thread(
+            _merge_git_changes, files_map, coverage_gaps, workspace, base_commit, actual_changes
+        )
     elif snapshot_payload is None:
         mutating = any(
             action.get("tool") in ("write_file", "edit_file", "repo_activate", "repo_stage")
@@ -1490,7 +1640,8 @@ async def assemble_turn_receipt(
     test_paths_detected = detect_test_edits(
         [item for item in kept_files if item.get("change") != "ignored"]
     )
-    checks, final_diff_at = _build_checks(
+    checks, final_diff_at = await asyncio.to_thread(
+        _build_checks,
         actions,
         declared_plan_commands=plan_commands,
         workspace=workspace,
@@ -1710,7 +1861,7 @@ async def assemble_turn_receipt(
         },
         "workspace": {
             "vcs": vcs,
-            "repo": _repo_slug_from_workspace(workspace)
+            "repo": (await asyncio.to_thread(_repo_slug_from_workspace, workspace))
             or redact_text(str(base_note.get("workspace_name") or workspace.name), limit=160),
             "workspace_hash": str(
                 capture_row.get("workspace_hash")

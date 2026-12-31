@@ -795,6 +795,16 @@ def install_plugin(
         }
     except ValueError:
         pass
+    try:
+        src_resolved.relative_to(dest_resolved)
+        return {
+            "ok": False,
+            "stage": "target",
+            "error": "target must not contain the plugin source",
+            "target": str(dest),
+        }
+    except ValueError:
+        pass
     if dest.exists():
         if not dest_resolved.is_dir():
             return {

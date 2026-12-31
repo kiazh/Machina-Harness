@@ -1258,6 +1258,7 @@ def decide(req: ActionRequest, grants: list[dict] | None = None) -> Decision:
             "web_research",
             "web_crawl",
             "web_form_inspect",
+            "resident_learn",
         }:
             return Decision("allowed", "built-in web read (backend validates URLs)", req)
         if req.operation == "process.exec":

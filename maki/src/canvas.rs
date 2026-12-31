@@ -189,7 +189,11 @@ fn run_paint_job(app: AppHandle, state: Arc<AppState>, variant: String) {
     thread::sleep(Duration::from_millis(70));
     let result = evaluate_plan(&app, &variant).and_then(|actions| {
         let request = json!({"action": "paint_batch", "actions": actions});
+        let restore_cursor = crate::native::cursor_position();
         let outcome = crate::native::run_input(&state, request, 45_000);
+        if let Some((x, y)) = restore_cursor {
+            crate::native::warp_cursor(x, y);
+        }
         let status = outcome.get("outcome").and_then(|v| v.as_str()).unwrap_or("unavailable");
         if status == "ok" {
             let count = outcome.get("count").and_then(|v| v.as_u64()).unwrap_or(0);

@@ -90,16 +90,20 @@ native-app control works without an extra retry. The 2.10.25 first-try pass
 restores natural `direction`/`amount` scroll parameters
 (`tool_schema_default` 1,046, `tool_schema_full` 6,889). The 2.10.26 prompt
 handling pass adds the `prompt` action and 16-step batch text (+2 tokens:
-`tool_schema_default` 1,048, `tool_schema_full` 6,891).
+`tool_schema_default` 1,048, `tool_schema_full` 6,891). The 2026-12-30
+resident-learning pass adds the coordinator-only `resident_learn` tool (90
+tools total): `capability_index_full` 1,029, `capability_catalog_all` 4,826,
+and `tool_schema_full` 6,963; the default non-resident surface stays at 11
+tools.
 
 | Metric | Tokens | Ceiling | What it is |
 |---|---:|---:|---|
 | `core_system_prompt` | 948 | 977 | `machina.core.agent_prompts.SYSTEM_PROMPT` |
 | `capability_compact` | 138 | 143 | `compact_capability_context` at default flags |
-| `capability_index_full` | 1,023 | 1,054 | `capability_index` with every offered tool |
-| `capability_catalog_all` | 4,788 | 4,932 | `catalog("all")` as compact wire JSON |
-| `tool_schema_default` | 1,048 | 1,080 | default agent's active tool schema surface (11 tools) |
-| `tool_schema_full` | 6,891 | 7,098 | every registered tool, compacted for the wire (89 tools) |
+| `capability_index_full` | 1,029 | 1,060 | `capability_index` with every offered tool |
+| `capability_catalog_all` | 4,826 | 4,971 | `catalog("all")` as compact wire JSON |
+| `tool_schema_default` | 1,055 | 1,087 | default agent's active tool schema surface (11 tools) |
+| `tool_schema_full` | 6,963 | 7,172 | every registered tool, compacted for the wire (90 tools) |
 | `transcript_50_before` | 2,310 | 2,380 | fixed 50-turn synthetic transcript |
 | `transcript_50_after` | 1,203 | 1,240 | same transcript after deterministic receipt/ledger compaction + checkpoint (verbatim task brief included) |
 | `memory_digest_sample` | 148 | 153 | fixed query-conditioned memory digest |

@@ -6,46 +6,176 @@
   <title>Maki</title>
   <link rel="stylesheet" href="presence.css">
 </head>
-<body data-platform="darwin" data-shell="compact" data-view="bar">
+<body data-platform="darwin" data-shell="compact" data-view="bar" data-mood="idle" data-connection="connecting">
   <div id="stage-root">
     <div class="notch-layer">
       <button class="notch-shell" id="notchShell" type="button" aria-label="Open Maki" aria-haspopup="dialog">
         <canvas id="eyeCanvas" aria-hidden="true"></canvas>
+        <span class="notch-signal" id="notchSignal" aria-hidden="true"></span>
       </button>
     </div>
 
     <div class="surface-wrap" id="surfaceWrap" hidden>
-      <section class="surface" id="surface" role="dialog" aria-label="Maki">
-        <div class="bar-zone">
-          <form class="composer" id="composerForm" autocomplete="off">
-            <span class="prompt-mark" aria-hidden="true">›</span>
-            <label class="sr-only" for="composerInput">Ask Maki</label>
-            <input class="composer-input" id="composerInput" name="prompt" type="text" maxlength="2000" spellcheck="false" placeholder="Ask Maki…" />
-            <button class="send-button" id="sendButton" type="submit">Send</button>
-            <button class="stop-button" id="stopButton" type="button" hidden>Stop</button>
-          </form>
-          <canvas class="field" id="fieldCanvas" aria-hidden="true"></canvas>
-        </div>
-
-        <div class="questions" id="questionHost" hidden></div>
-
-        <div class="bar-foot" id="barFoot">
-          <span class="bar-status" id="barStatus" data-state="idle">Ready</span>
-          <div class="bar-actions">
-            <button class="link-button voice-link" id="voiceToggle" type="button" title="Talk to Maki">⌘⇧M talk</button>
-            <button class="link-button" id="manageButton" type="button">Manage</button>
+      <div class="notch-shoulders" aria-hidden="true">
+        <i class="neck"></i>
+        <i class="shoulder shoulder-left"></i>
+        <i class="shoulder shoulder-right"></i>
+      </div>
+      <!-- Hover peek: one quick line, then open the workspace. -->
+      <section class="glance-card" id="glanceView" aria-label="Ask Maki" hidden>
+        <form class="glance-form" id="glanceForm" autocomplete="off">
+          <span class="orb orb--md glance-orb" aria-hidden="true"><i></i><i></i></span>
+          <label class="sr-only" for="glanceInput">Ask Maki</label>
+          <input class="glance-input" id="glanceInput" name="prompt" type="text" maxlength="2000" spellcheck="false" placeholder="Ask Maki…" />
+          <button class="glance-send" id="glanceSend" type="submit" aria-label="Send" title="Send">
+            <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10h10.5M10.5 5.5 15 10l-4.5 4.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </button>
+        </form>
+        <p class="glance-reply" id="glanceReply" role="status" aria-live="polite" hidden></p>
+        <div class="glance-foot">
+          <span class="status-line" id="glanceStatus" data-state="idle">Ready</span>
+          <div class="glance-actions">
+            <button class="ghost-button voice-link" id="glanceVoice" type="button">⌘⇧M talk</button>
+            <button class="pill-button" id="glanceOpen" type="button">Open Maki <kbd>⌘⇧Space</kbd></button>
           </div>
         </div>
+        <button class="glance-task" id="glanceTask" type="button" hidden>
+          <span class="status-dot" data-status="working" aria-hidden="true"></span>
+          <span class="glance-task-text">
+            <span class="glance-task-label">Working</span>
+            <span class="glance-task-title" id="glanceTaskTitle"></span>
+          </span>
+          <span class="glance-task-open">Open task →</span>
+        </button>
+        <div class="questions glance-questions" id="glanceQuestions" hidden></div>
+      </section>
 
-        <div class="sheet" id="sheetView" hidden>
-          <header class="sheet-head">
-            <h1 class="sheet-title" id="sheetTitle">Manage</h1>
-            <button class="link-button" id="sheetDone" type="button">Done</button>
+      <!-- Full workspace: chat rail + active chat / control -->
+      <section class="workspace" id="workspaceView" role="dialog" aria-label="Maki" hidden>
+        <aside class="rail" aria-label="Chats">
+          <header class="rail-head">
+            <div class="brand" aria-label="Maki">
+              <span class="brand-face orb" aria-hidden="true"><i></i><i></i></span>
+              <span class="brand-text">
+                <span class="brand-name">Maki</span>
+              </span>
+            </div>
+            <div class="rail-head-right">
+              <span class="presence-pill" id="railStatus" data-state="idle"><i aria-hidden="true"></i><span id="railStatusText">Ready</span></span>
+              <button class="rail-toggle" id="railToggle" type="button" aria-label="Hide Maki" title="Hide Maki">
+                <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="2.5" y="3.5" width="15" height="13" rx="3" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M7.5 3.5v13" fill="none" stroke="currentColor" stroke-width="1.5"/></svg>
+              </button>
+            </div>
           </header>
-          <div class="sheet-scroll" id="sheetScroll" tabindex="-1">
-            <div id="sheetHost"></div>
+
+          <button class="new-chat" id="newChatButton" type="button">
+            <span class="new-chat-icon" aria-hidden="true">
+              <svg viewBox="0 0 20 20"><path d="M10 4.5v11M4.5 10h11" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+            </span>
+            <span class="new-chat-label">New chat</span>
+            <span class="keycaps" aria-hidden="true"><kbd class="keycap">⌘</kbd><kbd class="keycap">N</kbd></span>
+          </button>
+          <hr class="rail-rule">
+
+          <div class="rail-scroll" id="railScroll">
+            <div class="rail-section-label">Chats</div>
+            <div id="homeRowHost"></div>
+            <div class="rail-section-head">
+              <span>Tasks</span>
+              <span class="rail-head-tools">
+                <span class="rail-count" id="taskCount">0</span>
+                <button class="rail-add" id="newFolderButton" type="button" aria-label="New folder" title="New folder">
+                  <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3.5v9M3.5 8h9" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+                </button>
+              </span>
+            </div>
+            <div class="task-list" id="taskList"></div>
           </div>
-        </div>
+
+          <footer class="rail-foot">
+            <button class="rail-action" id="voiceButton" type="button">
+              <span class="rail-action-icon" aria-hidden="true">
+                <svg viewBox="0 0 20 20"><rect x="7.6" y="2.6" width="4.8" height="9" rx="2.4" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M4.8 9.6a5.2 5.2 0 0 0 10.4 0M10 14.8v2.4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+              </span>
+              <span class="rail-action-text" id="voiceLabel">Talk</span>
+              <kbd id="voiceShortcut">⌘⇧M</kbd>
+            </button>
+            <button class="rail-action" id="controlButton" type="button" aria-pressed="false">
+              <span class="rail-action-icon" aria-hidden="true">
+                <svg viewBox="0 0 20 20"><path d="M4 6h12M4 10h12M4 14h12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><circle cx="7" cy="6" r="1.8" fill="currentColor"/><circle cx="13" cy="10" r="1.8" fill="currentColor"/><circle cx="8.5" cy="14" r="1.8" fill="currentColor"/></svg>
+              </span>
+              <span class="rail-action-text">Control</span>
+            </button>
+          </footer>
+        </aside>
+
+        <!-- Chat view -->
+        <main class="main" id="mainPane">
+          <canvas class="backdrop" id="backdropCanvas" aria-hidden="true"></canvas>
+          <header class="main-head">
+            <div class="main-crumb">
+              <span class="crumb-icon" aria-hidden="true">
+                <svg viewBox="0 0 16 16"><rect x="2" y="2" width="5" height="5" rx="1.4"/><rect x="9" y="2" width="5" height="5" rx="1.4"/><rect x="2" y="9" width="5" height="5" rx="1.4"/><rect x="9" y="9" width="5" height="5" rx="1.4"/></svg>
+              </span>
+              <span class="crumb-label" id="chatCrumb">Maki</span>
+              <div class="head-actions">
+                <span class="status-chip" id="chatStatusChip" data-status="idle">Ready</span>
+                <button class="stop-pill" id="stopButton" type="button" hidden>
+                  <span class="stop-square" aria-hidden="true"></span>Stop
+                </button>
+              </div>
+            </div>
+            <div class="head-text">
+              <h1 class="head-title" id="chatTitle">Maki</h1>
+              <p class="head-sub" id="chatSubtitle">Ready</p>
+            </div>
+          </header>
+
+          <div class="scroll-area" id="messageScroll" tabindex="-1">
+            <div class="transcript" id="transcript" aria-live="polite"></div>
+          </div>
+
+          <footer class="composer-dock">
+            <div class="questions" id="questionHost" hidden></div>
+            <form class="composer" id="composerForm" autocomplete="off">
+              <div class="composer-row">
+                <label class="sr-only" for="composerInput">Message Maki</label>
+                <textarea class="composer-input" id="composerInput" name="prompt" rows="1" maxlength="4000" spellcheck="false" placeholder="Message Maki…"></textarea>
+                <button class="mic-button" id="voiceToggle" type="button" aria-label="Talk to Maki" title="Talk to Maki">
+                  <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="7.4" y="2.4" width="5.2" height="9.4" rx="2.6" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M4.6 9.6a5.4 5.4 0 0 0 10.8 0M10 15v2.6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+                </button>
+                <button class="send-button" id="sendButton" type="submit" aria-label="Send" title="Send">
+                  <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10h10.5M10.5 5.5 15 10l-4.5 4.5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                </button>
+                <button class="stop-button" id="composerStop" type="button" aria-label="Stop" title="Stop" hidden>
+                  <span class="stop-square" aria-hidden="true"></span>
+                </button>
+              </div>
+              <div class="composer-foot">
+                <span class="composer-hint" id="composerHint">Enter to send · Shift+Enter for a new line</span>
+                <span class="composer-status" id="composerStatus" data-state="idle">Ready</span>
+              </div>
+            </form>
+          </footer>
+        </main>
+
+        <!-- Control view -->
+        <section class="control" id="controlView" aria-label="Control" hidden>
+          <header class="control-head">
+            <div class="main-crumb">
+              <span class="crumb-icon" aria-hidden="true">
+                <svg viewBox="0 0 16 16"><rect x="2" y="2" width="5" height="5" rx="1.4"/><rect x="9" y="2" width="5" height="5" rx="1.4"/><rect x="2" y="9" width="5" height="5" rx="1.4"/><rect x="9" y="9" width="5" height="5" rx="1.4"/></svg>
+              </span>
+              <span class="crumb-label">Control</span>
+              <button class="ghost-button" id="controlBack" type="button">← Back to chat</button>
+            </div>
+            <h1 class="control-title" id="controlTitle">General</h1>
+          </header>
+          <nav class="tabs" id="controlTabs" role="tablist" aria-label="Control sections"></nav>
+          <div class="control-scroll" id="controlScroll" tabindex="-1">
+            <div class="control-body" id="controlHost"></div>
+          </div>
+        </section>
       </section>
     </div>
   </div>

@@ -544,7 +544,13 @@ async def resident_desktop_press(bundle: str, label: str) -> str:
     return await _run_desktop_action(bundle, label)
 
 
-async def _run_desktop_action(bundle: str, label: str, steps: list[dict] | None = None) -> str:
+async def _run_desktop_action(
+    bundle: str,
+    label: str,
+    steps: list[dict] | None = None,
+    *,
+    tool_name: str | None = None,
+) -> str:
     from machina.observability.instrumentation import log_event
     from machina.permissions.broker import get_execution_context
     from machina.permissions.policy import build_request
@@ -564,10 +570,10 @@ async def _run_desktop_action(bundle: str, label: str, steps: list[dict] | None 
         raise _tool_error("This press requires an approved local Maki worker")
     if steps is None:
         spec = desktop.action_spec({"bundle": bundle, "label": label})
-        tool = "resident_desktop_press"
+        tool = tool_name or "resident_desktop_press"
     else:
         spec = desktop.sequence_spec({"bundle": bundle, "steps": steps})
-        tool = "resident_desktop_run"
+        tool = tool_name or "resident_desktop_run"
     approved = build_request(
         **spec,
         tool=tool,

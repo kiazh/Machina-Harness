@@ -12,7 +12,7 @@ Where practical, claims name the file, test, or live registry that pins them.
 
 | Entity | Count | Source |
 | --- | ---: | --- |
-| Built-in tools | 89 | `machina.tools.base.registry.visible_tools` |
+| Built-in tools | 90 | `machina.tools.base.registry.visible_tools` |
 | Tool groups | 16 | `TOOL_GROUPS` |
 | Providers | 20 | `machina.core.provider.PROVIDERS` |
 | Surfaces | 9 | `SURFACE_ROWS` |
@@ -86,7 +86,7 @@ The gateway is the shared JSON-RPC feature registry for the TUI and HTTP /rpc. A
 
 ## Tools, effects, and permissions
 
-The live registry defines 89 built-in tools in 16 groups. A tool's name is not authority: declared effects and the canonical action are evaluated by the permission broker.
+The live registry defines 90 built-in tools in 16 groups. A tool's name is not authority: declared effects and the canonical action are evaluated by the permission broker.
 
 - Effects vocabulary includes fs.read, fs.write, exec, net, memory, rag.read, rag.write, context.read, skill.read, delegate, and desktop. Effects are declared facts; the broker decides allow, deny, or review for the exact action. Some read-only or control tools declare no effects and still follow policy.
 - Only the offered set is callable now. Dynamic projection and role all-tools can hide tools from a child; tool_search/tool_invoke are the prefix-stable discovery path, while tool_load is the legacy direct-schema path.
@@ -174,6 +174,7 @@ The live registry defines 89 built-in tools in 16 groups. A tool's name is not a
 | `resident_project_checkpoint` | `none` | Save a source-grounded handoff checkpoint. |
 | `resident_reply_worker` | `none` | Answer one of Maki's pending worker questions by its exact question ID. |
 | `resident_remember` | `none` | Store a stable fact or preference in Maki's core memory when the operator asks you to remember it. |
+| `resident_learn` | `net, memory` | Recall what Maki already learned, or learn it now from the public web. |
 | `resident_voice_update` | `none` | Record one bounded note about how Maki should sound. |
 | `resident_contact_email` | `none` | Read the contact email the operator explicitly saved. |
 | `resident_pending_approvals` | `none` | List approvals currently waiting for the user. |

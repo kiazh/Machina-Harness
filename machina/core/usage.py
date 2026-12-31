@@ -503,24 +503,24 @@ class UsageStore:
                         _RSI_DISCOVERY_TOKEN_LIMIT,
                         reserved,
                     )
+                lineage = await conn.fetchrow(
+                    """
+                    SELECT ancestor_session_ids AS session_ids,
+                           ancestor_agent_ids AS agent_ids,
+                           is_fork
+                    FROM sessions WHERE id = $1
+                    """,
+                    session_id,
+                )
+                if (lineage or {}).get("is_fork"):
+                    # A user fork is an independent branch, not a delegated
+                    # child: its spend must not consume the source budgets.
+                    ancestor_sessions = []
+                    ancestor_agents = []
+                else:
+                    ancestor_sessions = list((lineage or {}).get("session_ids", []))
+                    ancestor_agents = list((lineage or {}).get("agent_ids", []))
                 if budget_scopes:
-                    lineage = await conn.fetchrow(
-                        """
-                        SELECT ancestor_session_ids AS session_ids,
-                               ancestor_agent_ids AS agent_ids,
-                               is_fork
-                        FROM sessions WHERE id = $1
-                        """,
-                        session_id,
-                    )
-                    if (lineage or {}).get("is_fork"):
-                        # A user fork is an independent branch, not a delegated
-                        # child: its spend must not consume the source budgets.
-                        ancestor_sessions = []
-                        ancestor_agents = []
-                    else:
-                        ancestor_sessions = list((lineage or {}).get("session_ids", []))
-                        ancestor_agents = list((lineage or {}).get("agent_ids", []))
                     session_scopes = sorted({session_id, *ancestor_sessions}, key=str)
                     agent_scopes = sorted({agent_id, *ancestor_agents})
                     scopes = [("agent", aid) for aid in agent_scopes] + [
@@ -568,13 +568,10 @@ class UsageStore:
                             limits[f"usage_{scope}_token_limit"],
                             reserved,
                         )
-                else:
-                    # With no configured budget, ancestry and advisory scope
-                    # locks cannot affect admission. Keep the reservation row
-                    # (accounting still needs it) but skip the expensive budget
-                    # projection on every model call.
-                    ancestor_sessions = []
-                    ancestor_agents = []
+                # With no configured budget, advisory scope locks and budget
+                # projection are skipped, but the lineage arrays are still
+                # stored so later budgets and root-session summaries include
+                # this descendant's spend.
                 row = await conn.fetchrow(
                     "INSERT INTO llm_usage "
                     "(session_id, agent_id, provider, model, requested_model, purpose, status, "

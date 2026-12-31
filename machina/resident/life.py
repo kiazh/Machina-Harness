@@ -977,9 +977,27 @@ def _messages(
         messages[1]["content"] = json.dumps(projection, ensure_ascii=False)
         if _input_bound(messages) <= INPUT_BOUND:
             return messages
-    # Extreme evidence can consume the whole ceiling after escaping. Keep the
-    # most important evidence and a short self-context rather than failing a
-    # cycle forever.
+    # Extreme evidence can consume the whole ceiling after escaping. Drop
+    # optional evidence detail first: keeping the candidate list and suggested
+    # direction is the point of the personal prompt, so never discard them
+    # before the evidence itself has been reduced to its essential fields.
+    for row in evidence:
+        row["nextQuestion"] = ""
+        row["lastReflection"] = ""
+        row["lastArtifactName"] = None
+        row["title"] = truncate_utf8(row["title"], 12)[0]
+        row["interest"] = truncate_utf8(row["interest"], 12)[0]
+        row["lastArtifactExcerpt"] = truncate_utf8(row["lastArtifactExcerpt"], 16)[0]
+    messages[1]["content"] = json.dumps(projection, ensure_ascii=False)
+    if _input_bound(messages) <= INPUT_BOUND:
+        return messages
+    # Still over: keep every project identity and short label, but stop
+    # carrying excerpts so the candidate list survives.
+    for row in evidence:
+        row["lastArtifactExcerpt"] = ""
+    messages[1]["content"] = json.dumps(projection, ensure_ascii=False)
+    if _input_bound(messages) <= INPUT_BOUND:
+        return messages
     if projection.get("candidateActivities"):
         projection["candidateActivities"] = projection["candidateActivities"][:1]
         for candidate in projection["candidateActivities"]:
@@ -996,23 +1014,23 @@ def _messages(
     messages[1]["content"] = json.dumps(projection, ensure_ascii=False)
     if _input_bound(messages) <= INPUT_BOUND:
         return messages
-    for row in evidence:
-        row["nextQuestion"] = ""
-        row["lastReflection"] = ""
-        row["lastArtifactName"] = None
-        row["title"] = truncate_utf8(row["title"], 12)[0]
-        row["interest"] = truncate_utf8(row["interest"], 12)[0]
-        row["lastArtifactExcerpt"] = truncate_utf8(row["lastArtifactExcerpt"], 16)[0]
-    messages[1]["content"] = json.dumps(projection, ensure_ascii=False)
-    if _input_bound(messages) <= INPUT_BOUND:
-        return messages
     if projection.get("selfContext"):
         projection["selfContext"] = truncate_utf8(str(projection["selfContext"]), 120)[0]
     messages[1]["content"] = json.dumps(projection, ensure_ascii=False)
     if _input_bound(messages) <= INPUT_BOUND:
         return messages
-    projection.pop("candidateActivities", None)
     projection.pop("suggestedDirection", None)
+    messages[1]["content"] = json.dumps(projection, ensure_ascii=False)
+    if _input_bound(messages) <= INPUT_BOUND:
+        return messages
+    # Keep the candidate list even in the last squeeze: shorten self-context
+    # once more before dropping what the personal cycle is supposed to choose.
+    if projection.get("selfContext"):
+        projection["selfContext"] = truncate_utf8(str(projection["selfContext"]), 96)[0]
+    messages[1]["content"] = json.dumps(projection, ensure_ascii=False)
+    if _input_bound(messages) <= INPUT_BOUND:
+        return messages
+    projection.pop("candidateActivities", None)
     messages[1]["content"] = json.dumps(projection, ensure_ascii=False)
     if _input_bound(messages) <= INPUT_BOUND:
         return messages

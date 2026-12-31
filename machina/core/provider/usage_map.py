@@ -172,8 +172,8 @@ def parse_openai_usage(raw: dict[str, Any] | None, *, estimated: bool = False) -
             uncached = min(miss, prompt)
             cache_read = prompt - uncached
     elif cached is not None and prompt is not None:
-        uncached = max(prompt - cached, 0)
-        cache_read = cached
+        cache_read = min(cached, prompt)
+        uncached = prompt - cache_read
     elif cached is not None:
         # Reported cache without a prompt total: keep the reading, leave the
         # uncached side unknown (partial basis) instead of fabricating zero.
@@ -214,8 +214,8 @@ def parse_chatgpt_usage(raw: dict[str, Any] | None) -> dict[str, Any]:
     details = usage_in.get("input_tokens_details")
     cached = _nonneg_int(details.get("cached_tokens")) if isinstance(details, dict) else None
     if cached is not None and input_tokens is not None:
-        uncached = max(input_tokens - cached, 0)
-        cache_read = cached
+        cache_read = min(cached, input_tokens)
+        uncached = input_tokens - cache_read
     elif cached is not None:
         uncached = None  # reported cache, unknown input total -> partial basis
         cache_read = cached

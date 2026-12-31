@@ -100,25 +100,38 @@ fn deliver_sequence(app: &AppHandle, state: &Arc<AppState>, action: &Value, toke
         emit_snapshot(app, state);
 
         let action_name = step.get("action").and_then(|v| v.as_str()).unwrap_or("");
-        if action_name == "click" {
-            if let (Some(x), Some(y)) = (
-                step.get("x").and_then(|v| v.as_f64()),
-                step.get("y").and_then(|v| v.as_f64()),
-            ) {
-                let (lx, ly) = local_cursor(app, x, y);
-                send_overlay_command(app, state, json!({"type": "cursor:click", "x": lx, "y": ly}), true);
-            }
-        }
         let mut request = step.clone();
         if let Some(object) = request.as_object_mut() {
             if let Some(bundle) = &bundle {
                 object.insert("bundle".into(), bundle.clone());
             }
         }
-        let result = crate::native::run_input(state, request, 12000);
+        let timeout_ms = match action_name {
+            "type" => {
+                let chars = step.get("text").and_then(|v| v.as_str()).map(|t| t.chars().count()).unwrap_or(0);
+                ((chars as u64).saturating_mul(25).saturating_add(15_000)).clamp(20_000, 180_000)
+            }
+            "read" => 15_000,
+            _ => 15_000,
+        };
+        let result = crate::native::run_input(state, request, timeout_ms);
         let step_outcome = normalize_outcome(result.get("outcome").and_then(|v| v.as_str()), "unknown");
         if step_outcome == "ok" || step_outcome == "pressed" {
             steps_done += 1;
+            if action_name == "click" {
+                if let (Some(x), Some(y)) = (
+                    step.get("x").and_then(|v| v.as_f64()),
+                    step.get("y").and_then(|v| v.as_f64()),
+                ) {
+                    let (lx, ly) = local_cursor(app, x, y);
+                    send_overlay_command(
+                        app,
+                        state,
+                        json!({"type": "cursor:click", "x": lx, "y": ly}),
+                        false,
+                    );
+                }
+            }
             if action_name == "read" {
                 if let Some(text) = result.get("observation").and_then(|v| v.as_str()) {
                     observation = Some(text.to_string());
@@ -150,10 +163,14 @@ fn deliver(app: AppHandle, state: Arc<AppState>, action: Value) {
     let action_id = action.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string();
     let steps = action.get("steps").and_then(|v| v.as_array()).cloned();
     let total = steps.as_ref().map(|s| s.len() as u32).unwrap_or(0);
-    {
+    let restore_cursor = crate::native::cursor_position();
+    let cursor_token = {
         let mut core = state.core.lock().unwrap();
         core.desktop.delivering = true;
         core.desktop_cancelling = false;
+        core.cursor_token = core.cursor_token.wrapping_add(1).max(1);
+        core.cursor_active = true;
+        let token = core.cursor_token;
         core.desktop.step = 0;
         core.desktop.total = total;
         core.desktop.label = steps
@@ -163,7 +180,8 @@ fn deliver(app: AppHandle, state: Arc<AppState>, action: Value) {
             .or_else(|| action.get("label").and_then(|v| v.as_str()).map(|v| v.to_string()))
             .unwrap_or_else(|| "the desktop".into());
         core.mark_hot(now_ms(), 25_000);
-    }
+        token
+    };
     emit_snapshot(&app, &state);
 
     let claimed = state.gateway.call("resident.desktop.claim", json!({"id": action_id}));
@@ -184,15 +202,27 @@ fn deliver(app: AppHandle, state: Arc<AppState>, action: Value) {
         }
     }
 
-    {
+    let owns_cursor = {
         let mut core = state.core.lock().unwrap();
         core.desktop.delivering = false;
         core.desktop_cancelling = false;
         core.desktop.step = 0;
         core.desktop.total = 0;
         core.desktop.label.clear();
+        if core.cursor_token == cursor_token {
+            core.cursor_active = false;
+            true
+        } else {
+            false
+        }
+    };
+    if owns_cursor {
+        send_overlay_command(&app, &state, json!({"type": "cursor:hide"}), false);
+        if let Some((x, y)) = restore_cursor {
+            crate::native::warp_cursor(x, y);
+        }
     }
-    send_overlay_command(&app, &state, json!({"type": "cursor:hide"}), false);
+    crate::threads::nudge();
     emit_snapshot(&app, &state);
 }
 

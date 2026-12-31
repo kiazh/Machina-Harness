@@ -589,8 +589,10 @@ async def _visible_sessions(auth: AuthContext, limit: int) -> list[Any]:
     sessions = await session_manager.list_sessions(limit=limit)
     try:
         visible = await team_store.visible_session_ids(auth.principal, _auth_method(auth))
-    except Exception:
-        visible = None
+    except Exception as error:
+        # Fail closed: a broken ACL lookup must never expose every session.
+        logger.warning("mobile visible-session lookup failed (%s)", type(error).__name__)
+        return []
     if visible is None:
         return sessions
     return [session for session in sessions if session.id in visible]
@@ -965,6 +967,14 @@ async def mobile_resume_approval(
         raise HTTPException(403, "approval origin does not match")
     if record.get("status") != "approved" or record.get("consumed"):
         raise HTTPException(409, {"type": "approval.unavailable", "status": record.get("status")})
+    if record.get("expires_at") is not None and not store.approval_live(record):
+        raise HTTPException(
+            409,
+            {
+                "type": "approval.expired",
+                "message": "this approval expired; request a fresh review",
+            },
+        )
     if not record.get("proposal_complete") or not record["proposal"].get("tool"):
         raise HTTPException(409, "reviewable tool proposal required; request fresh approval")
     tool = registry._tools.get(record["proposal"]["tool"])
@@ -1251,6 +1261,9 @@ async def mobile_create_session(
         raise HTTPException(400, error.message) from None
     try:
         session = await _apply_session_mode(session, mode)
+        from machina.api.team_guard import claim_created_session
+
+        await claim_created_session(auth, session.id)
     except HTTPException:
         # Do not leave a half-created session in an unintended inherited mode.
         try:

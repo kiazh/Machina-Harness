@@ -22,6 +22,7 @@ function Write-VoiceState([string]$State, [string]$Message = "", [string]$Permis
 }
 
 try {
+  try { [System.IO.File]::WriteAllText("$Out.pid", "$PID", $utf8) } catch {}
   Write-VoiceState "starting"
   Add-Type -AssemblyName System.Speech
   $culture = [System.Globalization.CultureInfo]::CurrentUICulture

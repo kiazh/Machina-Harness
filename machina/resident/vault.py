@@ -459,7 +459,8 @@ class Vault:
         if envelope.get("itemId") != item_id:
             raise VaultCorrupt("Vault envelope is bound to a different item")
         key_id = envelope.get("keyId")
-        encoded_key = keyring["keys"].get(key_id) if isinstance(key_id, str) else None
+        keys = keyring.get("keys") if isinstance(keyring, dict) else None
+        encoded_key = keys.get(key_id) if isinstance(keys, dict) and isinstance(key_id, str) else None
         if not isinstance(encoded_key, str):
             raise VaultLocked("Vault key for this item is missing")
         try:
@@ -479,6 +480,20 @@ class Vault:
 
     def _probe(self) -> tuple[str, dict[str, Any] | None, dict[str, Any] | None]:
         """Return (state, keyring_data, index_data) without mutating the vault."""
+        try:
+            return self._probe_inner()
+        except VaultPermissionError:
+            return "permission_error", None, None
+        except PermissionError:
+            return "permission_error", None, None
+        except VaultUnavailable:
+            return "unavailable", None, None
+        except VaultCorrupt:
+            return "corrupt", None, None
+        except (VaultError, OSError, KeyError, TypeError, ValueError, AttributeError):
+            return "corrupt", None, None
+
+    def _probe_inner(self) -> tuple[str, dict[str, Any] | None, dict[str, Any] | None]:
         if platform_support.is_link_like(self.root):
             return "permission_error", None, None
         if not self.root.exists():
@@ -958,7 +973,15 @@ class Vault:
                 with contextlib.suppress(FileNotFoundError):
                     self.index_path.unlink()
                 if self.backend == "keyring":
-                    self._keyring_set("")
+                    # Keyring deletions can fail (missing entry/permission);
+                    # vault data is already gone, so never crash nuke here.
+                    try:
+                        import keyring
+
+                        keyring.delete_password(self._service, self._username)
+                    except Exception:
+                        with contextlib.suppress(Exception):
+                            self._keyring_set("")
                 else:
                     with contextlib.suppress(FileNotFoundError):
                         _check_file_mode(self.keys.path, 0o600)

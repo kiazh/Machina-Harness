@@ -67,6 +67,15 @@ def action_for_tool(name: str, args: dict, *, session_id: str = "") -> dict:
         # Removal closes reach and deletes durable configuration; same review
         # capability as adding, never implicit.
         return disconnect_spec(args)
+    if name == "resident_learn":
+        # Resident-only learning tool: public web reads go through the same
+        # validated search + SSRF-safe extractor as the built-in web tools; the
+        # only write is Maki's own bounded learned-notes table.
+        return {
+            "operation": "network.fetch",
+            "network": [str(args.get("question", ""))],
+            "content": json.dumps(args, sort_keys=True, ensure_ascii=False),
+        }
     if name in ("browser_verify", "web_verify"):
         # These launch a real Chromium process (and, for web_verify, a loopback
         # HTTP server over the workspace). They are host effects, never
@@ -195,6 +204,12 @@ def action_for_tool(name: str, args: dict, *, session_id: str = "") -> dict:
         }
     if name == "search_documents":
         return {"operation": "context.read", "targets": []}
+    if name == "design_extract":
+        return {
+            "operation": "network.fetch",
+            "network": [str(args.get("url", ""))],
+            "content": json.dumps(args, sort_keys=True, ensure_ascii=False),
+        }
     if name in (
         "web_search",
         "web_extract",

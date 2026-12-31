@@ -21,6 +21,7 @@ import os
 import shutil
 import stat
 import subprocess
+import tempfile
 import time
 import uuid
 from contextvars import ContextVar, Token
@@ -168,6 +169,50 @@ def _trusted_executable(name: str) -> str | None:
     return str(resolved) if resolved.is_absolute() else None
 
 
+def _git_driver_overrides(git: str, workspace: Path, env: dict[str, str]) -> list[str]:
+    """Config overrides that neutralise repository-supplied Git programs.
+
+    ``.git/config`` and ``.gitattributes`` can name shell commands for clean,
+    smudge, process, or textconv filters. Even read-only-looking commands such
+    as ``git status``/``git diff`` may run a clean filter on stat-dirty files,
+    so every configured driver is explicitly disabled before capture.
+    """
+    try:
+        listed = subprocess.run(
+            [git, "-C", str(workspace), "config", "--name-only", "--get-regexp", r"^(filter|diff)\."],
+            capture_output=True,
+            timeout=5,
+            check=False,
+            env=env,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    if listed.returncode not in (0, 1):
+        return []
+    overrides: list[str] = []
+    seen: set[str] = set()
+    for raw in listed.stdout.decode("utf-8", "replace").splitlines():
+        key = raw.strip()
+        lower = key.lower()
+        if not key or key in seen:
+            continue
+        seen.add(key)
+        if lower.startswith("filter.") and lower.rsplit(".", 1)[-1] in {
+            "clean",
+            "smudge",
+            "process",
+        }:
+            overrides.extend(["-c", f"{key}="])
+            name = key[len("filter.") :].rsplit(".", 1)[0]
+            required_key = f"filter.{name}.required"
+            if name and required_key not in seen:
+                seen.add(required_key)
+                overrides.extend(["-c", f"{required_key}=false"])
+        elif lower.startswith("diff.") and lower.endswith(".textconv"):
+            overrides.extend(["-c", f"{key}="])
+    return overrides
+
+
 def _git(
     workspace: Path, *args: str, timeout: float = 20.0
 ) -> subprocess.CompletedProcess[bytes] | None:
@@ -190,6 +235,9 @@ def _git(
     }
     environment["GIT_TERMINAL_PROMPT"] = "0"
     environment["GIT_OPTIONAL_LOCKS"] = "0"
+    environment["GIT_CONFIG_NOSYSTEM"] = "1"
+    environment["GIT_CONFIG_GLOBAL"] = os.devnull
+    env = environment
     try:
         return subprocess.run(
             [
@@ -204,12 +252,13 @@ def _git(
                 "diff.external=",
                 "-c",
                 "core.pager=cat",
+                *_git_driver_overrides(git, workspace, env),
                 *args,
             ],
             capture_output=True,
             timeout=timeout,
             check=False,
-            env=environment,
+            env=env,
         )
     except (OSError, subprocess.TimeoutExpired):
         return None
@@ -322,8 +371,9 @@ def _secure_dir(path: Path) -> None:
 
 
 def _write_private(path: Path, data: bytes, mode: int = 0o600) -> None:
-    """Write a snapshot file 0600 (pre-write bytes may contain secrets)."""
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode)
+    """Write a snapshot file 0600 without following symlinks."""
+    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
+    fd = os.open(path, flags, mode)
     try:
         os.write(fd, data)
         os.fsync(fd)
@@ -333,6 +383,31 @@ def _write_private(path: Path, data: bytes, mode: int = 0o600) -> None:
         os.chmod(path, mode)
     except OSError:
         pass
+
+
+def _atomic_write_private(target: Path, data: bytes, mode: int = 0o600) -> None:
+    """Create a fresh unpredictable temp next to *target*, then rename."""
+    fd, temporary_name = tempfile.mkstemp(
+        prefix=f".{target.name}.", suffix=".tmp", dir=str(target.parent)
+    )
+    temporary = Path(temporary_name)
+    try:
+        try:
+            os.write(fd, data)
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+        try:
+            os.chmod(temporary, mode)
+        except OSError:
+            pass
+        os.replace(temporary, target)
+    finally:
+        try:
+            if temporary.exists():
+                temporary.unlink()
+        except OSError:
+            pass
 
 
 def _restore_private(backup: Path, target: Path) -> None:
@@ -356,24 +431,16 @@ def _restore_private(backup: Path, target: Path) -> None:
         mode = stat.S_IMODE(info.st_mode) or 0o600
     finally:
         os.close(fd)
-    temporary = target.with_name(f".{target.name}.{os.getpid()}.restore")
-    try:
-        _write_private(temporary, data, mode)
-        os.replace(temporary, target)
-    finally:
-        if temporary.exists():
-            try:
-                temporary.unlink()
-            except OSError:
-                pass
+    _atomic_write_private(target, data, mode)
 
 
 def _write_manifest(snapshot: TurnSnapshot) -> None:
     _secure_dir(snapshot.root)
     payload = snapshot.to_dict()
-    temporary = _manifest_path(snapshot).with_suffix(".tmp")
-    _write_private(temporary, json.dumps(payload, indent=2, sort_keys=True).encode("utf-8"))
-    temporary.replace(_manifest_path(snapshot))
+    _atomic_write_private(
+        _manifest_path(snapshot),
+        json.dumps(payload, indent=2, sort_keys=True).encode("utf-8"),
+    )
     _invalidate_manifest_paths()
 
 
@@ -917,9 +984,9 @@ def snapshot_by_id(
 def mark_undone(payload: dict[str, Any], path: Path) -> None:
     payload["status"] = "undone"
     payload["undone_at"] = _now()
-    temporary = path.with_suffix(".tmp")
-    temporary.write_text(json.dumps(payload, indent=2, sort_keys=True), encoding="utf-8")
-    temporary.replace(path)
+    _atomic_write_private(
+        path, json.dumps(payload, indent=2, sort_keys=True).encode("utf-8")
+    )
 
 
 def _read_text(path: Path | None) -> str:

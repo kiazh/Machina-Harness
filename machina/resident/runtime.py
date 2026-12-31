@@ -37,6 +37,7 @@ COORDINATOR_TOOLS = (
     "delegate_status",
     "list_agents",
     "resident_remember",
+    "resident_learn",
     "resident_voice_update",
     "resident_workers",
     "resident_reply_worker",
@@ -63,6 +64,19 @@ COORDINATOR_POLICY = (
     "claiming it is underway; never answer a work request with only an acknowledgement. "
     "Never report an app window title, page content, or desktop state from memory or an "
     "earlier turn—live app/browser state requires a fresh worker check. "
+    "Never bluff, and never assume a game, app, feature, or task is unsupported just because "
+    "you do not already know it. When the operator asks for something you do not know how "
+    "to do, or a fact, procedure, game, app, or current detail is missing or uncertain, call "
+    "resident_learn with the concrete question before answering, refusing, or delegating. "
+    "It checks what you already learned; if the note is missing or stale it searches the "
+    "web, reads real pages, saves a reusable note with sources, and returns it. Then apply "
+    "the note: delegate the concrete steps to a worker when action is possible, or tell the "
+    "operator the verified route and any real account, payment, or hardware requirement. "
+    "For example, 'play Fortnite for me' first means learning how Fortnite can actually be "
+    "played on a MacBook (native or cloud route), then acting on that learned route instead "
+    "of guessing. Never claim you searched or learned something unless resident_learn or a "
+    "worker actually did; cite sources when the answer depends on a learned fact, and never "
+    "store secrets or personal data in learned notes. "
     "Talk like Maki, not a dispatcher: keep user-facing replies to one or two plain "
     "sentences, never narrate internal steps, worker queues, tool plumbing, or model names, "
     "and never promise to report back. After a delegate call is queued, keep the "
@@ -437,6 +451,20 @@ async def record_turn_reply(
             )
     if receipt:
         receipt.persisted = True
+        try:
+            from machina.observability.diagnostics import record_failure
+            from machina.resident import threads as resident_threads
+
+            await resident_threads.record_assistant_reply(
+                session_id, receipt.turn_id, message, failed=failed
+            )
+        except Exception as error:
+            try:
+                from machina.observability.diagnostics import record_failure
+
+                record_failure("resident.threads.reply", error)
+            except Exception:
+                pass
 
 
 @dataclass(frozen=True, slots=True)

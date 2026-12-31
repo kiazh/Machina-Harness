@@ -693,6 +693,8 @@ class PromptAssembler:
             if skip_conversation and chunk_type in (
                 "user_message",
                 "assistant_message",
+                "user",
+                "assistant",
             ):
                 continue
             hot = index <= hot_cutoff
@@ -796,26 +798,51 @@ class PromptAssembler:
             # bounded character preview is more useful than dropping the line
             # entirely; this is a preview, not exact evidence, so the ellipsis
             # discloses the cut.
-            return text[:limit] + "..."
+            if limit <= 3:
+                return text[:limit]
+            return text[: limit - 3] + "..."
+
+        cursor = 0
 
         def pointer_for(line: str) -> LinePointer | None:
+            nonlocal cursor
             if not artifact_id:
                 return None
-            needle = line.strip()
-            start = text.find(needle)
+            start = text.find(line, cursor)
             if start < 0:
                 return None
-            return LinePointer("artifact", artifact_id, start, start + len(needle))
+            cursor = start + len(line)
+            return LinePointer("artifact", artifact_id, start, cursor)
 
         packed = pack_lines(text.splitlines(), limit, pointer_for=pointer_for)
         if packed.omitted and artifact_id:
             # One exact span pointer covers the whole omitted remainder; the
             # reader can recover every omitted line from the retained artifact.
-            pointer = f"\n[machina pointer: artifact={artifact_id} chars=0-{len(text)}]"
-            if len(packed.text) + len(pointer) <= limit:
-                packed.text += pointer
-        elif packed.omitted:
-            packed.text += f"\n[{packed.omitted} lines omitted]"
+            # Trade trailing whole lines for the pointer so both stay inside
+            # the budget without emitting an unsupported omitted marker.
+            pointer = f"[machina pointer: artifact={artifact_id} chars=0-{len(text)}]"
+            if len(pointer) <= limit:
+                lines = packed.text.split("\n") if packed.text else []
+                while lines and len("\n".join(lines)) + 1 + len(pointer) > limit:
+                    lines.pop()
+                candidate = "\n".join([*lines, pointer]) if lines else pointer
+                if len(candidate) <= limit:
+                    return candidate
+        if packed.omitted:
+            # Keep the disclosure itself inside the budget by trading trailing
+            # whole lines for it; never emit an over-budget tail.
+            lines = packed.text.split("\n") if packed.text else []
+            dropped = 0
+            while True:
+                marker = f"[{packed.omitted + dropped} lines omitted]"
+                candidate = "\n".join([*lines, marker]) if lines else marker
+                if len(candidate) <= limit:
+                    return candidate
+                if lines:
+                    lines.pop()
+                    dropped += 1
+                    continue
+                return marker[: max(0, limit)]
         return packed.text
 
     @staticmethod

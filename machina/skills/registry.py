@@ -60,6 +60,17 @@ _PROJECT_ROOT = Path(__file__).resolve().parents[2]
 # guard stays as defense against those legacy leftovers (pinned by
 # test_repo_install.py::test_registry_ignores_legacy_incomplete_install_dir).
 _LEGACY_INSTALL_BUILD_RE = re.compile(r"[a-z0-9_-]+\.install-[0-9]+-[0-9a-f]{8}")
+_ALLOWED_SOURCE_TYPES = frozenset({"local", "url", "builtin", "hub", "learned", "builtin-ecc"})
+
+
+def _dump_skill_yaml(mapping: dict[str, Any]) -> str:
+    """Dump frontmatter without crashing on mixed key types."""
+    try:
+        return yaml.dump(mapping, default_flow_style=False, sort_keys=True)
+    except TypeError:
+        return yaml.dump(mapping, default_flow_style=False, sort_keys=False)
+
+
 #: Cap on sidecar files folded into the stat-only cache signature.
 _MAX_ENRICHMENT_SIGNATURE_FILES = 128
 
@@ -621,7 +632,11 @@ class SkillParser:
             version=metadata.get("version", "1.0.0"),
             enabled=metadata.get("enabled", True) is not False,
             source=metadata.get("source", ""),
-            source_type=metadata.get("source_type", "local"),
+            source_type=(
+                str(metadata.get("source_type", "local"))
+                if str(metadata.get("source_type", "local")) in _ALLOWED_SOURCE_TYPES
+                else "local"
+            ),
             created_at=created_at,
             skill_metadata=skill_metadata,
             metadata_error=metadata_error,
@@ -978,6 +993,9 @@ class SkillRegistry(SkillSource):
         signature = self._signature()
         if self._signature_cache is not None and signature == self._signature_cache and not refresh:
             return
+        # Invalidate before mutating: if parsing fails partway through, the
+        # next call must retry instead of treating the signature as loaded.
+        self._signature_cache = None
         metadata_module = _metadata_module()
         collector = metadata_module.DiagnosticCollector(metadata_module.MAX_DIAGNOSTICS)
         self._skills.clear()
@@ -1261,6 +1279,8 @@ class SkillRegistry(SkillSource):
                 raise ValueError(f"skill '{name}' is a bundled default")
         if source_type == "builtin-ecc":
             raise ValueError("builtin-ecc provenance is reserved for the verified bundle")
+        if source_type not in _ALLOWED_SOURCE_TYPES:
+            raise ValueError("unsupported skill source_type")
         # Validate content for prompt injection (content + description/triggers).
         content = SkillParser._validate_content(content)
         triggers = triggers or []
@@ -1293,7 +1313,7 @@ class SkillRegistry(SkillSource):
             "source": source,
             "source_type": source_type,
         }
-        yaml_text = yaml.dump(frontmatter, default_flow_style=False, sort_keys=True)
+        yaml_text = _dump_skill_yaml(frontmatter)
         skill_content = f"---\n{yaml_text}---\n{content}\n"
 
         # Exclusive creation is the final read-before-write guard when two
@@ -1361,7 +1381,7 @@ class SkillRegistry(SkillSource):
             # Callers that are changing content pass the already-rebound
             # metadata, so the file never carries a stale snapshot.
             frontmatter.update(selected.to_dict())
-        yaml_text = yaml.dump(frontmatter, default_flow_style=False, sort_keys=True)
+        yaml_text = _dump_skill_yaml(frontmatter)
         skill_content = f"---\n{yaml_text}---\n{content}\n"
 
         path = Path(skill.file_path)
@@ -1474,7 +1494,7 @@ class SkillRegistry(SkillSource):
         frontmatter.update(metadata.to_dict())
         frontmatter["metadata_source"] = metadata_source
         frontmatter["metadata_generated_at"] = datetime.now(UTC).isoformat()
-        yaml_text = yaml.dump(frontmatter, default_flow_style=False, sort_keys=True)
+        yaml_text = _dump_skill_yaml(frontmatter)
         merged = f"---\n{yaml_text}---\n{body}"
 
         path.parent.mkdir(parents=True, exist_ok=True)

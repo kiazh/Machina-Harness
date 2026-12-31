@@ -8,16 +8,23 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 
-from machina.api.auth import require_api_key
+from machina.api.auth import AuthContext, require_operator
 from machina.api.routes.models import CreateMemoryRequest, CreatePersonaMemoryRequest
+from machina.api.team_guard import (
+    require_optional_session_access,
+    require_session_access,
+    visible_session_ids,
+)
 from machina.core.session import session_manager
 from machina.memory.approval import PendingMemory
 
 router = APIRouter()
 
 
-@router.post("/api/v1/memory", dependencies=[Depends(require_api_key)])
-async def create_memory(req: CreateMemoryRequest) -> dict[str, Any]:
+@router.post("/api/v1/memory")
+async def create_memory(
+    req: CreateMemoryRequest, auth: AuthContext = Depends(require_operator)
+) -> dict[str, Any]:
     """Create a new memory entry in the store.
 
     H07: when the approval gate queues the write, the response carries the
@@ -29,6 +36,7 @@ async def create_memory(req: CreateMemoryRequest) -> dict[str, Any]:
     if req.category not in {"preference", "decision", "fact", "event", "transient"}:
         raise HTTPException(400, "invalid memory category")
     agent_id = req.agent
+    await require_optional_session_access(auth, req.sessionId, "write")
     if req.sessionId is not None:
         session = await session_manager.get(req.sessionId)
         if session is None:
@@ -60,8 +68,10 @@ async def create_memory(req: CreateMemoryRequest) -> dict[str, Any]:
     }
 
 
-@router.post("/api/v1/persona-memory", dependencies=[Depends(require_api_key)])
-async def create_persona_memory(req: CreatePersonaMemoryRequest) -> dict[str, Any]:
+@router.post("/api/v1/persona-memory")
+async def create_persona_memory(
+    req: CreatePersonaMemoryRequest, auth: AuthContext = Depends(require_operator)
+) -> dict[str, Any]:
     """Create a persona-specific interpretation of an existing fact."""
     from machina.memory.persona import persona_memory_store
     from machina.memory.store import memory_store
@@ -69,6 +79,7 @@ async def create_persona_memory(req: CreatePersonaMemoryRequest) -> dict[str, An
     fact = await memory_store.get(req.factId)
     if fact is None or fact.quarantined:
         raise HTTPException(404, "fact not found")
+    await require_optional_session_access(auth, fact.session_id, "write")
     entry = await persona_memory_store.add_persona(
         fact_id=req.factId,
         persona_id=req.personaId,
@@ -80,13 +91,14 @@ async def create_persona_memory(req: CreatePersonaMemoryRequest) -> dict[str, An
     return {"personaMemory": {"id": str(entry.id), "factId": str(entry.fact_id)}}
 
 
-@router.get("/api/v1/memory/search", dependencies=[Depends(require_api_key)])
+@router.get("/api/v1/memory/search")
 async def search_memory(
     query: str = Query(..., min_length=1, max_length=2000),
     limit: int = Query(5, ge=1, le=50),
     agent: str | None = None,
     category: str | None = None,
     emotion: str | None = None,
+    auth: AuthContext = Depends(require_operator),
 ) -> dict[str, Any]:
     """Search memories by hybrid semantic + keyword similarity.
 
@@ -113,6 +125,14 @@ async def search_memory(
     except MemoryRetrievalError as exc:
         # H06: a total retrieval outage is an error, not "no memories".
         raise HTTPException(503, f"memory retrieval unavailable: {exc}") from None
+    visible = await visible_session_ids(auth)
+    if visible is not None:
+        allowed = {str(item) for item in visible}
+        results = [
+            item
+            for item in results
+            if item.memory.session_id is not None and str(item.memory.session_id) in allowed
+        ]
     return {
         "memories": [
             {
@@ -129,12 +149,17 @@ async def search_memory(
 
 
 # legacy alias — preserved per the removal plan in routes/__init__.py; do not remove.
-@router.get("/sessions/{session_id}/memory", dependencies=[Depends(require_api_key)])
-async def get_memory(session_id: str, limit: int = Query(20, ge=1, le=100)) -> dict[str, Any]:
+@router.get("/sessions/{session_id}/memory")
+async def get_memory(
+    session_id: str,
+    limit: int = Query(20, ge=1, le=100),
+    auth: AuthContext = Depends(require_operator),
+) -> dict[str, Any]:
     try:
         sid = uuid.UUID(session_id)
     except ValueError:
         raise HTTPException(400, "invalid session ID") from None
+    await require_session_access(auth, sid, "read")
     session = await session_manager.get(sid)
     if session is None:
         raise HTTPException(404, "session not found")

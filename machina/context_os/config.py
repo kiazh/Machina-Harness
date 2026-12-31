@@ -151,14 +151,19 @@ def resolve_config(
 def write_private_file(path: str | Path, content: str, *, mode: int = 0o600) -> Path:
     """Atomically write a file with restrictive permissions."""
     target = Path(path).expanduser()
-    target.parent.mkdir(parents=True, exist_ok=True)
+    parent = target.parent
+    created_parent = not parent.exists()
+    parent.mkdir(parents=True, exist_ok=True)
+    if created_parent:
+        # Only restrict a directory this call created: never chmod an existing
+        # arbitrary parent (e.g. /tmp, home, or a system config directory).
+        try:
+            os.chmod(parent, 0o700)
+        except OSError:
+            pass
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{target.name}.", dir=str(parent))
     try:
-        os.chmod(target.parent, 0o700)
-    except OSError:
-        pass
-    fd, tmp_name = tempfile.mkstemp(prefix=f".{target.name}.", dir=str(target.parent))
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
             handle.write(content)
             handle.flush()
             os.fsync(handle.fileno())

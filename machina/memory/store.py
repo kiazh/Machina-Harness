@@ -733,7 +733,9 @@ class MemoryStore:
                 FROM memories
                 WHERE quarantined = FALSE{scope}
             )
-            DELETE FROM memories WHERE id IN (SELECT id FROM ranked WHERE rn > 1)
+            DELETE FROM memories
+            WHERE id IN (SELECT id FROM ranked WHERE rn > 1)
+              AND explicitly_important = FALSE
         """  # nosec B608 - fixed SQL with a fixed agent filter
         result["duplicates"] = parse_command_count(await db.execute(duplicate_sql, *params))
         stale_sql = f"""

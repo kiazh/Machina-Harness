@@ -301,6 +301,12 @@ fn fresh_grid(state: &Arc<AppState>, max_age_ms: u64, wait_ms: u64) -> Option<Sc
             return Some(grid.clone());
         }
     }
+    if !crate::native::screen_recording_allowed() {
+        // No capture can arrive without permission; use the cached grid (or
+        // the neutral fallback) immediately instead of holding the reply for
+        // the full wait window.
+        return existing;
+    }
     let mark = existing.as_ref().map(|grid| grid.at).unwrap_or(0);
     prefetch(state);
     let deadline = std::time::Instant::now() + std::time::Duration::from_millis(wait_ms);

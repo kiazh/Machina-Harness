@@ -284,6 +284,7 @@ TOOL_GROUPS: dict[str, tuple[str, ...]] = {
         "resident_project_checkpoint",
         "resident_reply_worker",
         "resident_remember",
+        "resident_learn",
         "resident_voice_update",
         "resident_contact_email",
         "resident_pending_approvals",
@@ -357,9 +358,10 @@ TOOL_GROUP_GUIDANCE: dict[str, str] = {
         "separate authority. harness_catalog and harness_status are read-only."
     ),
     "resident": (
-        "Resident-only tools for Maki: core memory, worker status, project handoff "
-        "inspection/direction, pending approvals, proxy resolution, and durable batches. "
-        "They fail closed outside the resident session and grant no permissions."
+        "Resident-only tools for Maki: core memory, web learning (resident_learn recalls "
+        "or learns an unknown topic from public web sources and saves it), worker status, "
+        "project handoff inspection/direction, pending approvals, proxy resolution, and "
+        "durable batches. They fail closed outside the resident session and grant no permissions."
     ),
     "routing": (
         "route_explain and model_inventory are read-only and make no provider call. "
@@ -758,7 +760,7 @@ SECTIONS: tuple[SelfModelSection, ...] = (
         id="tools",
         title="Tools, effects, and permissions",
         summary=(
-            "The live registry defines 89 built-in tools in 16 groups. A tool's name is not "
+            "The live registry defines 90 built-in tools in 16 groups. A tool's name is not "
             "authority: declared effects and the canonical action are evaluated by the "
             "permission broker."
         ),

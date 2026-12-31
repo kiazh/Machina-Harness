@@ -35,7 +35,35 @@ fn window_info(app: &AppHandle, label: &str) -> Value {
     info
 }
 
-fn handle(mut stream: TcpStream, app: &AppHandle, state: &Arc<AppState>) {
+fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (x, y) in a.iter().zip(b.iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
+}
+
+fn request_token(head: &str) -> Option<String> {
+    for line in head.lines() {
+        let Some((name, value)) = line.split_once(':') else { continue };
+        let name = name.trim().to_ascii_lowercase();
+        let value = value.trim();
+        if name == "x-maki-dev-token" {
+            return Some(value.to_string());
+        }
+        if name == "authorization" {
+            if let Some(rest) = value.strip_prefix("Bearer ").or_else(|| value.strip_prefix("bearer ")) {
+                return Some(rest.trim().to_string());
+            }
+        }
+    }
+    None
+}
+
+fn handle(mut stream: TcpStream, app: &AppHandle, state: &Arc<AppState>, token: &str) {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
     let mut raw = Vec::new();
     let mut buf = [0u8; 4096];
@@ -66,6 +94,22 @@ fn handle(mut stream: TcpStream, app: &AppHandle, state: &Arc<AppState>) {
         if raw.len() > 2_000_000 {
             break;
         }
+    }
+    let head_text = match header_end {
+        Some(start) => String::from_utf8_lossy(&raw[..start.saturating_sub(4)]).to_string(),
+        None => String::new(),
+    };
+    let supplied = request_token(&head_text).unwrap_or_default();
+    if !constant_time_eq(supplied.as_bytes(), token.as_bytes()) {
+        let body = "{\"ok\":false,\"error\":\"unauthorized\"}";
+        let reply = format!(
+            "HTTP/1.1 401 Unauthorized\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+            body.len(),
+            body
+        );
+        let _ = stream.write_all(reply.as_bytes());
+        let _ = stream.flush();
+        return;
     }
     let body_bytes = match header_end {
         Some(start) if raw.len() >= start => &raw[start..raw.len().min(start + content_length)],
@@ -169,15 +213,60 @@ fn handle(mut stream: TcpStream, app: &AppHandle, state: &Arc<AppState>) {
     let _ = stream.flush();
 }
 
+fn generate_token() -> String {
+    let mut bytes = [0u8; 24];
+    let mut filled = false;
+    if let Ok(mut file) = std::fs::File::open("/dev/urandom") {
+        if file.read_exact(&mut bytes).is_ok() {
+            filled = true;
+        }
+    }
+    if !filled {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos() as u64)
+            .unwrap_or(0);
+        let mut state = nanos ^ ((std::process::id() as u64) << 32);
+        for byte in bytes.iter_mut() {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            *byte = (state & 0xff) as u8;
+        }
+    }
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
 pub fn spawn(app: AppHandle, state: Arc<AppState>) {
     let Ok(port_text) = std::env::var("MAKI_DEV_PORT") else { return };
     let Ok(port) = port_text.parse::<u16>() else { return };
+    if port == 0 {
+        return;
+    }
+    let token = std::env::var("MAKI_DEV_TOKEN")
+        .ok()
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(generate_token);
+    let token_path = state.home.join("maki-dev.token");
+    if std::fs::create_dir_all(&state.home).is_ok() {
+        let _ = std::fs::write(&token_path, format!("{token}\n"));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(
+                &token_path,
+                std::fs::Permissions::from_mode(0o600),
+            );
+        }
+    }
     thread::spawn(move || {
         let Ok(listener) = TcpListener::bind(("127.0.0.1", port)) else { return };
         for stream in listener.incoming().flatten() {
             let app = app.clone();
             let state = state.clone();
-            thread::spawn(move || handle(stream, &app, &state));
+            let token = token.clone();
+            thread::spawn(move || handle(stream, &app, &state, &token));
         }
     });
 }

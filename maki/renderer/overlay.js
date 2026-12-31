@@ -9,19 +9,19 @@
   };
 
   const C = {
-    ink: '#070c16',
-    inkSoft: '#121b2e',
-    paper: '#eef4ff',
-    paperDim: '#bccbe8',
-    clay: '#8092b6',
-    vermilion: '#c8ff3a',
-    vermilionDeep: '#97d11c',
-    alert: '#ff6b9d',
-    moss: '#8fb8c9',
-    woodLight: '#d7e3f8',
-    woodDark: '#1a2742',
-    frame: '#070c16',
-    boardInk: '#050912',
+    ink: '#09090c',
+    inkSoft: '#141418',
+    paper: '#f4f2ee',
+    paperDim: '#cbc8c3',
+    clay: '#8e8b86',
+    vermilion: '#f4f2ee',
+    vermilionDeep: '#cbc8c3',
+    alert: '#ff8b7e',
+    moss: '#7fd6a3',
+    woodLight: '#dedcd8',
+    woodDark: '#25252a',
+    frame: '#0c0c10',
+    boardInk: '#0c0c10',
   };
 
   const SANS = '-apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif';
@@ -45,15 +45,22 @@
     idleNotified: true,
   };
 
-  const orb = {
+  const cursor = {
     x: 0,
     y: 0,
+    home: { x: 0, y: 0 },
+    targetX: 0,
+    targetY: 0,
+    prevAt: 0,
+    velX: 0,
+    velY: 0,
     alpha: 0,
     alphaTarget: 0,
     visible: false,
-    move: null,
-    squash: 0,
-    home: { x: 0, y: 0 },
+    initialized: false,
+    press: 0,
+    trail: [],
+    lastTick: 0,
   };
 
   let canvas;
@@ -113,10 +120,12 @@
     canvas.style.width = `${W}px`;
     canvas.style.height = `${H}px`;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    orb.home = { x: W / 2, y: state.platform === 'darwin' ? 24 : 26 };
-    if (!orb.visible) {
-      orb.x = orb.home.x;
-      orb.y = orb.home.y;
+    cursor.home = { x: W / 2, y: state.platform === 'darwin' ? 24 : 26 };
+    if (!cursor.initialized) {
+      cursor.x = cursor.home.x;
+      cursor.y = cursor.home.y;
+      cursor.targetX = cursor.x;
+      cursor.targetY = cursor.y;
     }
     draw(performance.now());
   }
@@ -124,6 +133,7 @@
   function isAnimating(now) {
     if (state.sketchActive) return true;
     if (state.ripples.length || state.particles.length) return true;
+    if (cursor.visible || cursor.alpha > 0.01) return true;
     return false;
   }
 
@@ -135,7 +145,7 @@
     draw(now);
     if (isAnimating(now)) {
       schedule();
-    } else if (!state.artworks.length && !state.idleNotified) {
+    } else if (!state.artworks.length && !cursor.visible && cursor.alpha <= 0.01 && !state.idleNotified) {
       // Nothing to show: let the main process hide the overlay window until
       // the next visible command.
       state.idleNotified = true;
@@ -143,128 +153,174 @@
     }
   }
 
-  // ─── Orb ───────────────────────────────────────────────────────────────
+  // ─── Maki's cursor ─────────────────────────────────────────────────────
+  //
+  // Maki's own pointer: it tracks the real pointer while Maki drives the
+  // machine and covers the system arrow with a warm porcelain cursor that
+  // glides, leans into fast motion and presses with a soft ripple.
 
-  function showOrb(x, y, alpha = 1) {
-    if (!orb.visible) {
-      const start = orb.alpha > 0.05 ? { x: orb.x, y: orb.y } : orb.home;
-      orb.x = start.x;
-      orb.y = start.y;
-    }
-    orb.visible = true;
-    orb.alphaTarget = alpha;
-    orb.alpha = Math.max(orb.alpha, 0.02);
-    if (typeof x === 'number' && typeof y === 'number') {
-      orb.x = x;
-      orb.y = y;
-    }
-    schedule();
-  }
-
-  function beginMove(cmd) {
-    const targetX = Number(cmd.x) || 0;
-    const targetY = Number(cmd.y) || 0;
-    const startX = orb.visible && orb.alpha > 0.05 ? orb.x : orb.home.x;
-    const startY = orb.visible && orb.alpha > 0.05 ? orb.y : orb.home.y;
-    const distance = Math.hypot(targetX - startX, targetY - startY);
-    const defaultDuration = clamp(distance * 0.7, 200, 680);
-    const duration = state.reducedMotion ? 0 : Number.isFinite(cmd.duration) ? Math.max(0, cmd.duration) : defaultDuration;
-    let arc = Number(cmd.arc);
-    if (!Number.isFinite(arc)) {
-      const sign = Math.sin((startX + targetX) * 0.013 + (startY + targetY) * 0.007) >= 0 ? 1 : -1;
-      arc = distance > 130 ? Math.min(46, distance * 0.075) * sign : 0;
-    }
-    showOrb(startX, startY, 1);
-    orb.x = startX;
-    orb.y = startY;
-    orb.move = {
-      sx: startX,
-      sy: startY,
-      tx: targetX,
-      ty: targetY,
-      start: performance.now(),
-      duration,
-      arc,
-      ackId: cmd.ackId,
-    };
-    if (duration === 0) {
-      finishMove();
-    }
-    schedule();
-  }
-
-  function finishMove() {
-    const move = orb.move;
-    if (!move) return;
-    orb.move = null;
-    orb.x = move.tx;
-    orb.y = move.ty;
-    orb.squash = 0.32;
-    ack(move.ackId);
-    schedule();
-  }
-
-  function hideOrb(immediate = false) {
-    orb.visible = false;
-    orb.move = null;
-    orb.alphaTarget = 0;
-    if (immediate || state.reducedMotion) orb.alpha = 0;
-    schedule();
-  }
-
-  function handleMove(move, now) {
-    const elapsed = now - move.start;
-    const t = move.duration <= 0 ? 1 : clamp(elapsed / move.duration, 0, 1);
-    const eased = easeInOutCubic(t);
-    const dx = move.tx - move.sx;
-    const dy = move.ty - move.sy;
-    const length = Math.hypot(dx, dy) || 1;
-    const normalX = -dy / length;
-    const normalY = dx / length;
-    const arcOffset = move.arc * Math.sin(Math.PI * eased);
-    const nx = move.sx + dx * eased + normalX * arcOffset;
-    const ny = move.sy + dy * eased + normalY * arcOffset;
-    orb.x = nx;
-    orb.y = ny;
-    if (t >= 1) finishMove();
-  }
-
-  function drawCursor(ctx) {
-    if (orb.alpha <= 0.01) return;
-    orb.squash *= 0.8;
-    // A plain arrow pointer, the kind everyone already knows how to read.
-    // The hot spot stays at the tip so the arrow lands exactly on strokes and
-    // click targets instead of covering them with a mascot.
-    const scale = 1.25 * (1 - Math.min(0.1, orb.squash * 0.12));
-    const points = [
-      [0, 0], [0, 19.2], [4.9, 14.7], [8.4, 22.4],
-      [12.0, 20.9], [8.6, 13.3], [15.0, 13.3],
-    ];
-    const trace = () => {
-      ctx.beginPath();
-      ctx.moveTo(points[0][0] * scale, points[0][1] * scale);
-      for (let i = 1; i < points.length; i += 1) {
-        ctx.lineTo(points[i][0] * scale, points[i][1] * scale);
+  function cursorTrack(x, y) {
+    const now = performance.now();
+    if (!cursor.initialized || cursor.alpha < 0.05) {
+      cursor.x = x;
+      cursor.y = y;
+      cursor.velX = 0;
+      cursor.velY = 0;
+      cursor.prevAt = now;
+      cursor.trail.length = 0;
+      cursor.initialized = true;
+    } else {
+      const dt = Math.max(0.004, (now - (cursor.prevAt || now)) / 1000);
+      if (now - cursor.prevAt < 90) {
+        const vx = (x - cursor.targetX) / dt;
+        const vy = (y - cursor.targetY) / dt;
+        if (Math.hypot(vx, vy) < 9000) {
+          cursor.velX = cursor.velX * 0.45 + vx * 0.55;
+          cursor.velY = cursor.velY * 0.45 + vy * 0.55;
+        }
       }
-      ctx.closePath();
-    };
-    ctx.save();
-    ctx.globalAlpha = orb.alpha;
-    ctx.translate(orb.x, orb.y);
-    ctx.save();
-    ctx.translate(1.6, 2.4);
-    trace();
-    ctx.fillStyle = 'rgba(0, 0, 0, 0.32)';
-    ctx.fill();
-    ctx.restore();
-    trace();
-    ctx.fillStyle = '#f8f6f0';
-    ctx.fill();
-    ctx.lineJoin = 'round';
-    ctx.lineWidth = 1.8;
-    ctx.strokeStyle = '#090b0f';
-    ctx.stroke();
-    ctx.restore();
+      cursor.prevAt = now;
+    }
+    cursor.targetX = x;
+    cursor.targetY = y;
+    cursor.visible = true;
+    cursor.alphaTarget = 1;
+    cursor.alpha = Math.max(cursor.alpha, 0.04);
+    cursor.lastTick = now;
+    schedule();
+  }
+
+  function cursorPress(strength = 1) {
+    cursor.press = Math.min(1.25, cursor.press + strength);
+    schedule();
+  }
+
+  function cursorHide(immediate = false) {
+    cursor.visible = false;
+    cursor.alphaTarget = 0;
+    if (immediate || state.reducedMotion) {
+      cursor.alpha = 0;
+      cursor.initialized = false;
+      cursor.trail.length = 0;
+    }
+    schedule();
+  }
+
+  function updateCursor(now, dt) {
+    if (cursor.alpha > 0 || cursor.alphaTarget > 0) {
+      cursor.alpha += (cursor.alphaTarget - cursor.alpha) * (1 - Math.exp(-dt / 0.05));
+      if (!cursor.visible && cursor.alpha < 0.012) {
+        cursor.alpha = 0;
+        cursor.initialized = false;
+        cursor.trail.length = 0;
+      }
+    }
+    if (cursor.alpha <= 0.005) return;
+    const active = now - cursor.lastTick < 90;
+    // Lead slightly while flying so the system arrow underneath never peeks
+    // out, then settle back onto the exact target when the move finishes.
+    const lead = active ? 0.011 : 0;
+    const px = cursor.targetX + (cursor.velX || 0) * lead;
+    const py = cursor.targetY + (cursor.velY || 0) * lead;
+    const k = state.reducedMotion ? 1 : 1 - Math.exp(-dt / (active ? 0.013 : 0.028));
+    cursor.x += (px - cursor.x) * k;
+    cursor.y += (py - cursor.y) * k;
+    if (!active) {
+      cursor.velX *= Math.exp(-dt / 0.035);
+      cursor.velY *= Math.exp(-dt / 0.035);
+    }
+    cursor.press *= Math.exp(-dt / 0.065);
+    if (cursor.press < 0.002) cursor.press = 0;
+    cursor.trail.push({ x: cursor.x, y: cursor.y, t: now });
+    const cutoff = now - 150;
+    while (cursor.trail.length && cursor.trail[0].t < cutoff) cursor.trail.shift();
+    if (cursor.trail.length > 18) cursor.trail.splice(0, cursor.trail.length - 18);
+  }
+
+  function tracePointer(context, scale) {
+    // A familiar pointer silhouette with softened shoulders; the tip stays at
+    // (0, 0) so the hotspot matches every click coordinate.
+    const p = [
+      [0, 0], [0, 20.2], [5.3, 15.2], [9.0, 23.8],
+      [13.1, 22.0], [9.5, 13.7], [16.3, 13.7],
+    ].map(([x, y]) => [x * scale, y * scale]);
+    context.beginPath();
+    context.moveTo(p[0][0], p[0][1]);
+    context.lineTo(p[1][0], p[1][1]);
+    for (let i = 2; i < p.length - 1; i += 1) {
+      const [x1, y1] = p[i];
+      const [x2, y2] = p[i + 1];
+      context.quadraticCurveTo(x1, y1, (x1 + x2) / 2, (y1 + y2) / 2);
+    }
+    const last = p[p.length - 1];
+    context.lineTo(last[0], last[1]);
+    context.closePath();
+  }
+
+  function drawCursor(context) {
+    if (cursor.alpha <= 0.01) return;
+    const speed = Math.hypot(cursor.velX || 0, cursor.velY || 0);
+    const moving = !state.reducedMotion && speed > 140;
+    if (moving && cursor.trail.length > 3) {
+      const echoes = Math.min(4, Math.ceil(cursor.trail.length / 4));
+      for (let e = echoes; e >= 1; e -= 1) {
+        const index = Math.max(0, cursor.trail.length - 1 - e * 3);
+        const ghost = cursor.trail[index];
+        if (!ghost) continue;
+        context.save();
+        context.globalAlpha = cursor.alpha * 0.06 * (1 - e / (echoes + 1));
+        context.translate(ghost.x, ghost.y);
+        tracePointer(context, 1.1);
+        context.fillStyle = C.paper;
+        context.fill();
+        context.restore();
+      }
+    }
+    const pressScale = 1 - 0.16 * cursor.press + 0.035 * cursor.press * (1 - cursor.press);
+    const stretch = moving ? Math.min(0.14, speed * 0.00009) : 0;
+    context.save();
+    context.globalAlpha = cursor.alpha;
+    context.translate(cursor.x, cursor.y);
+    if (moving) {
+      const ux = (cursor.velX || 0) / (speed || 1);
+      const uy = (cursor.velY || 0) / (speed || 1);
+      context.transform(
+        1 + stretch * ux * ux,
+        stretch * ux * uy,
+        stretch * ux * uy,
+        1 + stretch * uy * uy,
+        0,
+        0,
+      );
+    }
+    context.save();
+    context.shadowColor = 'rgba(0, 0, 0, 0.55)';
+    context.shadowBlur = 7;
+    context.shadowOffsetX = 1.1;
+    context.shadowOffsetY = 1.9;
+    context.scale(pressScale, pressScale);
+    tracePointer(context, 1.1);
+    context.fillStyle = C.paper;
+    context.fill();
+    context.restore();
+    context.scale(pressScale, pressScale);
+    tracePointer(context, 1.1);
+    const fill = context.createLinearGradient(0, 0, 12, 18);
+    fill.addColorStop(0, '#ffffff');
+    fill.addColorStop(1, '#d8d5d0');
+    context.fillStyle = fill;
+    context.fill();
+    context.lineJoin = 'round';
+    context.lineWidth = 1.7;
+    context.strokeStyle = '#09090c';
+    context.stroke();
+    context.strokeStyle = 'rgba(255, 255, 255, 0.95)';
+    context.lineWidth = 0.95;
+    context.beginPath();
+    context.moveTo(2.1, 12.4);
+    context.lineTo(2.1, 16.8);
+    context.stroke();
+    context.restore();
   }
 
   // ─── Ink artwork builders ─────────────────────────────────────────────
@@ -382,7 +438,7 @@
       context.closePath();
     };
     context.save();
-    context.fillStyle = 'rgba(5, 7, 10, 0.55)';
+    context.fillStyle = 'rgba(0, 0, 0, 0.55)';
     context.translate(1.4, 2.2);
     trace();
     context.fill();
@@ -652,7 +708,7 @@
         context.restore();
         context.save();
         context.lineWidth = 1;
-        context.strokeStyle = 'rgba(205, 225, 255, 0.2)';
+        context.strokeStyle = 'rgba(244, 242, 238, 0.22)';
         roundRect(context, centerX - size / 2 + 0.5, centerY - size / 2 + 0.5, size - 1, size - 1, size * 0.032);
         context.stroke();
         context.restore();
@@ -708,7 +764,7 @@
         // Frame.
         context.save();
         context.lineWidth = 1.6;
-        context.strokeStyle = 'rgba(5, 9, 18, 0.75)';
+        context.strokeStyle = 'rgba(8, 8, 12, 0.75)';
         context.strokeRect(left, top, board, board);
         context.restore();
 
@@ -723,7 +779,7 @@
           for (let dr = 0; dr < 8; dr += 1) {
             for (let dc = 0; dc < 8; dc += 1) {
               const light = (dr + dc) % 2 === 0;
-              const inkColor = light ? 'rgba(7, 12, 22, 0.72)' : 'rgba(238, 244, 255, 0.8)';
+              const inkColor = light ? 'rgba(10, 10, 14, 0.74)' : 'rgba(244, 242, 238, 0.84)';
               context.fillStyle = inkColor;
               const cellLeft = left + dc * cell;
               const cellTop = top + dr * cell;
@@ -760,10 +816,10 @@
             context.scale(0.82 + pop * 0.18, 0.82 + pop * 0.18);
             context.globalAlpha = appear * pop;
             context.lineJoin = 'round';
-            context.strokeStyle = piece.color === 'white' ? C.boardInk : 'rgba(238, 244, 255, 0.6)';
+            context.strokeStyle = piece.color === 'white' ? C.boardInk : 'rgba(244, 242, 238, 0.62)';
             context.lineWidth = piece.color === 'white' ? 2.4 : 1.9;
             context.strokeText(piece.glyph, 0, 0);
-            context.fillStyle = piece.color === 'white' ? '#f2f7ff' : '#0d1526';
+            context.fillStyle = piece.color === 'white' ? '#f4f2ee' : '#1d1d25';
             context.fillText(piece.glyph, 0, 0);
             context.restore();
           }
@@ -986,7 +1042,13 @@
     const items = [];
     if (response) {
       const text = String(response.text || '').trim();
-      if (!text) return;
+      if (!text) {
+        // Clear instead of leaving the previous frame painted on the glass.
+        state.artworks = [];
+        state.sketchActive = false;
+        schedule();
+        return;
+      }
       const fontSize = text.length > 480 ? 20 : text.length > 260 ? 23 : text.length > 120 ? 27 : 32;
       const placement = response.placement && typeof response.placement === 'object' ? response.placement : null;
       const maxWidth = clamp(Number(placement?.maxWidth) || Math.min(640, W - 200), 200, Math.max(220, Math.min(680, W - 120)));
@@ -1100,6 +1162,7 @@
 
   function update(now, dt) {
     if (state.sketchActive) updateArtworks(now);
+    updateCursor(now, dt);
     state.ripples = state.ripples.filter((ripple) => now - ripple.start < ripple.duration);
     state.particles = state.particles.filter((particle) => now - particle.start < particle.duration);
   }
@@ -1112,19 +1175,20 @@
       const t = clamp((now - ripple.start) / ripple.duration, 0, 1);
       const ease = easeOutQuint(t);
       ctx.save();
-      ctx.globalAlpha = (1 - t) * 0.8;
-      ctx.strokeStyle = ripple.color || C.vermilion;
-      ctx.lineWidth = 2.2 * (1 - t) + 0.6;
+      ctx.globalAlpha = (1 - t) * 0.92;
+      ctx.strokeStyle = ripple.color || '#f4f2ee';
+      ctx.lineWidth = 2.6 * (1 - t) + 0.7;
       ctx.beginPath();
-      ctx.arc(ripple.x, ripple.y, 6 + ease * 26, 0, Math.PI * 2);
+      ctx.arc(ripple.x, ripple.y, 6 + ease * 30, 0, Math.PI * 2);
       ctx.stroke();
-      ctx.globalAlpha = (1 - t) * 0.45;
+      ctx.globalAlpha = (1 - t) * 0.6;
       ctx.beginPath();
-      ctx.arc(ripple.x, ripple.y, 2 + ease * 12, 0, Math.PI * 2);
-      ctx.fillStyle = ripple.color || C.vermilion;
+      ctx.arc(ripple.x, ripple.y, 2 + ease * 13, 0, Math.PI * 2);
+      ctx.fillStyle = ripple.color || '#f4f2ee';
       ctx.fill();
       ctx.restore();
     }
+    drawCursor(ctx);
   }
 
   // ─── Commands ─────────────────────────────────────────────────────────
@@ -1136,21 +1200,45 @@
     switch (command.type) {
       case 'settings':
         state.reducedMotion = Boolean(command.reducedMotion);
+        if (state.reducedMotion && !cursor.visible) cursorHide(true);
         schedule();
         break;
+      case 'cursor:track':
+        cursorTrack(Number(command.x) || 0, Number(command.y) || 0);
+        ack(command.ackId);
+        break;
       case 'cursor:move':
+        cursorTrack(Number(command.x) || 0, Number(command.y) || 0);
+        cursorPress(0.4);
         ack(command.ackId);
         break;
       case 'cursor:click': {
         const x = Number(command.x) || 0;
         const y = Number(command.y) || 0;
-        state.ripples.push({ x, y, start: now, duration: 420, color: command.color || C.vermilion });
+        const right = command.button === 'right' || command.button === 'middle';
+        state.ripples.push({
+          x,
+          y,
+          start: now,
+          duration: right ? 520 : 460,
+          color: command.color || C.paper,
+        });
+        cursorPress(right ? 0.85 : 1);
+        if (Number(command.count) > 1) {
+          state.ripples.push({
+            x,
+            y,
+            start: now + 70,
+            duration: 420,
+            color: command.color || C.paper,
+          });
+        }
         ack(command.ackId);
         schedule();
         break;
       }
       case 'cursor:hide':
-        hideOrb(true);
+        cursorHide(false);
         break;
       case 'cursor:mood':
         state.mood = command.mood || 'rest';
@@ -1168,7 +1256,7 @@
         state.sketchActive = false;
         state.ripples = [];
         state.particles = [];
-        hideOrb(true);
+        cursorHide(true);
         schedule();
         ack(command.ackId);
         break;
@@ -1177,8 +1265,7 @@
         state.sketchActive = false;
         state.ripples = [];
         state.particles = [];
-        orb.move = null;
-        hideOrb(false);
+        cursorHide(false);
         schedule();
         ack(command.ackId);
         break;

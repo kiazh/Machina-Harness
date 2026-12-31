@@ -51,7 +51,7 @@ def test_plan_splits_a_multi_intent_goal_across_harnesses() -> None:
 
 @pytest.mark.asyncio
 async def test_run_team_fans_out_in_parallel_and_merges() -> None:
-    def fake_run_task(platform, intent, *, timeout, cwd=None):
+    def fake_run_task(platform, intent, *, timeout, cwd=None, cancel_event=None):
         return _FakeRun(ok=True, stdout=f"done by {platform}")
 
     with (
@@ -69,7 +69,7 @@ async def test_run_team_fans_out_in_parallel_and_merges() -> None:
 
 @pytest.mark.asyncio
 async def test_one_member_failure_does_not_sink_the_team() -> None:
-    def fake_run_task(platform, intent, *, timeout, cwd=None):
+    def fake_run_task(platform, intent, *, timeout, cwd=None, cancel_event=None):
         if platform == "codex":
             return _FakeRun(ok=False, stderr="codex blew up", code=1)
         return _FakeRun(ok=True, stdout="fine")
@@ -90,7 +90,7 @@ async def test_one_member_failure_does_not_sink_the_team() -> None:
 
 @pytest.mark.asyncio
 async def test_run_task_exception_is_isolated_per_member() -> None:
-    def boom(platform, intent, *, timeout, cwd=None):
+    def boom(platform, intent, *, timeout, cwd=None, cancel_event=None):
         raise RuntimeError("spawn exploded")
 
     with (
@@ -113,7 +113,7 @@ async def test_ledger_records_each_member_as_a_delegation() -> None:
                 {"to": member.platform, "ok": result.ok, "parent": str(parent_session_id)}
             )
 
-    def fake_run_task(platform, intent, *, timeout, cwd=None):
+    def fake_run_task(platform, intent, *, timeout, cwd=None, cancel_event=None):
         return _FakeRun(ok=True, stdout="ok")
 
     parent = uuid.uuid4()

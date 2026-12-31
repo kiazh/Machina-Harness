@@ -370,6 +370,10 @@ async def approvals_resolve(gw: Gateway, params: dict[str, Any]) -> dict[str, An
     request_id = _str(params, "requestId", max_len=64)
     verdict = _str(params, "verdict", max_len=16).lower()
     grant = str(params.get("grant") or "once").lower()
+    from machina.gateway.context import rpc_actor_override
+
+    override = rpc_actor_override()
+    principal = override["principal"] if override else "tui"
     try:
         decision = await approval_service.resolve(
             request_id,
@@ -378,7 +382,7 @@ async def approvals_resolve(gw: Gateway, params: dict[str, Any]) -> dict[str, An
             grant=grant,
             # Authenticated principal: gateway token holder (human transport),
             # never agent.
-            principal="tui",
+            principal=principal,
         )
     except ApprovalError as error:
         raise _rpc_approval_error(error) from error

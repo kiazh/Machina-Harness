@@ -22,6 +22,11 @@ extern "C" {
     fn CGEventCreate(source: *const std::ffi::c_void) -> *mut std::ffi::c_void;
     fn CGEventGetLocation(event: *mut std::ffi::c_void) -> CGPoint;
     fn CFRelease(value: *const std::ffi::c_void);
+    fn CGWarpMouseCursorPosition(new_cursor_position: CGPoint);
+    fn CGAssociateMouseAndMouseCursorPosition(connected: i32);
+    fn CGMainDisplayID() -> u32;
+    fn CGDisplayHideCursor(display: u32) -> i32;
+    fn CGDisplayShowCursor(display: u32) -> i32;
 }
 
 #[cfg(target_os = "macos")]
@@ -43,6 +48,8 @@ struct WinPoint {
 #[link(name = "user32")]
 extern "system" {
     fn GetCursorPos(point: *mut WinPoint) -> i32;
+    fn SetCursorPos(x: i32, y: i32) -> i32;
+    fn ShowCursor(show: i32) -> i32;
 }
 
 #[cfg(target_os = "macos")]
@@ -176,7 +183,15 @@ fn parse_helper_reply(stdout: &str) -> Option<Value> {
 }
 
 #[cfg(target_os = "macos")]
+static INPUT_BUILD_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+#[cfg(target_os = "macos")]
 pub fn ensure_input_helper(state: &AppState) -> Result<PathBuf, String> {
+    // Serialize the check+build so parallel tool steps never compile the same
+    // Swift helper into the same output file concurrently.
+    let _build_guard = INPUT_BUILD_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     let dir = state.home.join("maki-bin");
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let target = dir.join("MakiInput");
@@ -329,11 +344,15 @@ mod win_input {
             Err(RecvTimeoutError::Timeout) => {
                 if let Some(mut dead) = guard.take() {
                     let _ = dead.child.kill();
+                    let _ = dead.child.wait();
                 }
                 Err("native helper timed out".into())
             }
             Err(RecvTimeoutError::Disconnected) => {
-                *guard = None;
+                if let Some(mut dead) = guard.take() {
+                    let _ = dead.child.kill();
+                    let _ = dead.child.wait();
+                }
                 Err("windows helper exited".into())
             }
         }
@@ -345,8 +364,16 @@ mod win_input {
             Err(error) => return json!({"outcome": "unavailable", "detail": error}),
         };
         let timeout = Duration::from_millis(timeout_ms);
-        if let Ok(reply) = request_server(&script, &request, timeout) {
-            return reply;
+        match request_server(&script, &request, timeout) {
+            Ok(reply) => return reply,
+            Err(error) if error != "windows helper unavailable" => {
+                // The request may already have reached the helper before the
+                // timeout or pipe failure. Never replay an ambiguous action:
+                // report unknown so the caller re-observes instead of
+                // double-clicking or double-typing.
+                return json!({"outcome": "unknown", "detail": error});
+            }
+            Err(_) => {}
         }
         let input = request.to_string();
         match run_collect(
@@ -468,6 +495,47 @@ pub fn cursor_position() -> Option<(f64, f64)> {
     }
 }
 
+/// Put the system pointer back where the operator left it after Maki's own
+/// cursor finished a desktop action.
+pub fn warp_cursor(x: f64, y: f64) {
+    #[cfg(target_os = "macos")]
+    unsafe {
+        CGAssociateMouseAndMouseCursorPosition(1);
+        CGWarpMouseCursorPosition(CGPoint { x, y });
+    }
+    #[cfg(target_os = "windows")]
+    unsafe {
+        SetCursorPos(x.round() as i32, y.round() as i32);
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        let _ = (x, y);
+    }
+}
+
+/// Hide the operator's pointer while Maki's own cursor is on stage, then bring
+/// it back exactly where it was. Every hide is paired with a show on the poller
+/// transition and again on app exit.
+pub fn hide_system_cursor(hidden: bool) {
+    #[cfg(target_os = "macos")]
+    unsafe {
+        let display = CGMainDisplayID();
+        if hidden {
+            CGDisplayHideCursor(display);
+        } else {
+            CGDisplayShowCursor(display);
+        }
+    }
+    #[cfg(target_os = "windows")]
+    unsafe {
+        ShowCursor(if hidden { 0 } else { 1 });
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        let _ = hidden;
+    }
+}
+
 pub fn system_reduce_motion() -> bool {
     #[cfg(target_os = "macos")]
     {
@@ -513,6 +581,15 @@ pub fn base64_encode(data: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn applescript_literals_escape_backslashes_and_quotes() {
+        assert_eq!(applescript_string("plain", 80), "plain");
+        assert_eq!(applescript_string("a\\b", 80), "a\\\\b");
+        assert_eq!(applescript_string("a\"b", 80), "a\\\"b");
+        assert_eq!(applescript_string("line\nnext\u{7f}", 80), "line next ");
+        assert_eq!(applescript_string("abcdef", 4), "abcd");
+    }
 
     #[test]
     fn base64_matches_rfc_examples() {
@@ -569,16 +646,43 @@ pub fn capture_screen_image(_state: &AppState) -> Option<Value> {
     None
 }
 
+fn applescript_string(text: &str, max_chars: usize) -> String {
+    let mut out = String::new();
+    for ch in text.chars().take(max_chars) {
+        match ch {
+            '\n' | '\r' | '\t' => out.push(' '),
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            c if (c as u32) < 0x20 || c == '\u{7f}' => out.push(' '),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+#[cfg(target_os = "windows")]
+fn utf16le_bytes(text: &str) -> Vec<u8> {
+    text.encode_utf16().flat_map(|unit| unit.to_le_bytes()).collect()
+}
+
 pub fn notify(_app: &AppHandle, title: &str, body: &str) {
-    let clean_title = title.replace(['\n', '\r', '"'], " ");
+    let clean_title: String = title
+        .replace(['\n', '\r'], " ")
+        .chars()
+        .take(80)
+        .collect();
     let clean_body: String = body
-        .replace(['\n', '\r', '"'], " ")
+        .replace(['\n', '\r'], " ")
         .chars()
         .take(160)
         .collect();
     #[cfg(target_os = "macos")]
     {
-        let script = format!("display notification \"{clean_body}\" with title \"{clean_title}\"");
+        let title_literal = applescript_string(&clean_title, 80);
+        let body_literal = applescript_string(&clean_body, 160);
+        let script = format!(
+            "display notification \"{body_literal}\" with title \"{title_literal}\""
+        );
         if let Ok(mut child) = Command::new("/usr/bin/osascript")
             .args(["-e", &script])
             .stdin(Stdio::null())
@@ -595,12 +699,65 @@ pub fn notify(_app: &AppHandle, title: &str, body: &str) {
     }
     #[cfg(target_os = "windows")]
     {
-        let _ = (clean_title, clean_body);
+        // PowerShell -EncodedCommand avoids cmd quoting/injection entirely.
+        let title_ps = clean_title.replace('\'', "''");
+        let body_ps = clean_body.replace('\'', "''");
+        let script = format!(
+            "Add-Type -AssemblyName System.Windows.Forms; Add-Type -AssemblyName System.Drawing; $n = New-Object System.Windows.Forms.NotifyIcon; $n.Icon = [System.Drawing.SystemIcons]::Information; $n.BalloonTipTitle = '{title_ps}'; $n.BalloonTipText = '{body_ps}'; $n.Visible = $true; $n.ShowBalloonTip(5000); Start-Sleep -Milliseconds 5500; $n.Dispose()"
+        );
+        let encoded = base64_encode(&utf16le_bytes(&script));
+        if let Ok(mut child) = Command::new("powershell.exe")
+            .args(["-NoProfile", "-NonInteractive", "-EncodedCommand", &encoded])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+        {
+            std::thread::spawn(move || {
+                let _ = child.wait();
+            });
+        }
     }
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
         let _ = (clean_title, clean_body);
     }
+}
+
+#[cfg(target_os = "windows")]
+pub fn shell_open(target: &str) -> bool {
+    use std::ffi::OsStr;
+    use std::os::windows::ffi::OsStrExt;
+
+    #[link(name = "shell32")]
+    extern "system" {
+        fn ShellExecuteW(
+            hwnd: *mut std::ffi::c_void,
+            operation: *const u16,
+            file: *const u16,
+            parameters: *const u16,
+            directory: *const u16,
+            show: i32,
+        ) -> *mut std::ffi::c_void;
+    }
+    let wide = |text: &str| -> Vec<u16> {
+        let mut units: Vec<u16> = OsStr::new(text).encode_wide().collect();
+        units.push(0);
+        units
+    };
+    let operation = wide("open");
+    let file = wide(target);
+    let result = unsafe {
+        ShellExecuteW(
+            std::ptr::null_mut(),
+            operation.as_ptr(),
+            file.as_ptr(),
+            std::ptr::null(),
+            std::ptr::null(),
+            1,
+        )
+    };
+    (result as isize) > 32
 }
 
 fn xml_escape(text: &str) -> String {

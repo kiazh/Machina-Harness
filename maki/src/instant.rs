@@ -1,5 +1,5 @@
 use crate::state::{now_ms, AppState, LastReply};
-use crate::windows::{collapse_panel, emit_snapshot, send_overlay_command};
+use crate::windows::{collapse_panel, emit_snapshot, send_overlay_command, set_notice};
 use serde_json::json;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
@@ -710,14 +710,10 @@ fn run_open(target: &str) -> Result<String, String> {
     }
     #[cfg(target_os = "windows")]
     {
-        let _ = is_url;
-        let status = Command::new("cmd")
-            .args(["/C", "start", "", &url])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status();
-        return if status.map(|s| s.success()).unwrap_or(false) {
+        // ShellExecuteW receives the target directly (no cmd.exe parsing), so
+        // URL query strings and file paths cannot inject shell commands.
+        let opened = crate::native::shell_open(&url);
+        return if opened {
             Ok(site_entry(target).map(|(label, _)| label.to_string()).unwrap_or_else(|| target.to_string()))
         } else {
             Err(format!("Couldn't open {target}."))
@@ -742,7 +738,30 @@ fn execute(state: &AppState, command: &Instant) -> Result<String, String> {
                 request["x"] = json!(x);
                 request["y"] = json!(y);
             }
+            let origin = crate::native::cursor_position();
+            let cursor_token = {
+                let mut core = state.core.lock().unwrap();
+                core.cursor_token = core.cursor_token.wrapping_add(1).max(1);
+                core.cursor_active = true;
+                let token = core.cursor_token;
+                core.mark_hot(now_ms(), 2000);
+                token
+            };
             let result = crate::native::run_input(state, request, 4000);
+            let owns_cursor = {
+                let mut core = state.core.lock().unwrap();
+                if core.cursor_token == cursor_token {
+                    core.cursor_active = false;
+                    true
+                } else {
+                    false
+                }
+            };
+            if owns_cursor {
+                if let Some((ox, oy)) = origin {
+                    crate::native::warp_cursor(ox, oy);
+                }
+            }
             let outcome = result.get("outcome").and_then(|v| v.as_str()).unwrap_or("unavailable");
             if outcome == "ok" {
                 Ok(match (*button, *count) {
@@ -757,7 +776,17 @@ fn execute(state: &AppState, command: &Instant) -> Result<String, String> {
             }
         }
         Instant::Type { text } => {
-            let result = crate::native::run_input(state, json!({"action": "global_type", "text": text}), 8000);
+            // Typing posts one key event pair per scalar (plus SendKeys
+            // pacing on Windows); scale the helper timeout with text length.
+            let timeout_ms = ((text.chars().count() as u64)
+                .saturating_mul(25)
+                .saturating_add(15_000))
+            .clamp(20_000, 180_000);
+            let result = crate::native::run_input(
+                state,
+                json!({"action": "global_type", "text": text}),
+                timeout_ms,
+            );
             let outcome = result.get("outcome").and_then(|v| v.as_str()).unwrap_or("unavailable");
             if outcome == "ok" {
                 Ok("Typed.".into())
@@ -809,6 +838,13 @@ pub fn try_run(app: &AppHandle, state: &Arc<AppState>, raw: &str) -> bool {
     {
         let now = now_ms();
         let mut core = state.core.lock().unwrap();
+        if core.instant_busy || core.desktop.delivering {
+            // One short local action at a time: overlapping instant commands
+            // would race cursor ownership, last_reply and the helper server.
+            drop(core);
+            set_notice(&app, &state, "One moment — still finishing the last action.", 2200);
+            return true;
+        }
         core.instant_busy = true;
         core.mark_hot(now, 2500);
     }
@@ -852,8 +888,40 @@ pub fn try_run(app: &AppHandle, state: &Arc<AppState>, raw: &str) -> bool {
         if !is_open {
             crate::placement::prefetch(&state);
         }
+        let click_target = match &command {
+            Instant::Click { x, y, .. } => match (x, y) {
+                (Some(x), Some(y)) => Some((*x, *y)),
+                _ => crate::native::cursor_position(),
+            },
+            _ => None,
+        };
+        let click_style = match &command {
+            Instant::Click { button, count, .. } => (*button, *count),
+            _ => ("left", 1),
+        };
         let result = execute(&state, &command);
         if trace { eprintln!("[instant] execute took {:?} open={is_open}", t0.elapsed()); }
+        let result = match result {
+            Ok(text) => {
+                if let Some((gx, gy)) = click_target {
+                    let (mx, my, _, _) = crate::windows::monitor_logical(&app);
+                    send_overlay_command(
+                        &app,
+                        &state,
+                        json!({
+                            "type": "cursor:click",
+                            "x": gx - mx,
+                            "y": gy - my,
+                            "button": click_style.0,
+                            "count": click_style.1,
+                        }),
+                        true,
+                    );
+                }
+                Ok(text)
+            }
+            Err(text) => Err(text),
+        };
         let grid = if is_open {
             // The screen changed (new app, new tab): prefer a fresh snapshot
             // for placement, but never hold the reply for a slow capture.

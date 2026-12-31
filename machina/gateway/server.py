@@ -298,6 +298,28 @@ def _default_agent_factory(model: str, provider: str) -> StreamingAgent:
     return agent
 
 
+async def _settle_retired_turn(task: asyncio.Task | None, *, timeout: float = 20.0) -> bool:
+    """Wait for a finished turn's adapter task to retire.
+
+    A turn releases its DB claim inside ``_run_turn`` before the wrapping task
+    finishes receipt finalization and returns. A new prompt that acquires the
+    now-free claim in that window must not get a false 409 from the
+    still-unwinding task; wait for it to finish, then proceed. The bound
+    covers the receipt finalizer's own 15s cap plus teardown.
+    """
+    if task is None or task.done():
+        return True
+    try:
+        await asyncio.wait_for(asyncio.shield(task), timeout=timeout)
+    except TimeoutError:
+        pass
+    except asyncio.CancelledError:
+        raise
+    except Exception:
+        pass
+    return task.done()
+
+
 async def _acquire_turn_claim(session_id: uuid.UUID, *, turn_id: str) -> str | None:
     """Acquire a turn claim, reconciling a dead/expired prior owner first."""
     token = await TurnLifecycle.acquire_claim(session_id, turn_id=turn_id)
@@ -1410,8 +1432,14 @@ class Gateway:
             if running is not None and not running.done():
                 from machina.core.turns import end_turn as _end
 
-                await _end(session.id, token)
-                raise RpcError(TURN_IN_PROGRESS, "a turn is already running for this session")
+                try:
+                    settled = await _settle_retired_turn(running)
+                except BaseException:
+                    await _end(session.id, token)
+                    raise
+                if not settled:
+                    await _end(session.id, token)
+                    raise RpcError(TURN_IN_PROGRESS, "a turn is already running for this session")
             from machina.core.background_tasks import await_joined
             from machina.core.harness_jobs import _append_message
             from machina.core.turns import end_turn
@@ -1456,8 +1484,14 @@ class Gateway:
         if running is not None and not running.done():
             from machina.core.turns import end_turn as _end
 
-            await _end(session.id, token)
-            raise RpcError(TURN_IN_PROGRESS, "a turn is already running for this session")
+            try:
+                settled = await _settle_retired_turn(running)
+            except BaseException:
+                await _end(session.id, token)
+                raise
+            if not settled:
+                await _end(session.id, token)
+                raise RpcError(TURN_IN_PROGRESS, "a turn is already running for this session")
         if admit_turn is not None:
             from machina.core.background_tasks import await_joined
             from machina.core.turns import end_turn
@@ -1851,13 +1885,20 @@ class Gateway:
         if task is not None and not starting:
             task.cancel()
         await asyncio.sleep(0)  # let the cancellation deliver before reporting
-        if task is not None:
-            try:
-                # Best-effort join so the turn's cleanup runs before we answer.
-                # shield() keeps a cancelled turn from cancelling this handler.
-                await asyncio.wait_for(asyncio.shield(task), timeout=2.0)
-            except (asyncio.CancelledError, TimeoutError):
-                pass
+        # Best-effort join so the turn's cleanup runs before we answer. The
+        # outer runner hands a resistant inner task back into ``_turns``; keep
+        # waiting on that successor task within the same bound.
+        deadline = asyncio.get_running_loop().time() + 2.0
+        current = task
+        while current is not None and not current.done():
+            remaining = deadline - asyncio.get_running_loop().time()
+            if remaining <= 0:
+                break
+            await asyncio.wait({current}, timeout=remaining)
+            updated = self._turns.get(key)
+            if updated is current or updated is None:
+                break
+            current = updated
         # Entry removal is left to _run_turn's finally block, which deletes
         # only if the stored task is still the current one (identity check).
         # Report the accepted cancellation request: cleanup may finish the

@@ -955,10 +955,12 @@ def _verify_policy_rows(
                 if isinstance(check, dict)
                 and check_matches(declaration, check)
                 and check.get("result") == "pass"
+                and type(check.get("exit_code")) is int
                 and check.get("exit_code") == 0
                 and check.get("on_final_diff") is True
+                and isinstance(check.get("tamper"), dict)
                 and not any(
-                    bool((check.get("tamper") or {}).get(flag))
+                    bool(check["tamper"].get(flag))
                     for flag in ("tests_modified", "outside_scope", "skipped")
                 )
             ]
@@ -1313,13 +1315,24 @@ def _bundle_rows(
     manifest = loaded.manifest
     if manifest is None:
         if loaded.bundle_dir is not None:
-            _row(
-                rows,
-                "bundle.manifest",
-                "bundle",
-                "warn",
-                "bundle directory has no bundle-manifest.json; file hashes are not cross-checked",
-            )
+            if loaded.manifest_errors:
+                details = [f"{item['path']}:{item['code']}" for item in loaded.manifest_errors]
+                _row(
+                    rows,
+                    "bundle.manifest",
+                    "bundle",
+                    "fail",
+                    "bundle manifest is malformed: " + _summarize_items(details),
+                    data={"errors": loaded.manifest_errors[:100]},
+                )
+            else:
+                _row(
+                    rows,
+                    "bundle.manifest",
+                    "bundle",
+                    "fail",
+                    "bundle directory has no bundle-manifest.json; file hashes cannot be verified",
+                )
         else:
             _row(
                 rows,
@@ -1564,6 +1577,21 @@ def _verify_reexecute(
     return outcome
 
 
+def _safe_section(rows: list[dict[str, Any]], section: str, fn: Any, *args: Any, **kwargs: Any) -> Any:
+    """Run one verification section; a malformed receipt must fail, not crash."""
+    try:
+        return fn(*args, **kwargs)
+    except Exception as error:  # noqa: BLE001
+        _row(
+            rows,
+            f"verify.section.{section}",
+            "schema",
+            "fail",
+            f"{section} verification could not evaluate the receipt ({type(error).__name__})",
+        )
+        return None
+
+
 def verify_bundle(
     bundle_path: str | Path,
     *,
@@ -1729,7 +1757,7 @@ def verify_bundle(
 
     computed_hash = ""
     try:
-        computed_hash = unsigned_receipt_hash(receipt)
+        computed_hash = _safe_section(rows, "canonical", unsigned_receipt_hash, receipt) or ""
         canonical_bytes(
             {
                 key: value
@@ -1760,7 +1788,7 @@ def verify_bundle(
                 "pass",
                 f"canonical body hash {computed_hash[:16]}… verified",
             )
-    _signature_and_trust_rows(receipt, resolved_policy, rows)
+    _safe_section(rows, "signature", _signature_and_trust_rows, receipt, resolved_policy, rows)
 
     # Provenance honesty
     producer = receipt.get("producer") if isinstance(receipt.get("producer"), dict) else {}
@@ -1791,9 +1819,15 @@ def verify_bundle(
     if not is_git:
         # base binding already recorded a row; still verify listed files.
         base_valid = False
-    entries, actual_after, _path_errors = _verify_files(receipt, repo_path, resolved_policy, rows)
-    _manifest_self_rows(receipt, rows, loaded.bundle_dir, raw_receipt_bytes)
-    _verify_diff_and_coverage(
+    files_result = _safe_section(
+        rows, "files", _verify_files, receipt, repo_path, resolved_policy, rows
+    )
+    entries, actual_after = (files_result[0], files_result[1]) if files_result else ([], {})
+    _safe_section(rows, "manifest", _manifest_self_rows, receipt, rows, loaded.bundle_dir, raw_receipt_bytes)
+    _safe_section(
+        rows,
+        "diff",
+        _verify_diff_and_coverage,
         receipt,
         repo_path,
         resolved_policy,
@@ -1806,10 +1840,10 @@ def verify_bundle(
     )
 
     # Authority / approvals / artifacts / checks / disclosures
-    _verify_approvals(receipt, rows)
-    _verify_artifacts(receipt, rows)
-    _verify_checks_and_tests(receipt, resolved_policy, rows)
-    _verify_disclosures(receipt, resolved_policy, rows)
+    _safe_section(rows, "approvals", _verify_approvals, receipt, rows)
+    _safe_section(rows, "artifacts", _verify_artifacts, receipt, rows)
+    _safe_section(rows, "checks", _verify_checks_and_tests, receipt, resolved_policy, rows)
+    _safe_section(rows, "disclosures", _verify_disclosures, receipt, resolved_policy, rows)
 
     # Re-execution (optional; clean temp copy only)
     effective_level = claimed_level
@@ -1839,7 +1873,8 @@ def verify_bundle(
     # Deduplicate ids deterministically (first wins) and sort policy rows last
     # only via stable insertion order; rows are already appended deterministically.
     summary = summarize_rows(rows)
-    limits = list(receipt.get("limits_disclosed") or [])
+    raw_limits = receipt.get("limits_disclosed")
+    limits = [str(item) for item in raw_limits] if isinstance(raw_limits, list) else []
     limits.append(
         "Verification evaluates the bundle, policy, and repository files deterministically; it does not run the model "
         "and does not prove program correctness beyond recorded checks."

@@ -521,7 +521,7 @@ def _detect_providers() -> dict[str, Any]:
     A wrong-family key (e.g. only an OpenAI key while provider=openrouter)
     reports unavailable for the selected route instead of healthy-by-any-key.
     """
-    from machina.core.config import config
+    from machina.core.config import config, is_configured_secret
     from machina.core.provider.aliases import canonical_provider
 
     try:
@@ -534,14 +534,14 @@ def _detect_providers() -> dict[str, Any]:
         from machina.core.provider import PROVIDER_SPECS
 
         if selected == "openrouter":
-            key_ok = bool(config.get("openrouter_api_key"))
+            key_ok = is_configured_secret(config.get("openrouter_api_key"))
             reason = "" if key_ok else "OPENROUTER_API_KEY not set"
         elif selected == "custom":
             # Any OpenAI-compatible endpoint: the base URL is what's required;
             # the key is optional (keyless local servers are a supported mode).
             if str(config.get("custom_base_url") or "").strip():
                 key_ok = True
-                if not config.get("custom_api_key"):
+                if not is_configured_secret(config.get("custom_api_key")):
                     reason = "no key (local endpoint)"
             else:
                 reason = "custom_base_url not set"
@@ -574,6 +574,27 @@ def _detect_providers() -> dict[str, Any]:
                     )
             else:
                 reason = "not signed in - run `machina auth copilot login` (or --import-gh)"
+        elif selected == "grok":
+            from machina.security import grok_auth
+
+            st = grok_auth.status()
+            key_ok = bool(st.get("signed_in"))
+            reason = (
+                ""
+                if key_ok
+                else "not signed in - run `machina auth grok login`"
+            )
+        elif selected == "claude-code":
+            from machina.security import claude_code_auth
+
+            st = claude_code_auth.status()
+            key_ok = bool(st.get("signed_in"))
+            if not key_ok:
+                reason = str(
+                    st.get("login_hint")
+                    or st.get("error")
+                    or "not signed in - run `claude auth login`"
+                )
         elif selected == "ollama":
             key_ok = _ollama_reachable()
             reason = "" if key_ok else "Ollama daemon unreachable"
@@ -582,7 +603,7 @@ def _detect_providers() -> dict[str, Any]:
             # entry (it is a native transport, not an OpenAI-compatible
             # direct provider), so it needs an explicit arm or the readiness
             # ladder calls it an unknown provider (final-review P2-1).
-            key_ok = bool(config.get("anthropic_api_key"))
+            key_ok = is_configured_secret(config.get("anthropic_api_key"))
             reason = "" if key_ok else "ANTHROPIC_API_KEY not set"
         elif selected == "kiro":
             # The upstream credential is the Kiro account login held by the
@@ -614,7 +635,7 @@ def _detect_providers() -> dict[str, Any]:
             )
         elif selected in PROVIDER_SPECS:
             env_name = PROVIDER_SPECS[selected].api_key_env
-            key_ok = bool(config.get(PROVIDER_SPECS[selected].config_key))
+            key_ok = is_configured_secret(config.get(PROVIDER_SPECS[selected].config_key))
             reason = "" if key_ok else f"{env_name} not set"
         else:
             readiness = _named_provider_readiness(selected)

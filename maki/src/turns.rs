@@ -9,6 +9,18 @@ use std::time::Duration;
 use tauri::AppHandle;
 
 static REQUEST_COUNTER: AtomicU64 = AtomicU64::new(1);
+static TURN_GENERATION: AtomicU64 = AtomicU64::new(1);
+
+fn next_turn_generation() -> u64 {
+    TURN_GENERATION.fetch_add(1, Ordering::Relaxed)
+}
+
+fn turn_is_current(core: &crate::state::Core, generation: u64) -> bool {
+    core.local_turn
+        .as_ref()
+        .map(|turn| turn.generation == generation && !turn.cancelled)
+        .unwrap_or(false)
+}
 
 fn splitmix64(mut value: u64) -> u64 {
     value = value.wrapping_add(0x9e3779b97f4a7c15);
@@ -93,7 +105,7 @@ fn find_reply_entry(
     entries: &[Value],
     turn_id: &str,
     accepted_at: Option<&str>,
-    known_assistant_ids: &std::collections::HashSet<String>,
+    known_assistant_ids: Option<&std::collections::HashSet<String>>,
 ) -> Option<Value> {
     let assistant_nonempty = |entry: &&Value| {
         entry_role(entry) == "assistant" && !entry_content(entry).is_empty()
@@ -125,6 +137,10 @@ fn find_reply_entry(
         }
     }
     // 3. Any assistant entry whose id was not present before the prompt.
+    // When the pre-prompt history fetch failed we do not know the old ids, so
+    // these identity-based fallbacks are unsafe and skipped: a stale reply
+    // must never be presented as the answer to this prompt.
+    let known_assistant_ids = known_assistant_ids?;
     if let Some(found) = entries.iter().find(|entry| {
         assistant_nonempty(entry)
             && entry_id(entry)
@@ -140,15 +156,37 @@ fn find_reply_entry(
     None
 }
 
+fn should_settle(
+    shell: &str,
+    presence_view: &str,
+    hover_inside: bool,
+    local_busy: bool,
+    queue_empty: bool,
+) -> bool {
+    if presence_view != "bar" || local_busy || !queue_empty {
+        return false;
+    }
+    match shell {
+        "panel" => true,
+        // A quick ask stays up while the pointer/typing focus is still on the
+        // glance; it collapses on leave or after the reply once focus moves on.
+        "glance" => !hover_inside,
+        _ => false,
+    }
+}
+
 fn schedule_settle(app: AppHandle, state: Arc<AppState>, delay_ms: u64) {
     thread::spawn(move || {
         thread::sleep(Duration::from_millis(delay_ms));
         let should = {
             let core = state.core.lock().unwrap();
-            core.presence_view == "bar"
-                && (core.shell == "panel" || core.shell == "glance")
-                && core.local_turn.is_none()
-                && core.prompt_queue.is_empty()
+            should_settle(
+                &core.shell,
+                &core.presence_view,
+                core.hover_inside,
+                core.local_turn.is_some(),
+                core.prompt_queue.is_empty(),
+            )
         };
         if should {
             collapse_panel(&app, &state);
@@ -158,7 +196,7 @@ fn schedule_settle(app: AppHandle, state: Arc<AppState>, delay_ms: u64) {
 
 pub fn start_turn(app: &AppHandle, state: &Arc<AppState>, text: String) {
     let started_ms = now_ms();
-    {
+    let generation = {
         let mut core = state.core.lock().unwrap();
         if core.local_turn.is_some() {
             if core.prompt_queue.len() < 6 {
@@ -166,30 +204,57 @@ pub fn start_turn(app: &AppHandle, state: &Arc<AppState>, text: String) {
             }
             return;
         }
-        core.local_turn = Some(LocalTurn { text: text.clone(), turn_id: None, cancelled: false });
+        let thread_id = core.selected_thread_id.clone();
+        let generation = next_turn_generation();
+        core.local_turn = Some(LocalTurn {
+            text: text.clone(),
+            turn_id: None,
+            cancelled: false,
+            thread_id,
+            generation,
+        });
         core.mark_hot(started_ms, 25_000);
         core.notice = None;
-    }
+        generation
+    };
     emit_snapshot(app, state);
+    crate::threads::nudge();
     crate::poller::nudge();
     crate::placement::prefetch(state);
     let app = app.clone();
     let state = state.clone();
-    thread::spawn(move || run_turn(app, state, text, started_ms));
+    thread::spawn(move || run_turn(app, state, text, started_ms, generation));
 }
 
-fn finish_turn_failure(app: &AppHandle, state: &Arc<AppState>, message: Option<&str>, busy_retry_text: Option<String>) {
+fn finish_turn_failure(
+    app: &AppHandle,
+    state: &Arc<AppState>,
+    generation: u64,
+    message: Option<&str>,
+    busy_retry_text: Option<String>,
+) {
     let now = now_ms();
-    if let Some(text) = busy_retry_text {
-        let mut core = state.core.lock().unwrap();
-        core.local_turn = None;
-        core.prompt_queue.push_front(text);
-        drop(core);
-        emit_snapshot(app, state);
-        return;
-    }
     {
         let mut core = state.core.lock().unwrap();
+        let ours = core
+            .local_turn
+            .as_ref()
+            .map(|turn| turn.generation == generation)
+            .unwrap_or(false);
+        if !ours {
+            // A newer turn (or an explicit stop) owns the slot now; the stale
+            // worker must not clear or overwrite it.
+            return;
+        }
+        if let Some(text) = busy_retry_text {
+            core.local_turn = None;
+            if core.prompt_queue.len() < 6 {
+                core.prompt_queue.push_front(text);
+            }
+            drop(core);
+            emit_snapshot(app, state);
+            return;
+        }
         core.local_turn = None;
         core.mark_hot(now, 25_000);
         if let Some(message) = message {
@@ -200,40 +265,62 @@ fn finish_turn_failure(app: &AppHandle, state: &Arc<AppState>, message: Option<&
         let command = crate::placement::response_command(app, state, message, true);
         send_overlay_command(app, state, command, true);
     }
+    crate::threads::nudge();
     emit_snapshot(app, state);
     schedule_settle(app.clone(), state.clone(), 460);
 }
 
-fn run_turn(app: AppHandle, state: Arc<AppState>, text: String, started_ms: u64) {
+fn run_turn(app: AppHandle, state: Arc<AppState>, text: String, started_ms: u64, generation: u64) {
+    if !turn_is_current(&state.core.lock().unwrap(), generation) {
+        return;
+    }
     let session_id = {
         let core = state.core.lock().unwrap();
         core.session_id()
     };
     let Some(session_id) = session_id else {
-        finish_turn_failure(&app, &state, Some("Can’t reach the brain from here. Try again."), None);
+        finish_turn_failure(
+            &app,
+            &state,
+            generation,
+            Some("Can’t reach the brain from here. Try again."),
+            None,
+        );
         return;
     };
-    let before = state
+    // Remember which assistant entries already existed so a reply poll can
+    // never mistake an older answer for this turn's response. If history is
+    // unavailable we mark the known set as unknown (None) and disable the
+    // identity-based fallbacks below.
+    let known_assistant_ids: Option<std::collections::HashSet<String>> = match state
         .gateway
         .call("session.history", json!({"sessionId": session_id, "limit": 40}))
-        .unwrap_or(Value::Null);
-    let known_assistant_ids: std::collections::HashSet<String> = before
-        .get("entries")
-        .and_then(|v| v.as_array())
-        .map(|entries| {
+    {
+        Ok(before) => before.get("entries").and_then(|v| v.as_array()).map(|entries| {
             entries
                 .iter()
                 .filter(|entry| entry_role(entry) == "assistant")
                 .filter_map(entry_id)
                 .collect()
-        })
-        .unwrap_or_default();
+        }),
+        Err(_) => None,
+    };
+    if !turn_is_current(&state.core.lock().unwrap(), generation) {
+        return;
+    }
     let image = if mentions_screen(&text) {
         crate::native::capture_screen_image(&state)
     } else {
         None
     };
     let mut params = json!({"sessionId": session_id, "text": text, "clientRequestId": request_id()});
+    let thread_id = {
+        let core = state.core.lock().unwrap();
+        core.local_turn.as_ref().and_then(|turn| turn.thread_id.clone())
+    };
+    if let Some(thread_id) = thread_id {
+        params["threadId"] = json!(thread_id);
+    }
     if let Some(image) = image {
         params["images"] = json!([image]);
     }
@@ -241,10 +328,16 @@ fn run_turn(app: AppHandle, state: Arc<AppState>, text: String, started_ms: u64)
         Ok(receipt) => receipt,
         Err(error) => {
             if error.is_busy() {
-                finish_turn_failure(&app, &state, None, Some(text));
+                finish_turn_failure(&app, &state, generation, None, Some(text));
             } else {
                 crate::native::log(&state, &format!("turn prompt failed: {}", error.message));
-                finish_turn_failure(&app, &state, Some(friendly_error(&error)), None);
+                finish_turn_failure(
+                    &app,
+                    &state,
+                    generation,
+                    Some(friendly_error(&error)),
+                    None,
+                );
             }
             return;
         }
@@ -256,19 +349,45 @@ fn run_turn(app: AppHandle, state: Arc<AppState>, text: String, started_ms: u64)
         .unwrap_or("")
         .to_string();
     if turn_id.is_empty() {
-        finish_turn_failure(&app, &state, Some("That didn’t work. I have notes."), None);
+        finish_turn_failure(
+            &app,
+            &state,
+            generation,
+            Some("That didn’t work. I have notes."),
+            None,
+        );
         return;
     }
+    crate::threads::nudge();
     let accepted_at = receipt
         .get("acceptedAt")
         .or_else(|| receipt.get("accepted_at"))
         .and_then(|v| v.as_str())
         .map(|s| s.to_string());
-    {
+    let accepted_current = {
         let mut core = state.core.lock().unwrap();
-        if let Some(turn) = core.local_turn.as_mut() {
-            turn.turn_id = Some(turn_id.clone());
+        match core.local_turn.as_mut() {
+            Some(turn) if turn.generation == generation && !turn.cancelled => {
+                turn.turn_id = Some(turn_id.clone());
+                true
+            }
+            _ => false,
         }
+    };
+    if !accepted_current {
+        // The turn was stopped (or superseded) while the prompt request was in
+        // flight. Cancel the server-side turn so it cannot keep running or
+        // deliver into a newer conversation.
+        let gateway = state.gateway.clone();
+        let session = session_id.clone();
+        let turn = turn_id.clone();
+        thread::spawn(move || {
+            let _ = gateway.call(
+                "resident.prompt.cancel",
+                json!({"sessionId": session, "turnId": turn}),
+            );
+        });
+        return;
     }
     let lookup_by_turn = {
         let core = state.core.lock().unwrap();
@@ -282,8 +401,7 @@ fn run_turn(app: AppHandle, state: Arc<AppState>, text: String, started_ms: u64)
         thread::sleep(Duration::from_millis(if attempt == 0 { 70 } else { 110 }));
         {
             let core = state.core.lock().unwrap();
-            let cancelled = core.local_turn.as_ref().map(|t| t.cancelled).unwrap_or(true);
-            if cancelled {
+            if !turn_is_current(&core, generation) {
                 return;
             }
         }
@@ -315,7 +433,12 @@ fn run_turn(app: AppHandle, state: Arc<AppState>, text: String, started_ms: u64)
         }
         if let Ok(history) = state.gateway.call("session.history", json!({"sessionId": session_id, "limit": 40})) {
             if let Some(entries) = history.get("entries").and_then(|v| v.as_array()) {
-                if let Some(found) = find_reply_entry(entries, &turn_id, accepted_at.as_deref(), &known_assistant_ids) {
+                if let Some(found) = find_reply_entry(
+                    entries,
+                    &turn_id,
+                    accepted_at.as_deref(),
+                    known_assistant_ids.as_ref(),
+                ) {
                     reply_entry = Some(found);
                     break;
                 }
@@ -323,7 +446,13 @@ fn run_turn(app: AppHandle, state: Arc<AppState>, text: String, started_ms: u64)
         }
     }
     let Some(entry) = reply_entry else {
-        finish_turn_failure(&app, &state, Some("This is taking longer than expected. Check the log before asking again."), None);
+        finish_turn_failure(
+            &app,
+            &state,
+            generation,
+            Some("This is taking longer than expected. Check the log before asking again."),
+            None,
+        );
         return;
     };
     let content = entry_content(&entry);
@@ -332,7 +461,7 @@ fn run_turn(app: AppHandle, state: Arc<AppState>, text: String, started_ms: u64)
     let now = now_ms();
     let (sketch_happened, cancelled) = {
         let mut core = state.core.lock().unwrap();
-        let cancelled = core.local_turn.as_ref().map(|t| t.cancelled).unwrap_or(true);
+        let cancelled = !turn_is_current(&core, generation);
         let sketch = core.last_sketch_at >= started_ms;
         if let Some(id) = &reply_id {
             core.seen_followups.insert(id.clone());
@@ -344,7 +473,7 @@ fn run_turn(app: AppHandle, state: Arc<AppState>, text: String, started_ms: u64)
     }
     {
         let mut core = state.core.lock().unwrap();
-        if core.local_turn.is_none() {
+        if !turn_is_current(&core, generation) {
             return;
         }
         core.local_turn = None;
@@ -365,13 +494,158 @@ fn run_turn(app: AppHandle, state: Arc<AppState>, text: String, started_ms: u64)
         }
     }
     emit_snapshot(&app, &state);
+    crate::threads::nudge();
     crate::poller::nudge();
     crate::poller::nudge_knowledge();
     schedule_settle(app.clone(), state.clone(), 260);
 }
 
+fn active_task_thread(core: &crate::state::Core) -> Option<String> {
+    let id = core.selected_thread_id.clone()?;
+    let active = core.threads.iter().any(|thread| {
+        thread.get("id").and_then(|v| v.as_str()) == Some(id.as_str()) && {
+            let status = thread.get("status").and_then(|v| v.as_str()).unwrap_or("");
+            let workers = thread.get("activeWorkers").and_then(|v| v.as_u64()).unwrap_or(0);
+            workers > 0 || status == "working" || status == "waiting"
+        }
+    });
+    if active { Some(id) } else { None }
+}
+
+fn normalized_command(lower: &str) -> String {
+    let trimmed = lower.trim().trim_matches(|c: char| {
+        c.is_whitespace()
+            || matches!(c, '.' | ',' | '!' | '?' | ';' | ':' | '"' | '\'' | '(' | ')')
+    });
+    let collapsed = trimmed.split_whitespace().collect::<Vec<_>>().join(" ");
+    let without_please = collapsed
+        .strip_prefix("please ")
+        .unwrap_or(&collapsed)
+        .to_string();
+    without_please
+        .strip_suffix(" please")
+        .unwrap_or(&without_please)
+        .to_string()
+}
+
+fn negates_stop(lower: &str) -> bool {
+    const PHRASES: &[&str] = &[
+        "don't stop",
+        "do not stop",
+        "never stop",
+        "not stop",
+        "dont stop",
+        "don't cancel",
+        "do not cancel",
+        "never cancel",
+        "dont cancel",
+        "don't abort",
+        "do not abort",
+        "never abort",
+        "dont abort",
+        "no need to stop",
+        "no need to cancel",
+        "no need to abort",
+        "without stopping",
+        "without cancelling",
+        "without canceling",
+        "without aborting",
+        "keep going",
+        "keep working",
+        "continue working",
+        "carry on",
+    ];
+    PHRASES.iter().any(|phrase| lower.contains(phrase))
+}
+
+fn is_stop_text(lower: &str) -> bool {
+    if negates_stop(lower) {
+        return false;
+    }
+    let text = normalized_command(lower);
+    const EXACT: &[&str] = &[
+        "no",
+        "nope",
+        "stop",
+        "wait",
+        "hold on",
+        "cancel",
+        "enough",
+        "quit",
+        "abort",
+        "halt",
+        "leave it",
+        "stop it",
+        "stop now",
+        "cancel it",
+        "cancel now",
+        "abort it",
+        "halt now",
+        "quit now",
+        "stop that",
+        "stop this",
+        "stop everything",
+        "cancel everything",
+        "stop the worker",
+        "stop the workers",
+        "stop the task",
+        "stop the turn",
+        "cancel the worker",
+        "cancel the workers",
+        "cancel the task",
+        "cancel the turn",
+        "abort the task",
+        "abort the worker",
+        "stop working",
+        "stop the work",
+        "stop doing that",
+        "don't",
+        "do not",
+        "don't do that",
+        "do not do that",
+        "don't do it",
+        "do not do it",
+        "don't continue",
+        "do not continue",
+    ];
+    if EXACT.contains(&text.as_str()) {
+        return true;
+    }
+    // A short imperative addressed at the running work. Objects like a
+    // meeting, timer, or flight are task content ("cancel the meeting"),
+    // not an order to stop the worker, so those are steered instead.
+    let words: Vec<&str> = text.split(' ').collect();
+    if !(1..=5).contains(&words.len())
+        || !matches!(words[0], "stop" | "abort" | "halt" | "quit" | "cancel")
+    {
+        return false;
+    }
+    let rest = &words[1..];
+    let addressed = rest.iter().any(|word| {
+        matches!(
+            *word,
+            "it" | "that" | "this" | "now" | "everything" | "working" | "worker" | "workers" | "task" | "tasks" | "turn" | "job" | "run" | "all"
+        )
+    });
+    let allowed = rest.iter().all(|word| {
+        matches!(
+            *word,
+            "it" | "that" | "this" | "now" | "everything" | "working" | "worker" | "workers"
+                | "task" | "tasks" | "turn" | "job" | "run" | "all" | "of" | "the"
+        )
+    });
+    addressed && allowed
+}
+
+fn worker_stop_requested(lower: &str) -> bool {
+    if lower.len() > 200 {
+        return false;
+    }
+    is_stop_text(lower)
+}
+
 pub fn stop_current(app: &AppHandle, state: &Arc<AppState>) {
-    let (turn_id, session_id) = {
+    let (turn_id, session_id, thread_id) = {
         let mut core = state.core.lock().unwrap();
         let turn_id = core.local_turn.as_mut().and_then(|turn| {
             turn.cancelled = true;
@@ -380,22 +654,64 @@ pub fn stop_current(app: &AppHandle, state: &Arc<AppState>) {
         core.local_turn = None;
         core.prompt_queue.clear();
         core.hot_until = 0;
-        (turn_id, core.session_id())
+        (
+            turn_id,
+            core.session_id(),
+            active_task_thread(&core),
+        )
     };
     if let Some(session_id) = session_id {
         let gateway = state.gateway.clone();
         let turn_id_clone = turn_id.clone();
         thread::spawn(move || {
             if let Some(turn_id) = turn_id_clone {
-                let _ = gateway.call("resident.prompt.cancel", json!({"sessionId": session_id, "turnId": turn_id}));
+                let _ = gateway.call(
+                    "resident.prompt.cancel",
+                    json!({"sessionId": session_id, "turnId": turn_id}),
+                );
             } else {
-                let _ = gateway.call("resident.prompt.cancel", json!({"sessionId": session_id}));
+                let _ = gateway.call(
+                    "resident.prompt.cancel",
+                    json!({"sessionId": session_id}),
+                );
             }
+        });
+    }
+    if let Some(thread_id) = thread_id {
+        let app = app.clone();
+        let state = state.clone();
+        thread::spawn(move || {
+            let _ = state
+                .gateway
+                .call("resident.threads.stop", json!({"threadId": thread_id}));
+            crate::threads::nudge();
+            crate::poller::nudge();
+            emit_snapshot(&app, &state);
         });
     }
     crate::desktop::cancel(app, state);
     emit_snapshot(app, state);
     schedule_settle(app.clone(), state.clone(), 450);
+}
+
+/// Stop one task chat's active workers (used by the live-row Stop control).
+pub fn stop_thread(app: &AppHandle, state: &Arc<AppState>, thread_id: String) {
+    let app = app.clone();
+    let state = state.clone();
+    thread::spawn(move || {
+        let stopped = state
+            .gateway
+            .call("resident.threads.stop", json!({"threadId": thread_id}))
+            .ok()
+            .and_then(|value| value.get("stopped").and_then(|v| v.as_u64()))
+            .unwrap_or(0);
+        if stopped > 0 {
+            crate::windows::set_notice(&app, &state, "Stopped the worker.", 2600);
+        }
+        crate::threads::nudge();
+        crate::poller::nudge();
+        emit_snapshot(&app, &state);
+    });
 }
 
 pub fn submit_prompt(app: &AppHandle, state: &Arc<AppState>, raw: String) {
@@ -406,38 +722,45 @@ pub fn submit_prompt(app: &AppHandle, state: &Arc<AppState>, raw: String) {
     if !text.starts_with('/') && crate::instant::try_run(app, state, &text) {
         return;
     }
-    let now = now_ms();
     let mut clear_ink = false;
     let mut stop_now = false;
-    let mut queued_after_busy = false;
+    let mut steer_thread: Option<String> = None;
+    let mut steer_resident: Option<String> = None;
+    let mut steer_text = String::new();
+    let mut queued_fallback = false;
     {
         let mut core = state.core.lock().unwrap();
         let local_busy = core.local_turn.is_some();
-        let any_busy = local_busy || core.desktop.delivering || core.turn_running();
+        let task_thread = active_task_thread(&core);
+        let resident_running = core.turn_running();
+        let any_busy =
+            local_busy || core.desktop.delivering || resident_running || task_thread.is_some();
         let lower = text.to_lowercase();
-        let is_stop = lower.len() <= 80
-            && ["no", "nope", "stop", "wait", "hold on", "don't", "do not", "cancel", "enough", "quit", "abort", "leave it", "stop it"]
-                .iter()
-                .any(|prefix| lower == *prefix || lower.starts_with(&format!("{prefix} ")) || lower.starts_with(&format!("{prefix},")) || lower.starts_with(&format!("{prefix}.")));
+        let is_stop = is_stop_text(&lower);
         if text == "/clear" || text == "/clear-ink" {
             clear_ink = true;
             core.last_reply = None;
         } else if text == "/stop" {
             stop_now = true;
-        } else if is_stop && any_busy {
+        } else if (is_stop && any_busy)
+            || (task_thread.is_some() && worker_stop_requested(&lower))
+        {
             stop_now = true;
-        } else if local_busy {
-            if core.prompt_queue.len() < 6 {
+        } else if let Some(thread_id) = task_thread {
+            // A message typed in an active task chat steers that task's
+            // running worker at its next safe boundary.
+            steer_thread = Some(thread_id);
+            steer_text = text.clone();
+        } else if local_busy || resident_running {
+            // A live Maki turn accepts mid-turn steering through the gateway's
+            // steering inbox instead of waiting for the turn to finish.
+            if let Some(session_id) = core.session_id() {
+                steer_resident = Some(session_id);
+                steer_text = text.clone();
+            } else if core.prompt_queue.len() < 6 {
                 core.prompt_queue.push_back(text.clone());
-                core.notice = Some((format!("q{}", now), "Queued. He’ll hear it when this is done.".into(), now));
+                queued_fallback = true;
             }
-            queued_after_busy = true;
-        } else if core.turn_running() {
-            if core.prompt_queue.len() < 6 {
-                core.prompt_queue.push_front(text.clone());
-            }
-            queued_after_busy = true;
-            crate::poller::nudge();
         }
     }
     if clear_ink {
@@ -449,8 +772,59 @@ pub fn submit_prompt(app: &AppHandle, state: &Arc<AppState>, raw: String) {
         stop_current(app, state);
         return;
     }
-    if queued_after_busy {
+    if queued_fallback {
         emit_snapshot(app, state);
+        return;
+    }
+    if let Some(thread_id) = steer_thread {
+        let app = app.clone();
+        let state = state.clone();
+        thread::spawn(move || {
+            let steered = state
+                .gateway
+                .call(
+                    "resident.threads.steer",
+                    json!({"threadId": thread_id, "text": steer_text}),
+                )
+                .ok()
+                .and_then(|value| value.get("steered").and_then(|v| v.as_u64()))
+                .unwrap_or(0);
+            if steered > 0 {
+                crate::windows::set_notice(&app, &state, "Sent to the worker.", 2600);
+                crate::threads::nudge();
+                crate::poller::nudge();
+            } else {
+                // The worker finished just before the steer landed; send it
+                // through the normal Maki turn path instead of dropping it.
+                start_turn(&app, &state, steer_text);
+            }
+        });
+        return;
+    }
+    if let Some(session_id) = steer_resident {
+        let app = app.clone();
+        let state = state.clone();
+        thread::spawn(move || {
+            let queued = state
+                .gateway
+                .call(
+                    "prompt.steer",
+                    json!({"sessionId": session_id, "text": steer_text}),
+                )
+                .ok()
+                .and_then(|value| value.get("queued").and_then(|v| v.as_bool()))
+                .unwrap_or(false);
+            if queued {
+                crate::windows::set_notice(
+                    &app,
+                    &state,
+                    "Sent. Maki will pick it up on the next step.",
+                    2600,
+                );
+            } else {
+                start_turn(&app, &state, steer_text);
+            }
+        });
         return;
     }
     start_turn(app, state, text);
@@ -583,6 +957,16 @@ mod tests {
     }
 
     #[test]
+    fn glance_settle_waits_while_pointer_is_inside() {
+        assert!(!should_settle("glance", "bar", true, false, true));
+        assert!(should_settle("glance", "bar", false, false, true));
+        assert!(should_settle("panel", "bar", true, false, true));
+        assert!(!should_settle("glance", "bar", false, true, true));
+        assert!(!should_settle("glance", "bar", false, false, false));
+        assert!(!should_settle("compact", "bar", false, false, true));
+    }
+
+    #[test]
     fn reply_lookup_never_returns_a_known_stale_assistant_entry() {
         use std::collections::HashSet;
         let mut known = HashSet::new();
@@ -593,7 +977,39 @@ mod tests {
             json!({"id": "old-1", "role": "assistant", "content": "stale reply", "turnId": "t-old"}),
             json!({"id": "old-2", "role": "assistant", "content": "older reply", "turnId": "t-older"}),
         ];
-        assert!(find_reply_entry(&entries, "t-new", Some("2026-12-25T00:00:00Z"), &known).is_none());
+        assert!(find_reply_entry(&entries, "t-new", Some("2026-12-25T00:00:00Z"), Some(&known)).is_none());
+    }
+
+    #[test]
+    fn stop_words_do_not_trigger_on_negation_or_task_content() {
+        assert!(is_stop_text("stop"));
+        assert!(is_stop_text("stop!"));
+        assert!(is_stop_text("cancel the worker"));
+        assert!(is_stop_text("please stop now"));
+        assert!(!is_stop_text("don't stop"));
+        assert!(!is_stop_text("do not cancel the worker"));
+        assert!(!is_stop_text("keep going"));
+        assert!(!is_stop_text("no, use the blue one"));
+        assert!(!is_stop_text("wait, I meant the other file"));
+        assert!(!worker_stop_requested("cancel my meeting at three"));
+        assert!(!worker_stop_requested("stop the timer when it rings"));
+        assert!(worker_stop_requested("stop the worker"));
+        assert!(worker_stop_requested("please cancel the task now"));
+    }
+
+    #[test]
+    fn reply_lookup_with_unknown_history_requires_turn_identity() {
+        use std::collections::HashSet;
+        let entries = vec![
+            json!({"id": "old-1", "role": "assistant", "content": "stale reply"}),
+            json!({"id": "new-1", "role": "assistant", "content": "fresh reply", "turnId": "t-new"}),
+        ];
+        // Without a pre-prompt snapshot the identity fallbacks are disabled.
+        assert!(find_reply_entry(&entries[..1], "t-missing", None, None).is_none());
+        let matched = find_reply_entry(&entries, "t-new", None, None).unwrap();
+        assert_eq!(matched["content"], "fresh reply");
+        let empty: HashSet<String> = HashSet::new();
+        assert!(find_reply_entry(&entries, "t-missing", None, Some(&empty)).is_some());
     }
 
     #[test]
@@ -605,11 +1021,11 @@ mod tests {
             json!({"id": "new-1", "role": "assistant", "content": "pong", "turnId": "t-new"}),
             json!({"id": "old-1", "role": "assistant", "content": "stale", "turnId": "t-old"}),
         ];
-        let with_turn = find_reply_entry(&entries, "t-new", Some("2026-12-25T00:00:00Z"), &known).unwrap();
+        let with_turn = find_reply_entry(&entries, "t-new", Some("2026-12-25T00:00:00Z"), Some(&known)).unwrap();
         assert_eq!(with_turn["content"], "pong");
-        let without_turn_id = find_reply_entry(&entries, "other", Some("2026-12-25T00:00:00Z"), &known).unwrap();
+        let without_turn_id = find_reply_entry(&entries, "other", Some("2026-12-25T00:00:00Z"), Some(&known)).unwrap();
         assert_eq!(without_turn_id["content"], "pong");
-        let no_accepted = find_reply_entry(&entries, "other", None, &known).unwrap();
+        let no_accepted = find_reply_entry(&entries, "other", None, Some(&known)).unwrap();
         assert_eq!(no_accepted["content"], "pong");
     }
 }

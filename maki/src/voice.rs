@@ -42,7 +42,12 @@ fn mtime_secs(path: &Path) -> u64 {
         .unwrap_or(0)
 }
 
+static VOICE_BUILD_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 pub fn ensure_voice_ready(state: &AppState) -> Result<PathBuf, String> {
+    let _build_guard = VOICE_BUILD_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     if state.platform == "win32" {
         let script = state.source_root().join("native").join("windows").join("MakiVoice.ps1");
         if !script.exists() {
@@ -117,15 +122,22 @@ fn kill_helper(session: &VoiceSession, platform: &str) {
             });
         }
     } else if platform == "win32" {
-        if let Ok(mut child) = Command::new("powershell.exe")
-            .args([
-                "-NoProfile",
-                "-Command",
-                &format!(
-                    "Get-CimInstance Win32_Process | Where-Object {{ $_.CommandLine -like '*{}*' }} | ForEach-Object {{ Stop-Process -Id $_.ProcessId -Force }}",
-                    session.out_path.to_string_lossy().replace('\\', "\\\\")
-                ),
-            ])
+        // The PowerShell helper records its own PID next to the out file
+        // (``<out>.pid``). Killing by PID avoids CommandLine wildcard patterns
+        // that broke on backslashes, brackets, or quotes in user paths.
+        let mut pid_os = session.out_path.as_os_str().to_os_string();
+        pid_os.push(".pid");
+        let pid_path = PathBuf::from(pid_os);
+        let Ok(raw) = fs::read_to_string(&pid_path) else { return };
+        let pid = raw.trim();
+        if pid.is_empty() || pid.len() > 10 || !pid.chars().all(|ch| ch.is_ascii_digit()) {
+            return;
+        }
+        if let Ok(mut child) = Command::new("taskkill")
+            .args(["/PID", pid, "/T", "/F"])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
             .spawn()
         {
             std::thread::spawn(move || {
@@ -180,18 +192,21 @@ pub fn voice_start(app: &AppHandle, state: &Arc<AppState>) {
         set_notice(app, state, "Voice input is not available on this platform.", 5000);
         return;
     }
-    {
+    let generation = {
         let mut core = state.core.lock().unwrap();
         if core.voice.active {
             return;
         }
         reset_voice(&mut core);
+        let generation = core.voice.generation.wrapping_add(1).max(1);
+        core.voice.generation = generation;
         core.voice.active = true;
         core.voice.starting = true;
         core.voice.error.clear();
         core.voice.cancel_start = false;
         core.voice.session = None;
-    }
+        generation
+    };
     register_escape(app, state);
     crate::placement::prefetch(state);
     show_glance(app, state);
@@ -199,29 +214,33 @@ pub fn voice_start(app: &AppHandle, state: &Arc<AppState>) {
     let app = app.clone();
     let state = state.clone();
     thread::spawn(move || {
+        let current = |state: &AppState| -> bool {
+            let core = state.core.lock().unwrap();
+            core.voice.generation == generation && core.voice.active && !core.voice.cancel_start
+        };
         let helper = match ensure_voice_ready(&state) {
             Ok(path) => path,
             Err(error) => {
+                if !current(&state) {
+                    return;
+                }
                 crate::native::log(&state, &format!("voice build failed: {error}"));
                 finish_voice(&app, &state, Err(("Voice input is not available on this device.".into(), String::new())));
                 return;
             }
         };
-        {
-            let core = state.core.lock().unwrap();
-            if core.voice.cancel_start || !core.voice.active {
-                drop(core);
-                unregister_escape(&app, &state);
-                let mut core = state.core.lock().unwrap();
-                reset_voice(&mut core);
-                drop(core);
-                emit_snapshot(&app, &state);
-                return;
-            }
+        if !current(&state) {
+            return;
         }
-        let dir = state.home.join("voice").join(format!("{}-{}", now_ms(), std::process::id()));
+        let dir = state.home.join("voice").join(format!("{}-{}-{}", now_ms(), std::process::id(), generation));
         if fs::create_dir_all(&dir).is_err() {
-            finish_voice(&app, &state, Err(("Could not start voice input.".into(), String::new())));
+            if current(&state) {
+                finish_voice(&app, &state, Err(("Could not start voice input.".into(), String::new())));
+            }
+            return;
+        }
+        if !current(&state) {
+            let _ = fs::remove_dir_all(&dir);
             return;
         }
         let out_path = dir.join("out.json");
@@ -271,13 +290,28 @@ pub fn voice_start(app: &AppHandle, state: &Arc<AppState>) {
             }
             Err(error) => {
                 let _ = fs::remove_dir_all(&dir);
-                finish_voice(&app, &state, Err((format!("Could not start voice input: {error}"), String::new())));
+                if current(&state) {
+                    finish_voice(&app, &state, Err((format!("Could not start voice input: {error}"), String::new())));
+                }
                 return;
             }
         }
-        {
+        let session = VoiceSession { dir, out_path, stop_path, started_ms: now_ms(), stop_requested_ms: None };
+        let registered = {
             let mut core = state.core.lock().unwrap();
-            core.voice.session = Some(VoiceSession { dir, out_path, stop_path, started_ms: now_ms(), stop_requested_ms: None });
+            if core.voice.generation == generation && core.voice.active && !core.voice.cancel_start {
+                core.voice.session = Some(session.clone());
+                true
+            } else {
+                false
+            }
+        };
+        if !registered {
+            // Stopped while the helper was starting: never let a stale start
+            // overwrite or run beside a newer voice session.
+            kill_helper(&session, &state.platform);
+            cleanup_session(&session);
+            return;
         }
         emit_snapshot(&app, &state);
     });

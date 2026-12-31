@@ -1263,13 +1263,26 @@ class BlackBoxRunner:
                 for match in re.findall(r"-?\d[\d,]*(?:\.\d+)?", text):
                     numbers.add(match.replace(",", ""))
             expected_norm = expected.replace(",", "")
-            ok = expected_norm in numbers and not result.timeout and not result.error
+            final_numbers = {
+                match.replace(",", "")
+                for match in re.findall(r"-?\d[\d,]*(?:\.\d+)?", final)
+            }
+            display_found = expected_norm in numbers
+            answer_found = expected_norm in final_numbers
+            ok = (
+                display_found
+                and answer_found
+                and not result.timeout
+                and not result.error
+            )
             evidence.update(
                 {
                     "expected": expected,
                     "expression": params.get("expression"),
                     "calculator_texts": texts[-6:],
-                    "number_found": expected_norm in numbers,
+                    "calculator_reset": ctx.get("calculator_reset"),
+                    "number_found": display_found,
+                    "answer_number_found": answer_found,
                 }
             )
             return ok, evidence

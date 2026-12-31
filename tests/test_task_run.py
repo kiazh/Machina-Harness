@@ -29,6 +29,7 @@ from machina.core.task_run import (
     TASK_RUN_FORCE_EDIT_NUDGE,
     TASK_RUN_JOB_NUDGE,
     TASK_RUN_NETWORK_NUDGE,
+    TASK_RUN_OBSERVATION_FAILURE_TEXT,
     TASK_RUN_OBSERVATION_LOOP_TEXT,
     TASK_RUN_RECALL_LIMIT_TEXT,
     TASK_RUN_REPEAT_ACTION_TEXT,
@@ -1367,3 +1368,38 @@ def test_task_run_limits_context_bounds_delegated_turns_only() -> None:
     after = TaskRunPolicy(CHAT)
     assert after.max_turns == 500
     assert after.stop_reason(turns=1000, tool_calls=1000) is None
+
+
+def test_two_failed_observations_trigger_a_switch_approach_nudge() -> None:
+    policy = TaskRunPolicy(CHAT)
+    first = {
+        "tool": "computer",
+        "args": {"action": "read"},
+        "outcome": "failed",
+        "result_preview": "Error: Global application window inventory did not stabilize before deadline.",
+    }
+    second = {
+        "tool": "computer",
+        "args": {"action": "observe"},
+        "outcome": "completed",
+        "result_preview": "Error: Global application window inventory did not stabilize before deadline.",
+    }
+    policy.observe([first])
+    assert policy.observation_failure_loop is False
+    policy.observe([second])
+    assert policy.observation_failure_loop is True
+    assert policy.stop_reason() is None
+    assert TASK_RUN_OBSERVATION_FAILURE_TEXT in _collect_nudges(policy)
+
+    # A successful observation resets the failure streak.
+    policy.observe(
+        [
+            {
+                "tool": "computer",
+                "args": {"action": "observe", "app": "Discord"},
+                "outcome": "completed",
+                "result_preview": "app=Discord snapshot=s1 complete=True",
+            }
+        ]
+    )
+    assert policy._observation_failure_streak == 0

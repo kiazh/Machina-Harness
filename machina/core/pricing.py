@@ -30,6 +30,7 @@ provenance. Rate units are USD per million tokens.
 from __future__ import annotations
 
 import json
+import math
 from dataclasses import dataclass
 from typing import Any
 
@@ -125,7 +126,7 @@ def _entry_from_override(value: dict[str, Any], base: PriceEntry | None) -> Pric
             candidate = value[field]
             if isinstance(candidate, bool) or not isinstance(candidate, (int, float)):
                 return None
-            if candidate < 0:
+            if not math.isfinite(float(candidate)) or candidate < 0:
                 return None
             return float(candidate)
         return getattr(base, field, None) if base is not None else None

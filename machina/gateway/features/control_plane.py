@@ -39,7 +39,7 @@ from machina.core.config import config
 from machina.db.connection import db
 from machina.gateway.context import current_rpc_actor
 from machina.gateway.errors import INVALID_PARAMS, NOT_FOUND, OPERATION_FAILED, RpcError
-from machina.gateway.features._common import _bool, _int, _str
+from machina.gateway.features._common import _bool, _int, _require_local_transport, _str
 
 if TYPE_CHECKING:
     from machina.gateway.server import Gateway
@@ -104,7 +104,7 @@ async def worktrees_get(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
 
 
 async def worktrees_cleanup(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
-    del gw
+    _require_local_transport(gw, "worktrees.cleanup")
     worktree_id = _str(params, "worktreeId", max_len=64)
     if not _bool(params, "confirm", default=False):
         raise RpcError(INVALID_PARAMS, "confirm: true is required to clean up a worktree")
@@ -130,7 +130,7 @@ def _checks_param(params: dict[str, Any]) -> Any:
 
 
 async def ship_plan(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
-    del gw
+    _require_local_transport(gw, "ship.plan")
     worktree_id = _str(params, "worktreeId", required=False, max_len=64) or None
     workspace = _str(params, "workspace", required=False, max_len=1000)
     if not worktree_id and not workspace:
@@ -160,7 +160,7 @@ async def ship_plan(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
 
 
 async def ship_execute(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
-    del gw
+    _require_local_transport(gw, "ship.execute")
     ship_id = _str(params, "shipId", max_len=64)
     confirm = _bool(params, "confirm", default=False)
     digest = _str(params, "digest", required=False, max_len=128)
@@ -190,7 +190,7 @@ async def ship_list(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
 
 
 async def ship_abort(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
-    del gw
+    _require_local_transport(gw, "ship.abort")
     ship_id = _str(params, "shipId", max_len=64)
     try:
         ship = await ship_service.abort(ship_id, actor=_actor()["principal"])
@@ -440,7 +440,8 @@ def _trigger_create_params(params: dict[str, Any]) -> dict[str, Any]:
 
 
 async def triggers_create(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
-    gw.require_db()
+    if gw is not None:
+        gw.require_db()
     values = _trigger_create_params(params)
     try:
         trigger = await trigger_service.create(**values, actor=_actor()["principal"])
@@ -450,13 +451,15 @@ async def triggers_create(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]
 
 
 async def triggers_list(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
-    gw.require_db()
+    if gw is not None:
+        gw.require_db()
     limit = _int(params, "limit", 100, 1, 200)
     return {"triggers": await trigger_service.list(limit=limit)}
 
 
 async def triggers_get(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
-    gw.require_db()
+    if gw is not None:
+        gw.require_db()
     trigger = await trigger_service.get(_str(params, "triggerId", max_len=64))
     if trigger is None:
         raise RpcError(NOT_FOUND, "trigger not found")
@@ -464,7 +467,8 @@ async def triggers_get(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
 
 
 async def triggers_update(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
-    gw.require_db()
+    if gw is not None:
+        gw.require_db()
     trigger_id = _str(params, "triggerId", max_len=64)
     kwargs: dict[str, Any] = {"actor": _actor()["principal"]}
     if "enabled" in params:
@@ -489,7 +493,8 @@ async def triggers_update(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]
 
 
 async def triggers_delete(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
-    gw.require_db()
+    if gw is not None:
+        gw.require_db()
     trigger_id = _str(params, "triggerId", max_len=64)
     if not await trigger_service.delete(trigger_id, actor=_actor()["principal"]):
         raise RpcError(NOT_FOUND, "trigger not found")
@@ -497,14 +502,16 @@ async def triggers_delete(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]
 
 
 async def triggers_deliveries(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
-    gw.require_db()
+    if gw is not None:
+        gw.require_db()
     trigger_id = _str(params, "triggerId", max_len=64)
     limit = _int(params, "limit", 50, 1, 200)
     return {"deliveries": await trigger_service.list_deliveries(trigger_id, limit=limit)}
 
 
 async def triggers_delivery_get(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
-    gw.require_db()
+    if gw is not None:
+        gw.require_db()
     delivery = await trigger_service.get_delivery(_str(params, "deliveryId", max_len=64))
     if delivery is None:
         raise RpcError(NOT_FOUND, "delivery not found")
@@ -512,7 +519,8 @@ async def triggers_delivery_get(gw: Gateway, params: dict[str, Any]) -> dict[str
 
 
 async def triggers_approve(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
-    gw.require_db()
+    if gw is not None:
+        gw.require_db()
     try:
         delivery = await trigger_service.approve(
             _str(params, "deliveryId", max_len=64), actor=_actor()["principal"]
@@ -523,7 +531,8 @@ async def triggers_approve(gw: Gateway, params: dict[str, Any]) -> dict[str, Any
 
 
 async def triggers_reject(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
-    gw.require_db()
+    if gw is not None:
+        gw.require_db()
     try:
         delivery = await trigger_service.reject(
             _str(params, "deliveryId", max_len=64),

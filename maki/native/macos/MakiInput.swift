@@ -54,13 +54,13 @@ func serverRequest(_ object: [String: Any]) -> [String: Any] {
     switch action {
     case "global_move":
         guard let x = number(object["x"]), let y = number(object["y"]) else { return ["outcome": "unavailable", "detail": "missing coordinates"] }
-        batchMove(to: CGPoint(x: x, y: y), maxSteps: 6)
+        glideMove(to: CGPoint(x: x, y: y))
         return ["outcome": "ok"]
     case "global_click":
         var target = CGEvent(source: nil)?.location ?? .zero
         if let x = number(object["x"]), let y = number(object["y"]) {
             target = CGPoint(x: x, y: y)
-            batchMove(to: target, maxSteps: 6)
+            glideMove(to: target)
         }
         let buttonName = (object["button"] as? String) ?? "left"
         let count = max(1, min(2, (object["count"] as? Int) ?? 1))
@@ -217,6 +217,48 @@ func sendKey(_ name: String) -> Bool {
     }
     releaseModifiers(flags)
     return true
+}
+
+// Maki's own cursor motion: a fast, human-looking glide (quick launch, long
+// smooth deceleration, slight arc). Used when Maki acts for the operator;
+// paint batches keep batchMove for deterministic stroke throughput.
+func glideMove(to target: CGPoint) {
+    let start = CGEvent(source: nil)?.location ?? target
+    let dx = target.x - start.x
+    let dy = target.y - start.y
+    let distance = hypot(dx, dy)
+    if distance < 0.6 {
+        postButton(.mouseMoved, at: target, button: .left)
+        return
+    }
+    let duration = min(0.21, max(0.06, 0.05 + Double(distance) * 0.00021))
+    let frames = max(5, Int(duration * 120.0))
+    let arcSign: CGFloat = (dx * 0.6 + dy) >= 0 ? 1 : -1
+    let arc = min(20.0, distance * 0.04) * arcSign
+    let nx = -dy / distance
+    let ny = dx / distance
+    let started = Date()
+    for index in 1...frames {
+        let t = CGFloat(index) / CGFloat(frames)
+        // Fast ballistic launch with a soft, natural deceleration.
+        let eased = 1 - pow(1 - t, 2.4)
+        let bow = CGFloat(sin(Double.pi * Double(t)))
+        let point = CGPoint(
+            x: start.x + dx * eased + nx * arc * bow,
+            y: start.y + dy * eased + ny * arc * bow
+        )
+        postButton(.mouseMoved, at: point, button: .left)
+        let deadline = started.addingTimeInterval(duration * Double(t))
+        let wait = deadline.timeIntervalSinceNow
+        if wait > 0 { usleep(UInt32(min(wait, 0.02) * 1_000_000)) }
+    }
+    postButton(.mouseMoved, at: target, button: .left)
+}
+
+func glideCheck(to target: CGPoint) -> Bool {
+    guard owner(at: target) == frontPid else { return false }
+    glideMove(to: target)
+    return owner(at: target) == frontPid
 }
 
 func smoothMove(to target: CGPoint, steps: Int = 14) {
@@ -448,7 +490,7 @@ case "move", "click":
     guard let x = object["x"] as? Int, let y = object["y"] as? Int else { fail("unavailable", "missing coordinates") }
     let target = CGPoint(x: x, y: y)
     guard NSWorkspace.shared.frontmostApplication?.processIdentifier == frontPid else { fail("changed", "focus moved") }
-    guard movePointer(to: target) else { fail("changed", "target moved or changed owner") }
+    guard glideCheck(to: target) else { fail("changed", "target moved or changed owner") }
     if action == "click" {
         guard NSWorkspace.shared.frontmostApplication?.processIdentifier == frontPid else { fail("changed", "focus moved") }
         postMouse(.leftMouseDown, at: target, clicks: 1)
@@ -484,7 +526,7 @@ case "read":
 case "global_move":
     guard AXIsProcessTrusted() else { fail("permission", "Accessibility permission is required") }
     guard let x = number(object["x"]), let y = number(object["y"]) else { fail("unavailable", "missing coordinates") }
-    smoothMove(to: CGPoint(x: x, y: y))
+    glideMove(to: CGPoint(x: x, y: y))
     reply(["outcome": "ok"])
 case "global_click":
     guard AXIsProcessTrusted() else { fail("permission", "Accessibility permission is required") }
@@ -493,7 +535,7 @@ case "global_click":
     var target = CGEvent(source: nil)?.location ?? .zero
     if let x = number(object["x"]), let y = number(object["y"]) {
         target = CGPoint(x: x, y: y)
-        smoothMove(to: target)
+        glideMove(to: target)
     }
     let (downType, upType, button): (CGEventType, CGEventType, CGMouseButton) = {
         switch buttonName {

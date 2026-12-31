@@ -242,7 +242,9 @@ async def await_joined_bounded(operation, *, timeout: float, label: str) -> bool
     if task.cancelled():
         if caller_cancelled is not None:
             raise caller_cancelled
-        return True
+        # Self-cancelled work did not settle; never report it as retired.
+        record_failure("join.cancelled", asyncio.CancelledError(label))
+        return False
     error = task.exception()
     if error is not None:
         if caller_cancelled is not None:

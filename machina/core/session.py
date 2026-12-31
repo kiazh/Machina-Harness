@@ -456,6 +456,9 @@ class SessionManager:
                 await conn.execute(
                     "DELETE FROM context_archive WHERE session_id = ANY($1::uuid[])", ids
                 )
+                # Jobs are ON DELETE SET NULL by schema; an orphaned enabled
+                # job would be claimed and fail forever ("job has no session").
+                await conn.execute("DELETE FROM jobs WHERE session_id = ANY($1::uuid[])", ids)
                 result = await conn.execute("DELETE FROM sessions WHERE id = ANY($1::uuid[])", ids)
         await self._cache_invalidate(session_id)
 
@@ -509,6 +512,8 @@ class SessionManager:
                     "mem_consolidated_up_to",
                     "stagnation_stop",
                     "last_auto_compact_tokens",
+                    "compaction_boundary_msg_id",
+                    "compaction_summary",
                 ):
                     fork_state.pop(key, None)
                 state_msgpack = msgpack.packb(fork_state, use_bin_type=True)

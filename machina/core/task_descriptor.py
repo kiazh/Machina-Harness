@@ -373,7 +373,7 @@ def build_task_descriptor(
         )
 
     # --- constraints (sticky; explicit release only) --------------------------
-    constraints, released, query_constraints = _merge_constraints(state, text)
+    constraints, released, query_constraints = _merge_constraints(state, text_stripped)
     for constraint in constraints:
         source = "query" if constraint in query_constraints else "task_state"
         evidence.append(FactEvidence("constraints", constraint, source, "active constraint"))

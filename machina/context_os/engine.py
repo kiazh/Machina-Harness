@@ -716,6 +716,7 @@ def normalize_entries(raw_entries: Any, *, project: str, session: str) -> list[d
             raise ToolValidationError(
                 f"{field}.call_id must be a string (<= 80 chars)", field=f"{field}.call_id"
             )
+        call_id = redact_text(call_id.strip())[:80]
         source = raw.get("source", "")
         if source is None:
             source = ""
@@ -1178,6 +1179,9 @@ def make_compression_id(
     adaptive_l1: str | None = None,
     adaptive_l2: str | None = None,
     checkpoint_digest: str = "",
+    *,
+    kind: str = "",
+    source_label: str = "",
 ) -> str:
     options = {
         "span_id": span_id,
@@ -1186,6 +1190,8 @@ def make_compression_id(
         "adaptive_l1": adaptive_candidate(adaptive_l1) or "",
         "adaptive_l2": (adaptive_l2 or "").strip()[:600] if isinstance(adaptive_l2, str) else "",
         "checkpoint_digest": checkpoint_digest,
+        "kind": str(kind or ""),
+        "source_label": str(source_label or ""),
     }
     return "cx_" + sha256_hex(canonical_json(options))[:24]
 

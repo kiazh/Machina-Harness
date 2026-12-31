@@ -1,5 +1,7 @@
 use crate::state::{now_ms, snapshot_json, AppState, Core};
 use serde_json::{json, Value};
+use std::hash::Hasher;
+use std::io::{self, Write};
 use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
@@ -33,11 +35,12 @@ pub fn shell_metrics(state: &AppState, core: &Core, work_width: f64, work_height
     let notch_radius = if is_win { 17.0 } else { core.notch.radius.clamp(8.0, 20.0) };
     let notch_top_gap = if is_win { 7.0 } else { 0.0 };
     let surface_top = if is_win { 48.0 } else { notch_height + 4.0 };
-    let bar_height = surface_top + 129.0;
+    let bar_height = surface_top + 156.0;
+    let glance_width = 460.0_f64.min(work_width - 16.0).max(300.0);
+    let panel_width = 780.0_f64.min(work_width - 16.0).max(360.0);
     let compact_width = if is_win { 160.0 } else { notch_width };
     let compact_height = if is_win { 48.0 } else { notch_height };
-    let panel_height = (work_height - 26.0).clamp(460.0, 680.0).max(460.0);
-    let _ = work_width;
+    let panel_height = (work_height - 44.0).clamp(560.0, 760.0).max(520.0);
     json!({
         "platform": state.platform,
         "compactWidth": compact_width,
@@ -47,9 +50,9 @@ pub fn shell_metrics(state: &AppState, core: &Core, work_width: f64, work_height
         "notchRadius": notch_radius,
         "notchTopGap": notch_top_gap,
         "surfaceTop": surface_top,
-        "glanceWidth": 420.0,
+        "glanceWidth": glance_width,
         "glanceHeight": bar_height,
-        "panelWidth": 420.0,
+        "panelWidth": panel_width,
         "panelHeight": panel_height,
         "barHeight": bar_height,
     })
@@ -65,11 +68,47 @@ pub fn emit_shell(app: &AppHandle, state: &Arc<AppState>) {
     let _ = app.emit_to("presence", "maki:shell", payload);
 }
 
+struct HashSink<'a, H: Hasher>(&'a mut H);
+
+impl<H: Hasher> Write for HashSink<'_, H> {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.0.write(buf);
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+/// Send the presence snapshot only when its content changed. Status polls and
+/// event polls run many times per second while hot; skipping identical
+/// snapshots keeps the webview off the JSON parse and render path.
+static SNAPSHOT_EMIT_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 pub fn emit_snapshot(app: &AppHandle, state: &Arc<AppState>) {
+    // Serialize hash-check + emit so two threads cannot deliver an older
+    // snapshot after a newer one (which would leave the UI stale until the
+    // next state change).
+    let _emit_guard = SNAPSHOT_EMIT_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     let payload = {
         let core = state.core.lock().unwrap();
         snapshot_json(state, &core)
     };
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    if serde_json::to_writer(HashSink(&mut hasher), &payload).is_err() {
+        return;
+    }
+    let hash = hasher.finish();
+    {
+        let mut core = state.core.lock().unwrap();
+        if core.snapshot_hash == Some(hash) {
+            return;
+        }
+        core.snapshot_hash = Some(hash);
+    }
     let _ = app.emit_to("presence", "maki:state", payload);
 }
 
@@ -296,6 +335,13 @@ pub fn apply_shell_bounds(app: &AppHandle, state: &Arc<AppState>) {
     set_window_frame_atomic(app, &window, x, y, w, h);
 }
 
+/// Real pointer position converted into the overlay window's local canvas space.
+pub fn cursor_on_overlay(app: &AppHandle) -> Option<(f64, f64)> {
+    let (cursor_x, cursor_y) = crate::native::cursor_position()?;
+    let (mx, my, _, _) = monitor_logical(app);
+    Some((cursor_x - mx, cursor_y - my))
+}
+
 pub fn presence_local_pointer(app: &AppHandle, state: &Arc<AppState>) -> Option<(f64, f64)> {
     let (cursor_x, cursor_y) = crate::native::cursor_position()?;
     let (mx, my, mw, mh) = monitor_logical(app);
@@ -328,6 +374,14 @@ pub fn resize_presence(app: &AppHandle, state: &Arc<AppState>, height: f64) -> b
     true
 }
 
+/// Make the presence surface key so the glance input can accept typing
+/// without changing shells or pulling the full workspace open.
+pub fn focus_presence(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window("presence") {
+        let _ = window.set_focus();
+    }
+}
+
 pub fn open_panel(app: &AppHandle, state: &Arc<AppState>) {
     {
         let mut core = state.core.lock().unwrap();
@@ -344,6 +398,7 @@ pub fn open_panel(app: &AppHandle, state: &Arc<AppState>) {
     apply_shell_bounds(app, state);
     emit_shell(app, state);
     emit_snapshot(app, state);
+    crate::threads::warm(app, state);
     crate::poller::nudge();
     crate::poller::nudge_knowledge();
 }
@@ -378,6 +433,7 @@ pub fn show_glance(app: &AppHandle, state: &Arc<AppState>) {
     apply_shell_bounds(app, state);
     emit_shell(app, state);
     emit_snapshot(app, state);
+    crate::threads::nudge();
 }
 
 pub fn handle_notch_hover(app: &AppHandle, state: &Arc<AppState>, hovering: bool) {
@@ -440,21 +496,38 @@ pub fn handle_notch_hover(app: &AppHandle, state: &Arc<AppState>, hovering: bool
 /// depend on renderer mouseenter/mouseleave alone.
 pub fn poll_pointer_hover(app: &AppHandle, state: &Arc<AppState>, local_x: f64, local_y: f64) {
     let (_, _, mw, mh) = monitor_logical(app);
-    let (shell, window_width, notch_width, notch_height, surface_top, bar_height, active_height) = {
+    let (
+        shell,
+        window_width,
+        glance_width,
+        notch_width,
+        notch_height,
+        surface_top,
+        active_height,
+    ) = {
         let core = state.core.lock().unwrap();
         let metrics = shell_metrics(state, &core, mw, mh);
         let notch_width = metrics["notchWidth"].as_f64().unwrap_or(209.0);
         let notch_height = metrics["notchHeight"].as_f64().unwrap_or(38.0);
         let surface_top = metrics["surfaceTop"].as_f64().unwrap_or(42.0);
-        let bar_height = metrics["barHeight"].as_f64().unwrap_or(171.0);
-        let panel_height = metrics["panelHeight"].as_f64().unwrap_or(680.0);
-        let window_width = metrics["panelWidth"].as_f64().unwrap_or(420.0).min(mw);
+        let bar_height = metrics["barHeight"].as_f64().unwrap_or(200.0);
+        let panel_height = metrics["panelHeight"].as_f64().unwrap_or(720.0);
+        let glance_width = metrics["glanceWidth"].as_f64().unwrap_or(460.0);
+        let window_width = metrics["panelWidth"].as_f64().unwrap_or(780.0).min(mw);
         let active_height = if core.presence_active_height > 0.0 {
             core.presence_active_height.clamp(bar_height, panel_height)
         } else {
             bar_height
         };
-        (core.shell.clone(), window_width, notch_width, notch_height, surface_top, bar_height, active_height)
+        (
+            core.shell.clone(),
+            window_width,
+            glance_width,
+            notch_width,
+            notch_height,
+            surface_top,
+            active_height,
+        )
     };
     let _ = surface_top;
     let inside = match shell.as_str() {
@@ -466,10 +539,11 @@ pub fn poll_pointer_hover(app: &AppHandle, state: &Arc<AppState>, local_x: f64, 
                 && local_y <= notch_height + 1.0
         }
         "glance" => {
-            local_x >= -1.0
-                && local_x <= window_width + 1.0
+            let left = (window_width - glance_width) / 2.0;
+            local_x >= left - 1.0
+                && local_x <= left + glance_width + 1.0
                 && local_y >= -1.0
-                && local_y <= bar_height + 1.0
+                && local_y <= active_height + 1.0
         }
         "panel" => {
             local_x >= -1.0
@@ -480,12 +554,15 @@ pub fn poll_pointer_hover(app: &AppHandle, state: &Arc<AppState>, local_x: f64, 
         _ => false,
     };
 
-    // While an instant paint job is driving the system cursor, the presence
-    // window must be fully click-through even if its open bar overlaps the
-    // paint window; otherwise it would swallow strokes in the middle of the
-    // board. The bar stays visible and returns to normal capture afterwards.
-    let instant_busy = state.core.lock().unwrap().instant_busy;
-    let want_capture = inside && !instant_busy;
+    // While an instant paint job or one of Maki's own desktop actions is
+    // driving the pointer, the presence window stays click-through so it never
+    // steals strokes or opens itself in the middle of the work.
+    let (instant_busy, cursor_driving) = {
+        let core = state.core.lock().unwrap();
+        (core.instant_busy, core.cursor_active)
+    };
+    let suppress = instant_busy || cursor_driving;
+    let want_capture = inside && !suppress;
     let toggle_capture = {
         let mut core = state.core.lock().unwrap();
         if core.accepts_pointer != want_capture {
@@ -500,7 +577,7 @@ pub fn poll_pointer_hover(app: &AppHandle, state: &Arc<AppState>, local_x: f64, 
             let _ = window.set_ignore_cursor_events(!want_capture);
         }
     }
-    if instant_busy {
+    if suppress {
         return;
     }
 

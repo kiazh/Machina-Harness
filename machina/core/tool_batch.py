@@ -67,6 +67,7 @@ _TOOL_TIMEOUTS: dict[str, float] = {
     "web_search": 45.0,
     "web_extract": 45.0,
     "web_research": 120.0,
+    "resident_learn": 120.0,
     "web_crawl": 120.0,
     # One public page load + settle + text read. The tool itself is bounded
     # at 45 s goto + 8 s settle; leave room for browser start/teardown.
@@ -441,11 +442,9 @@ class ToolBatchExecutor:
                 )
                 continue
 
-            expanded = self._expanded_plan(tc, tool_name, tool_args, call_id, can_recover_output)
-            if expanded is not None:
-                planned.append(expanded)
-                continue
-
+            # Check the called tool against this step's surface BEFORE
+            # expanding tool_invoke: a model must not invoke a wrapper that
+            # the current step does not advertise in order to reach a target.
             denied = self._denial_result(tool_name, session_id, allowed_tool_names)
             if denied is not None:
                 planned.append(
@@ -457,6 +456,11 @@ class ToolBatchExecutor:
                         "call_id": call_id,
                     }
                 )
+                continue
+
+            expanded = self._expanded_plan(tc, tool_name, tool_args, call_id, can_recover_output)
+            if expanded is not None:
+                planned.append(expanded)
                 continue
 
             planned.append(
@@ -758,7 +762,11 @@ class ToolBatchExecutor:
         mask_turn_contact(item, tool_name)
         item["elapsed_ms"] = (time.monotonic() - run.start) * 1000
         emit_tool_hook(
-            "tool.after", session_id, tool_name, result=result, elapsed_ms=int(item["elapsed_ms"])
+            "tool.after",
+            session_id,
+            tool_name,
+            result=item["result"],
+            elapsed_ms=int(item["elapsed_ms"]),
         )
 
     async def _invoke_tool(self, run: _ToolRun) -> bool:
@@ -942,12 +950,33 @@ class ToolBatchExecutor:
 
         execution = asyncio.create_task(execute())
         try:
-            result = (
-                await execution
-                if run.tool_name == "delegate"
-                else await asyncio.wait_for(execution, timeout=run.timeout)
-            )
+            if run.tool_name == "delegate":
+                result = await execution
+            else:
+                # asyncio.wait_for waits for cancellation to finish on timeout,
+                # so a tool that ignores cancellation could defeat the deadline.
+                # Bound the cancellation join explicitly instead.
+                done, _pending = await asyncio.wait({execution}, timeout=run.timeout)
+                if execution not in done:
+                    execution.cancel()
+                    await asyncio.wait(
+                        {execution}, timeout=_CANCEL_JOIN_TIMEOUT_SECONDS
+                    )
+
+                    def _consume_late(task: asyncio.Task[Any]) -> None:
+                        try:
+                            task.exception()
+                        except BaseException:
+                            pass
+
+                    if not execution.done():
+                        execution.add_done_callback(_consume_late)
+                    raise TimeoutError(
+                        f"tool '{run.tool_name}' timed out after {run.timeout:g}s"
+                    )
+                result = execution.result()
         except asyncio.CancelledError:
+            execution.cancel()
 
             async def finish_execution():
                 outcomes = await asyncio.gather(execution, return_exceptions=True)

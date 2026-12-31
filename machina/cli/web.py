@@ -72,7 +72,13 @@ def probe_health(base_url: str, *, timeout: float = 1.0) -> dict[str, Any] | Non
         body = response.json()
     except ValueError:
         return None
-    return body if isinstance(body, dict) and body.get("status") == "ok" else None
+    # Never treat an arbitrary local service that merely answers /health with
+    # {"status":"ok"} as Machina: mint_pairing_code_http would hand it the
+    # operator API key. Require the Machina service marker (or our version
+    # marker on older servers that predate the service field).
+    if not isinstance(body, dict) or body.get("status") != "ok":
+        return None
+    return body if body.get("service") == "machina" else None
 
 
 def mint_pairing_code_http(

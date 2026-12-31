@@ -215,6 +215,14 @@ async def _build_input(
         first = messages[0]
         if first.get("role") in ("user", "system") and not first.get("tool_calls"):
             kinds[0] = "required"
+        # The live user instruction is not necessarily message 0 (history may
+        # already contain earlier turns). Pin the newest user message too so
+        # projection can never omit or summarise the active request.
+        for index in range(len(messages) - 1, -1, -1):
+            candidate = messages[index]
+            if candidate.get("role") == "user" and not candidate.get("tool_calls"):
+                kinds[index] = "required"
+                break
 
     units = provider_messages_to_units(
         messages,

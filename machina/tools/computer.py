@@ -70,6 +70,11 @@ _MUTATING_ACTIONS = {
 }
 _SCROLL_DIRECTIONS = {"up", "down", "left", "right"}
 _inside_lock: ContextVar[bool] = ContextVar("computer_inside_lock", default=False)
+# The app this worker most recently launched or targeted. Follow-up read /
+# observe / locate calls without an explicit app stay in that app instead of
+# scanning the whole desktop (which is slow and can time out when windows
+# animate, and can accidentally read an unrelated frontmost window).
+_active_app: ContextVar[str] = ContextVar("computer_active_app", default="")
 
 
 def _error(message: str) -> Exception:
@@ -86,10 +91,33 @@ def _binary() -> str | None:
     return shutil.which("agent-desktop")
 
 
+async def _frontmost_app_hint() -> str:
+    """Best-effort name of the frontmost app, without a full window inventory."""
+    fast = default_fast_input()
+    if fast.available:
+        try:
+            current = await asyncio.to_thread(fast.frontmost) or {}
+            name = str(current.get("name") or current.get("bundle_id") or "").strip()
+            if name:
+                return name
+        except Exception:
+            pass
+    try:
+        payload = await _run_agent_desktop(["list-windows", "--timeout-ms", "1200"])
+        for window in payload.get("data") or []:
+            if isinstance(window, dict) and window.get("is_focused"):
+                name = str(window.get("app_name") or "").strip()
+                if name:
+                    return name
+    except Exception:
+        pass
+    return ""
+
+
 async def _focus_native_window(app: str) -> bool:
     """Bring a native app window forward for physical delivery."""
     fast = default_fast_input()
-    if fast.available and fast.is_frontmost(app):
+    if fast.available and await asyncio.to_thread(fast.is_frontmost, app):
         return True
     try:
         await _run_agent_desktop(
@@ -227,7 +255,7 @@ async def _prompt_candidates() -> list[str]:
 
     fast = default_fast_input()
     if fast.available:
-        current = fast.frontmost()
+        current = await asyncio.to_thread(fast.frontmost)
         if current:
             add(current.get("name") or current.get("bundle_id"))
     try:
@@ -745,6 +773,37 @@ def action_spec(args: dict[str, Any], *, session_id: str = "") -> dict:
         return sketch_spec(
             {"steps": args.get("sketch") if args.get("sketch") is not None else args.get("steps")}
         )
+    capabilities = ["desktop"]
+    if action == "run":
+        # A run batch executes nested browser steps directly in-process. Bind
+        # their real policy capabilities into the single outer request so a
+        # send/control step can never hide behind the generic `desktop` label.
+        for step in list(args.get("steps") or []):
+            if not isinstance(step, dict):
+                continue
+            step_action = str(step.get("action") or "").strip().lower()
+            if step_action not in {"browser", "open_url"}:
+                continue
+            routed = _browser_args(
+                {
+                    "url": step.get("url"),
+                    "site": step.get("site"),
+                    "command": step.get("command"),
+                    "args": step.get("args"),
+                    "session": step.get("session"),
+                    "timeout": step.get("timeout"),
+                },
+                session_id=session_id,
+            )
+            backend = _browser_backend(str(step.get("backend") or "auto"), routed["site"])
+            nested = (
+                _private_browser_spec(routed)
+                if backend == "private"
+                else opencli_action_spec(routed)
+            )
+            for capability in nested.get("capabilities") or []:
+                if capability not in capabilities:
+                    capabilities.append(str(capability))
     return {
         "operation": "tool.computer",
         "targets": [
@@ -757,7 +816,7 @@ def action_spec(args: dict[str, Any], *, session_id: str = "") -> dict:
                 240,
             )
         ],
-        "capabilities": ["desktop"],
+        "capabilities": capabilities,
         "content": json.dumps(args, sort_keys=True, ensure_ascii=False),
         "network": [],
     }
@@ -932,6 +991,9 @@ async def computer(
     """Route one computer-use operation to the best available backend."""
     action = str(action or "").strip()
     ref = _clean_ref(ref)
+    app = (app or "").strip()
+    if app and action not in {"browser", "open_url", "list_apps", "list_windows"}:
+        _active_app.set(app)
     if action == "instant":
         try:
             parsed = instant_command(text)
@@ -956,9 +1018,10 @@ async def computer(
         target_name = text.strip() or label.strip()
         if not target_name:
             raise _error("locate requires text with a control label")
+        target_app = app.strip() or _active_app.get()
         argv = ["snapshot", "--interactive-only", "--compact", "--timeout-ms", "5000"]
-        if app.strip():
-            argv.extend(["--app", app.strip()])
+        if target_app:
+            argv.extend(["--app", target_app])
         payload = await _run_agent_desktop(argv)
         try:
             found = locate_control(payload, target_name)
@@ -1013,7 +1076,18 @@ async def computer(
             argv = ["list-windows", "--timeout-ms", "5000"]
             if app.strip():
                 argv.extend(["--app", app.strip()])
-            return _windows_text(await _run_agent_desktop(argv))
+            try:
+                return _windows_text(await _run_agent_desktop(argv))
+            except Exception as error:
+                scoped = app.strip() or _active_app.get() or await _frontmost_app_hint()
+                if not scoped or "did not stabilize" not in str(error).casefold():
+                    raise
+                _active_app.set(scoped)
+                return _windows_text(
+                    await _run_agent_desktop(
+                        ["list-windows", "--timeout-ms", "3000", "--app", scoped]
+                    )
+                )
         if action == "prompt":
             explicit = app.strip()
             candidates = [explicit] if explicit else await _prompt_candidates()
@@ -1082,13 +1156,34 @@ async def computer(
                 f"Available: {', '.join(labels) or '(none)'}"
             )
         if action in {"observe", "read"}:
-            argv = ["snapshot"]
-            if action == "observe":
-                argv.append("--interactive-only")
-            argv.extend(["--compact", "--include-bounds", "--timeout-ms", "5000"])
-            if app.strip():
-                argv.extend(["--app", app.strip()])
-            payload = await _run_agent_desktop(argv)
+            target_app = app.strip() or _active_app.get()
+            if not target_app:
+                target_app = await _frontmost_app_hint()
+                if target_app:
+                    _active_app.set(target_app)
+
+            def snapshot_argv(app_name: str) -> list[str]:
+                argv = ["snapshot"]
+                if action == "observe":
+                    argv.append("--interactive-only")
+                argv.extend(["--compact", "--include-bounds", "--timeout-ms", "5000"])
+                if app_name:
+                    argv.extend(["--app", app_name])
+                return argv
+
+            try:
+                payload = await _run_agent_desktop(snapshot_argv(target_app))
+            except Exception as error:
+                fallback = await _frontmost_app_hint() if not target_app else ""
+                if (
+                    fallback
+                    and fallback != target_app
+                    and "did not stabilize" in str(error).casefold()
+                ):
+                    payload = await _run_agent_desktop(snapshot_argv(fallback))
+                    _active_app.set(fallback)
+                else:
+                    raise
             return _snapshot_text(payload, text_only=(action == "read" and bool(text_only)))
         if action in {"click", "double_click", "focus", "check", "uncheck"}:
             if not ref.strip():
@@ -1128,7 +1223,7 @@ async def computer(
                 if headed and fast_input_enabled():
                     fast = default_fast_input()
                     if fast.available and await _focus_native_window(app.strip()):
-                        if fast.type_text(text):
+                        if await asyncio.to_thread(fast.type_text, text):
                             return "typed"
                         raise _error(
                             "Fast typing failed after focusing the target; observe before retrying."
@@ -1141,8 +1236,8 @@ async def computer(
                 if fast.available:
                     point = await _ref_center(ref)
                     if point and await _focus_native_window(app):
-                        if fast.click(point[0], point[1]):
-                            if fast.type_text(text):
+                        if await asyncio.to_thread(fast.click, point[0], point[1]):
+                            if await asyncio.to_thread(fast.type_text, text):
                                 return "typed"
                             raise _error(
                                 "Fast typing failed after focusing the target; "
@@ -1157,6 +1252,22 @@ async def computer(
         if action == "set_value":
             if not ref.strip():
                 raise _error("set_value requires a snapshot ref")
+            # On macOS headed runs, replace the field through fast input so an
+            # existing query is selected and cleared first; agent-desktop's
+            # set-value on some search fields appended to the old text.
+            if sys.platform == "darwin" and headed and fast_input_enabled():
+                fast = default_fast_input()
+                if fast.available:
+                    point = await _ref_center(ref.strip())
+                    target_app = app.strip() or _active_app.get()
+                    if point and (not target_app or await _focus_native_window(target_app)):
+                        if (
+                            await asyncio.to_thread(fast.click, point[0], point[1])
+                            and await asyncio.to_thread(fast.key, "cmd+a")
+                            and await asyncio.to_thread(fast.key, "backspace")
+                        ):
+                            if not text or await asyncio.to_thread(fast.type_text, text):
+                                return "value set"
             await _run_agent_desktop(
                 ["set-value", ref.strip(), "--stdin", "--timeout-ms", "5000"],
                 stdin_text=_typed_stdin(text),
@@ -1210,7 +1321,11 @@ async def computer(
                 raise _error("press requires a key combo")
             if headed and app.strip() and fast_input_enabled():
                 fast = default_fast_input()
-                if fast.available and await _focus_native_window(app) and fast.key(key.strip()):
+                if (
+                    fast.available
+                    and await _focus_native_window(app)
+                    and await asyncio.to_thread(fast.key, key.strip())
+                ):
                     return "pressed"
             argv = ["press", key.strip()]
             if app.strip():
@@ -1228,11 +1343,13 @@ async def computer(
             ):
                 fast_launch = await _fast_launch_macos(app.strip(), bundle.strip())
                 if fast_launch is not None:
+                    _active_app.set(target_app)
                     return fast_launch
             argv = ["launch", target_app, "--timeout", "30000"]
             if headed:
                 argv.insert(2, "--activate")
             await _run_agent_desktop(argv, timeout=45, headed=headed)
+            _active_app.set(target_app)
             return "launched"
         if action in {"browser", "open_url"}:
             from machina.tools.agents import current_session_id
@@ -1273,12 +1390,14 @@ async def computer(
             target_bundle = bundle.strip() or app.strip()
             if not target_bundle or not steps:
                 raise _error("desktop requires bundle (or app) and steps")
-            return await _run_desktop_action(target_bundle, label or "Desktop sequence", steps)
+            return await _run_desktop_action(
+                target_bundle, label or "Desktop sequence", steps, tool_name="computer"
+            )
         if action == "press_control":
             target_bundle = bundle.strip() or app.strip()
             if not target_bundle or not label.strip():
                 raise _error("press_control requires bundle (or app) and label")
-            return await _run_desktop_action(target_bundle, label.strip())
+            return await _run_desktop_action(target_bundle, label.strip(), tool_name="computer")
         if action == "sketch":
             from machina.resident.sketch import execute as run_sketch
 
@@ -1319,6 +1438,8 @@ async def _run_batch(
         ),
         "",
     )
+    if not verify_app:
+        verify_app = _active_app.get()
     if "." in verify_app and " " not in verify_app and "/" not in verify_app:
         try:
             verify_app = await asyncio.to_thread(_bundle_display_name, verify_app) or verify_app
@@ -1445,19 +1566,23 @@ async def _run_batch(
                 if fast is not None:
                     if action == "press":
                         chord = str(call.get("key") or "")
-                        if chord and fast.key(chord):
+                        if chord and await asyncio.to_thread(fast.key, chord):
                             output = "pressed"
                             handled = True
                     elif action == "type":
                         ref = str(call.get("ref") or "")
                         if ref:
                             point = await _ref_center(ref)
-                            if not point or not fast.click(point[0], point[1]):
+                            if not point or not await asyncio.to_thread(
+                                fast.click, point[0], point[1]
+                            ):
                                 point = None
                         else:
                             point = True
                         if point:
-                            if fast.type_text(str(call.get("text") or "")):
+                            if await asyncio.to_thread(
+                                fast.type_text, str(call.get("text") or "")
+                            ):
                                 output = "typed"
                                 handled = True
                             else:
@@ -1468,7 +1593,9 @@ async def _run_batch(
                     elif action in {"click", "double_click"}:
                         point = await _ref_center(str(call.get("ref") or ""))
                         count = 2 if action == "double_click" else 1
-                        if point and fast.click(point[0], point[1], count=count):
+                        if point and await asyncio.to_thread(
+                            fast.click, point[0], point[1], count=count
+                        ):
                             output = "double-clicked" if count == 2 else "clicked"
                             handled = True
             if not handled:

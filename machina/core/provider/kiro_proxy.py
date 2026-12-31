@@ -257,8 +257,15 @@ def clear_catalog_cache() -> None:
 
 
 def _is_loopback_url(url: str) -> bool:
+    import ipaddress
+
     host = (urlsplit(url).hostname or "").strip().lower()
-    return host in {"localhost", "::1"} or host.startswith("127.")
+    if host == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
 
 
 def gateway_reachable(url: str | None = None, *, timeout: float = PROBE_TIMEOUT_SECONDS) -> bool:

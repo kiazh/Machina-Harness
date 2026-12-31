@@ -18,7 +18,12 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
-from machina.api.auth import require_principal
+from machina.api.auth import AuthContext, require_operator
+from machina.api.team_guard import (
+    require_optional_session_access,
+    require_session_access,
+    visible_session_ids,
+)
 from machina.control_plane.triggers import (
     DEFAULT_RATE_LIMIT,
     MAX_PAYLOAD_DEFAULT,
@@ -69,9 +74,10 @@ def _require_enabled() -> None:
 @router.post("/api/v1/triggers")
 async def create_trigger(
     req: TriggerCreateRequest,
-    principal: str = Depends(require_principal),
+    auth: AuthContext = Depends(require_operator),
 ) -> dict[str, Any]:
     _require_enabled()
+    await require_session_access(auth, req.sessionId, "write")
     try:
         trigger = await trigger_service.create(
             name=req.name,
@@ -83,7 +89,7 @@ async def create_trigger(
             require_approval=req.requireApproval,
             max_payload_bytes=req.maxPayloadBytes,
             rate_limit_per_minute=req.rateLimitPerMinute,
-            actor=principal,
+            actor=auth.principal,
         )
     except TriggerError as error:
         raise _trigger_error(error) from None
@@ -91,20 +97,42 @@ async def create_trigger(
 
 
 @router.get("/api/v1/triggers")
-async def list_triggers(_principal: str = Depends(require_principal)) -> dict[str, Any]:
+async def list_triggers(auth: AuthContext = Depends(require_operator)) -> dict[str, Any]:
     try:
-        return {"triggers": await trigger_service.list()}
+        triggers = await trigger_service.list()
     except TriggerError as error:
         raise _trigger_error(error) from None
+    visible = await visible_session_ids(auth)
+    if visible is not None:
+        allowed = {str(item) for item in visible}
+        triggers = [t for t in triggers if str(t.get("sessionId") or "") in allowed]
+    return {"triggers": triggers}
+
+
+async def _trigger_for_access(auth: AuthContext, trigger_id: str, action: str) -> dict[str, Any]:
+    trigger = await trigger_service.get(trigger_id)
+    if trigger is None:
+        raise HTTPException(404, "trigger not found")
+    await require_optional_session_access(auth, trigger.get("sessionId"), action)
+    return trigger
+
+
+async def _delivery_for_access(auth: AuthContext, delivery_id: str, action: str) -> dict[str, Any]:
+    delivery = await trigger_service.get_delivery(delivery_id)
+    if delivery is None:
+        raise HTTPException(404, "delivery not found")
+    trigger = await trigger_service.get(str(delivery.get("triggerId") or ""))
+    await require_optional_session_access(
+        auth, trigger.get("sessionId") if trigger else None, action
+    )
+    return delivery
 
 
 @router.get("/api/v1/triggers/{trigger_id}")
 async def get_trigger(
-    trigger_id: str, _principal: str = Depends(require_principal)
+    trigger_id: str, auth: AuthContext = Depends(require_operator)
 ) -> dict[str, Any]:
-    trigger = await trigger_service.get(trigger_id)
-    if trigger is None:
-        raise HTTPException(404, "trigger not found")
+    trigger = await _trigger_for_access(auth, trigger_id, "read")
     return {"trigger": trigger}
 
 
@@ -112,12 +140,13 @@ async def get_trigger(
 async def update_trigger(
     trigger_id: str,
     req: TriggerUpdateRequest,
-    principal: str = Depends(require_principal),
+    auth: AuthContext = Depends(require_operator),
 ) -> dict[str, Any]:
+    await _trigger_for_access(auth, trigger_id, "write")
     try:
         trigger = await trigger_service.update(
             trigger_id,
-            actor=principal,
+            actor=auth.principal,
             enabled=req.enabled,
             allowed_events=req.allowedEvents,
             prompt_template=req.promptTemplate,
@@ -133,9 +162,10 @@ async def update_trigger(
 
 @router.delete("/api/v1/triggers/{trigger_id}")
 async def delete_trigger(
-    trigger_id: str, principal: str = Depends(require_principal)
+    trigger_id: str, auth: AuthContext = Depends(require_operator)
 ) -> dict[str, Any]:
-    if not await trigger_service.delete(trigger_id, actor=principal):
+    await _trigger_for_access(auth, trigger_id, "write")
+    if not await trigger_service.delete(trigger_id, actor=auth.principal):
         raise HTTPException(404, "trigger not found")
     return {"deleted": True, "id": trigger_id}
 
@@ -143,31 +173,28 @@ async def delete_trigger(
 @router.get("/api/v1/triggers/{trigger_id}/deliveries")
 async def list_trigger_deliveries(
     trigger_id: str,
-    principal: str = Depends(require_principal),
+    auth: AuthContext = Depends(require_operator),
 ) -> dict[str, Any]:
-    trigger = await trigger_service.get(trigger_id)
-    if trigger is None:
-        raise HTTPException(404, "trigger not found")
+    await _trigger_for_access(auth, trigger_id, "read")
     return {"deliveries": await trigger_service.list_deliveries(trigger_id)}
 
 
 @router.get("/api/v1/trigger-deliveries/{delivery_id}")
 async def get_trigger_delivery(
-    delivery_id: str, _principal: str = Depends(require_principal)
+    delivery_id: str, auth: AuthContext = Depends(require_operator)
 ) -> dict[str, Any]:
-    delivery = await trigger_service.get_delivery(delivery_id)
-    if delivery is None:
-        raise HTTPException(404, "delivery not found")
+    delivery = await _delivery_for_access(auth, delivery_id, "read")
     return {"delivery": delivery}
 
 
 @router.post("/api/v1/trigger-deliveries/{delivery_id}/approve")
 async def approve_trigger_delivery(
-    delivery_id: str, principal: str = Depends(require_principal)
+    delivery_id: str, auth: AuthContext = Depends(require_operator)
 ) -> dict[str, Any]:
     _require_enabled()
+    await _delivery_for_access(auth, delivery_id, "write")
     try:
-        delivery = await trigger_service.approve(delivery_id, actor=principal)
+        delivery = await trigger_service.approve(delivery_id, actor=auth.principal)
     except TriggerError as error:
         raise _trigger_error(error) from None
     return {"delivery": delivery}
@@ -175,10 +202,11 @@ async def approve_trigger_delivery(
 
 @router.post("/api/v1/trigger-deliveries/{delivery_id}/reject")
 async def reject_trigger_delivery(
-    delivery_id: str, principal: str = Depends(require_principal)
+    delivery_id: str, auth: AuthContext = Depends(require_operator)
 ) -> dict[str, Any]:
+    await _delivery_for_access(auth, delivery_id, "write")
     try:
-        delivery = await trigger_service.reject(delivery_id, actor=principal)
+        delivery = await trigger_service.reject(delivery_id, actor=auth.principal)
     except TriggerError as error:
         raise _trigger_error(error) from None
     return {"delivery": delivery}

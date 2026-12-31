@@ -262,6 +262,27 @@ def export_bundle(
     if root.exists() and root.is_symlink():
         raise BundleError("output directory must not be a symlink")
     root.mkdir(parents=True, exist_ok=True, mode=0o700)
+    # Remove files listed by a previous bundle manifest that are not part of
+    # this export so stale artifacts cannot linger next to the fresh bundle.
+    previous_manifest = root / "bundle-manifest.json"
+    if previous_manifest.is_file() and not previous_manifest.is_symlink():
+        try:
+            previous = parse_strict_json(previous_manifest.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            previous = None
+        if isinstance(previous, dict):
+            for item in previous.get("files") or []:
+                if not isinstance(item, dict):
+                    continue
+                rel = safe_relative_path(item.get("path"))
+                if not rel or rel in files:
+                    continue
+                stale = root / rel
+                try:
+                    if stale.is_file() and not stale.is_symlink():
+                        stale.unlink()
+                except OSError:
+                    pass
     for relative, data in files.items():
         _write_bundle_file(root, relative, data)
     return {

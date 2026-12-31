@@ -718,10 +718,13 @@ def setup(
             raise typer.Exit(1) from None
         for key, desc, default, hidden in prompts:
             current = existing.get(key, "")
-            shown_default = default or ("" if hidden else current)
-            if hidden and current.strip():
+            # A database URL can embed a password: always hide it and never
+            # display the current value as a default.
+            secret_entry = hidden or key == "DATABASE_URL"
+            shown_default = default or ("" if secret_entry else current)
+            if secret_entry and current.strip():
                 prompt_text = f"{key} ({desc}) [currently set — Enter to keep]"
-            elif hidden:
+            elif secret_entry:
                 prompt_text = f"{key} ({desc}) [Enter to skip]"
             elif current.strip():
                 prompt_text = f"{key} [Enter to keep]"
@@ -731,15 +734,15 @@ def setup(
             try:
                 answer = typer.prompt(
                     prompt_text,
-                    default=shown_default,
-                    hide_input=hidden,
-                    show_default=bool(shown_default) and not hidden,
+                    default=shown_default if not key == "DATABASE_URL" else "",
+                    hide_input=secret_entry,
+                    show_default=bool(shown_default) and not secret_entry,
                 )
             except (typer.Abort, KeyboardInterrupt):
                 console.print("\n[dim]Setup cancelled.[/dim]")
                 raise typer.Exit(1) from None
             answer = (answer or "").strip()
-            if hidden and not answer and current.strip():
+            if secret_entry and not answer and current.strip():
                 continue  # keep existing secret
             if not hidden and not answer and current.strip():
                 continue
@@ -1148,15 +1151,42 @@ def _shim_points_at(shim_text: str, app_root: str) -> bool:
     return False
 
 
+def _trusted_tool(name: str, candidates: tuple[str, ...]) -> str | None:
+    """Resolve a maintenance binary from fixed absolute locations only.
+
+    Never execute a PATH-resolved command here: maintenance runs with elevated
+    destructive powers and a poisoned PATH must not redirect it.
+    """
+    for candidate in candidates:
+        path = Path(candidate)
+        if path.is_file() and os.access(path, os.X_OK):
+            return str(path)
+    return None
+
+
+_DOCKER_CANDIDATES = (
+    "/usr/local/bin/docker",
+    "/opt/homebrew/bin/docker",
+    "/usr/bin/docker",
+    "/Applications/Docker.app/Contents/Resources/bin/docker",
+)
+_BREW_CANDIDATES = (
+    "/opt/homebrew/bin/brew",
+    "/usr/local/bin/brew",
+    "/home/linuxbrew/.linuxbrew/bin/brew",
+)
+
+
 def _docker_container_exists(name: str = "machina-db") -> bool:
     """True when a docker container called *name* exists (running or stopped)."""
-    if shutil.which("docker") is None:
+    docker = _trusted_tool("docker", _DOCKER_CANDIDATES)
+    if docker is None:
         return False
     try:
         import subprocess
 
         out = subprocess.run(
-            ["docker", "ps", "-a", "--format", "{{.Names}}"],
+            [docker, "ps", "-a", "--format", "{{.Names}}"],
             capture_output=True,
             text=True,
             timeout=15,
@@ -1172,7 +1202,10 @@ def _remove_docker_container(name: str = "machina-db") -> tuple[bool, str]:
     """Stop and remove the docker container."""
     import subprocess
 
-    for action in (["docker", "stop", name], ["docker", "rm", name]):
+    docker = _trusted_tool("docker", _DOCKER_CANDIDATES)
+    if docker is None:
+        return False, "docker is not installed in a trusted location"
+    for action in ([docker, "stop", name], [docker, "rm", name]):
         try:
             out = subprocess.run(action, capture_output=True, text=True, timeout=60)
         except (OSError, subprocess.SubprocessError) as e:
@@ -1187,11 +1220,12 @@ def _brew_postgres_present() -> bool:
     import subprocess
     import sys
 
-    if not sys.platform.startswith("darwin") or shutil.which("brew") is None:
+    brew = _trusted_tool("brew", _BREW_CANDIDATES)
+    if not sys.platform.startswith("darwin") or brew is None:
         return False
     try:
         out = subprocess.run(
-            ["brew", "--prefix", "postgresql@16"], capture_output=True, text=True, timeout=15
+            [brew, "--prefix", "postgresql@16"], capture_output=True, text=True, timeout=15
         )
     except (OSError, subprocess.SubprocessError):
         return False
@@ -1202,9 +1236,12 @@ def _remove_brew_postgres() -> tuple[bool, str]:
     """Stop the brew service and uninstall postgresql@16 + pgvector."""
     import subprocess
 
+    brew = _trusted_tool("brew", _BREW_CANDIDATES)
+    if brew is None:
+        return False, "Homebrew is not installed in a trusted location"
     for action in (
-        ["brew", "services", "stop", "postgresql@16"],
-        ["brew", "uninstall", "postgresql@16", "pgvector"],
+        [brew, "services", "stop", "postgresql@16"],
+        [brew, "uninstall", "postgresql@16", "pgvector"],
     ):
         try:
             out = subprocess.run(action, capture_output=True, text=True, timeout=300)

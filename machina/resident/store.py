@@ -191,7 +191,7 @@ async def update_profile(
                     uuid.UUID(session_id),
                     mapped,
                 )
-            await revoke_full_authority(session_id, profile_key=profile_key)
+                await revoke_full_authority(session_id, profile_key=profile_key)
         elif session_id:
             # Full posture: mint the live full grant for the coordinator so
             # full authority cannot be left half-elevated (mode without grant).
@@ -250,6 +250,57 @@ async def fence_resident_workers(session_id: uuid.UUID) -> list[uuid.UUID]:
         DEFAULT_PROFILE_KEY,
     )
     return [row["id"] for row in rows]
+
+
+async def active_thread_workers(
+    session_id: uuid.UUID, thread_id: uuid.UUID
+) -> list[dict[str, Any]]:
+    """Live delegated workers attached to one task chat."""
+    if not getattr(db, "connected", False):
+        return []
+    rows = await db.fetch(
+        """SELECT m.id AS message_id, m.child_session_id
+           FROM agent_messages m
+           JOIN resident_chat_threads t ON t.id = m.thread_id
+           WHERE m.thread_id=$1 AND t.resident_session_id=$2 AND t.kind='task'
+             AND m.child_session_id IS NOT NULL
+             AND m.status IN ('queued', 'pending', 'running', 'waiting_approval')
+           ORDER BY m.created_at ASC, m.id ASC""",
+        thread_id,
+        session_id,
+    )
+    return [{"messageId": row["message_id"], "sessionId": row["child_session_id"]} for row in rows]
+
+
+async def stop_thread_workers(session_id: uuid.UUID, thread_id: uuid.UUID) -> list[dict[str, Any]]:
+    """Cancel one task chat's active worker rows, claims and pending approvals."""
+    if not getattr(db, "connected", False):
+        return []
+    rows = await db.fetch(
+        """
+        WITH family AS (
+            SELECT m.id AS message_id, m.child_session_id AS id
+            FROM agent_messages m
+            JOIN resident_chat_threads t ON t.id = m.thread_id
+            WHERE m.thread_id=$1 AND t.resident_session_id=$2 AND t.kind='task'
+              AND m.child_session_id IS NOT NULL
+              AND m.status IN ('queued', 'pending', 'running', 'waiting_approval')
+        ), ended_messages AS (
+            UPDATE agent_messages AS m
+            SET status='cancelled',
+                response=CASE WHEN COALESCE(m.response, '') = '' THEN 'Stopped before finishing.' ELSE m.response END,
+                completed_at=COALESCE(m.completed_at, now())
+            FROM family
+            WHERE m.id=family.message_id AND m.status IN ('queued', 'pending', 'running', 'waiting_approval')
+            RETURNING m.id
+        ),
+        """
+        + _FENCE_WORKER_FAMILY
+        + "SELECT family.message_id, family.id FROM family ORDER BY family.message_id",
+        thread_id,
+        session_id,
+    )
+    return [{"messageId": row["message_id"], "sessionId": row["id"]} for row in rows]
 
 
 # ─── core memory ────────────────────────────────────────────────────────────
@@ -480,6 +531,15 @@ async def resident_context_block(session_id: str | None = None, *, greeting: boo
     if greeting:
         return PERSONA
     context.append(COORDINATOR_POLICY)
+    try:
+        from machina.resident import learning as resident_learning
+
+        if learned_block := await resident_learning.context_block():
+            context.append(learned_block)
+    except Exception as error:
+        from machina.observability.diagnostics import record_failure
+
+        record_failure("agent.resident.learning", error)
     context.append(
         "Use these recorded times when relevant. "
         f"Maki was initialized at {profile['created_at'].isoformat()}. "
@@ -1242,8 +1302,15 @@ async def resolve_approval(
             from machina.resident.channels import store as channel_store
 
             outbox = await channel_store.get_outbox_by_approval(request_id)
-        except Exception:
-            outbox = None
+        except Exception as error:
+            from machina.observability.diagnostics import record_failure
+
+            record_failure("resident.approval_outbox_lookup", error)
+            # Fail closed: if the outbox link cannot be inspected we must not
+            # let a grant path treat an outbound channel send as ordinary.
+            raise ResidentError(
+                "outbound approval state is unavailable; refusing to resolve"
+            ) from None
     if outbox is not None:
         if grant_id:
             raise ResidentError(

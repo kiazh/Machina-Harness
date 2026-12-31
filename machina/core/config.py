@@ -1502,7 +1502,7 @@ class Config:
             try:
                 if load_path.is_dir():
                     raise IsADirectoryError(f"Is a directory: {load_path}")
-                with open(load_path) as f:
+                with open(load_path, encoding="utf-8") as f:
                     file_data = yaml.safe_load(f) or {}
             except Exception as e:
                 logger.warning("Failed to load config from %s: %s", load_path, e, exc_info=True)

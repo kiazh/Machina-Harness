@@ -36,6 +36,8 @@ _REMOTE_CONTROL_PLANE_METHODS = frozenset(
         "auth.chatgpt.importCodex",
         "auth.chatgpt.login",
         "auth.chatgpt.logout",
+        "auth.claude.login",
+        "auth.claude.logout",
         "auth.copilot.importGh",
         "auth.copilot.login",
         "auth.copilot.logout",
@@ -71,6 +73,9 @@ _REMOTE_CONTROL_PLANE_METHODS = frozenset(
         "runtime.restart",
         "runtime.selectWorkspace",
         "secrets.set",
+        "ship.abort",
+        "ship.execute",
+        "ship.plan",
         "skills.curator",
         "skills.delete",
         "skills.learn",
@@ -84,6 +89,233 @@ _HTTP_TURN_METHODS = frozenset({"prompt.submit", "prompt.cancel"})
 
 _NOTCH_SESSION_READS = frozenset({"session.history", "approvals.list"})
 _NOTCH_RESIDENT_APPROVALS = frozenset({"resident.approval.list", "resident.approval.resolve"})
+_NOTCH_MCP_READS = frozenset(
+    {"mcp.list", "mcp.status", "mcp.catalog", "mcp.config", "mcp.preview", "mcp.tools", "mcp.oauth.status"}
+)
+
+_TEAM_READ_METHODS = frozenset(
+    {
+        "session.get",
+        "session.history",
+        "session.export",
+        "session.recall",
+        "session.recall.window",
+        "context.get",
+        "approvals.list",
+        "approvals.get",
+        "artifacts.list",
+        "artifacts.get",
+        "jobs.list",
+        "changes.list",
+        "changes.diff",
+        "plan.list",
+        "plan.detail",
+        "memory.list",
+        "memory.search",
+        "memory.pending",
+        "memory.stats",
+        "review.get",
+        "durableTurns.list",
+        "usage.report",
+        "receipt.get",
+        "receipt.export",
+        "receipt.verify",
+        "growth.get",
+        "growth.proposals",
+        "learning.list",
+        "acp.session.get",
+        "acp.sessions.list",
+        "workspace.get",
+        "workspace.list",
+        "workspace.read",
+        "workspace.preview",
+        "workspace.changes",
+        "workspace.diff",
+        "workspace.lspStatus",
+        "workspace.quickOpen",
+        "workspace.intelligence",
+    }
+)
+_TEAM_WRITE_METHODS = frozenset(
+    {
+        "session.rename",
+        "session.setGoal",
+        "session.setModel",
+        "session.fork",
+        "session.delete",
+        "context.compress",
+        "approvals.resolve",
+        "approval.reply",
+        "jobs.create",
+        "jobs.setEnabled",
+        "jobs.resume",
+        "jobs.delete",
+        "memory.add",
+        "memory.update",
+        "memory.forget",
+        "memory.approve",
+        "memory.reject",
+        "memory.approveAll",
+        "memory.rejectAll",
+        "memory.cleanup",
+        "memory.share",
+        "review.start",
+        "review.cancel",
+        "durableTurns.cancel",
+        "growth.feedback",
+        "growth.forget",
+        "growth.teach",
+        "growth.installPolicy",
+        "growth.proposalAccept",
+        "growth.proposalDecline",
+        "growth.rollback",
+        "learning.approve",
+        "learning.reject",
+        "learning.revert",
+        "workspace.save",
+        "workspace.documentChange",
+        "workspace.documentClose",
+        "workspace.documentOpen",
+        "workspace.lspControl",
+        "workspace.open",
+        "workspace.close",
+        "workspace.quickOpenCancel",
+    }
+)
+
+
+def _rpc_session_action(method: str) -> str:
+    if method in _TEAM_READ_METHODS:
+        return "read"
+    if method in {"session.delete", "ship.execute", "ship.abort"}:
+        return "delete" if method == "session.delete" else "manage"
+    if method in {"approvals.resolve", "approval.reply"}:
+        return "approval"
+    if method in _TEAM_WRITE_METHODS:
+        return "write"
+    if method.startswith(("memory.", "growth.", "learning.", "workspace.", "plan.", "changes.")):
+        return "manage"
+    return "manage"
+
+
+async def _authorize_rpc_team_access(
+    auth: AuthContext | None, method: str, params: dict[str, Any]
+) -> None:
+    """Enforce team-mode session ACLs at the generic HTTP RPC boundary.
+
+    In team mode an OIDC principal is isolated to sessions it owns or has been
+    granted access to. Methods are either scoped by an explicit ``sessionId``
+    (checked against the live ACL) or belong to the small sessionless set
+    (session creation/listing/search, durable-turn listing, approval cards
+    resolved through their request id, and ``team.*`` which scope themselves).
+    Everything else is refused rather than risking a global, cross-team view.
+    """
+    if auth is None or auth.method != "oidc":
+        return
+    from machina.api import team_guard
+    from machina.control_plane.team_store import team_mode_enabled
+
+    session_raw = params.get("sessionId", params.get("session_id"))
+    if isinstance(session_raw, str) and session_raw.strip():
+        session_id = session_raw.strip()
+        await team_guard.require_session_access(auth, session_id, _rpc_session_action(method))
+        target = params.get("targetSessionId")
+        if method == "session.recall.window" and isinstance(target, str) and target.strip():
+            await team_guard.require_session_access(auth, target.strip(), "read")
+        if method.startswith("changes.") and params.get("scope") == "workspace":
+            raise HTTPException(403, "workspace-scoped change listings require the local operator")
+        return
+    if method in {"approvals.resolve", "approval.reply", "approvals.get"}:
+        request_id = params.get("requestId")
+        if isinstance(request_id, str) and request_id.strip():
+            from machina.permissions.store import get_approval
+
+            record = await get_approval(request_id.strip())
+            if record and record.get("session_id"):
+                action = "read" if method == "approvals.get" else "approval"
+                await team_guard.require_session_access(auth, str(record["session_id"]), action)
+                return
+        if team_mode_enabled():
+            raise HTTPException(403, f"{method} requires sessionId or requestId in team mode")
+        return
+    if method.startswith("team."):
+        return
+    if method in {"session.create", "session.list", "session.search", "durableTurns.list"}:
+        return
+    if team_mode_enabled():
+        raise HTTPException(403, f"{method} requires sessionId in team mode")
+
+
+async def _filter_rpc_team_result(
+    auth: AuthContext | None, method: str, result: Any
+) -> Any:
+    """Redact cross-session rows from list-shaped RPC results in team mode."""
+    if auth is None or auth.method != "oidc" or not isinstance(result, dict):
+        return result
+    from machina.api import team_guard
+    from machina.control_plane.team_store import team_mode_enabled
+
+    if not team_mode_enabled():
+        return result
+    if method not in {
+        "session.list",
+        "session.search",
+        "session.recall",
+        "durableTurns.list",
+        "memory.list",
+        "memory.search",
+    }:
+        return result
+    visible = await team_guard.visible_session_ids(auth)
+    if visible is None:
+        return result
+    allowed = {str(item) for item in visible}
+
+    def _row_session_id(row: Any) -> str:
+        if isinstance(row, dict):
+            for key in ("sessionId", "session_id", "id"):
+                value = row.get(key)
+                if value is not None:
+                    return str(value)
+        return ""
+
+    if method in {"session.list", "session.search"}:
+        rows = result.get("sessions")
+        if isinstance(rows, list):
+            result["sessions"] = [
+                row for row in rows if isinstance(row, dict) and str(row.get("id")) in allowed
+            ]
+    elif method == "session.recall":
+        rows = result.get("hits")
+        if isinstance(rows, list):
+            result["hits"] = [
+                row
+                for row in rows
+                if isinstance(row, dict) and str(row.get("sessionId")) in allowed
+            ]
+    elif method == "durableTurns.list":
+        rows = result.get("turns")
+        if isinstance(rows, list):
+            result["turns"] = [
+                row for row in rows if isinstance(row, dict) and _row_session_id(row) in allowed
+            ]
+    elif method == "memory.list":
+        rows = result.get("memories")
+        if isinstance(rows, list):
+            result["memories"] = [
+                row
+                for row in rows
+                if isinstance(row, dict) and str(row.get("sessionId") or "") in allowed
+            ]
+    elif method == "memory.search":
+        rows = result.get("results")
+        if isinstance(rows, list):
+            result["results"] = [
+                row
+                for row in rows
+                if isinstance(row, dict) and str(row.get("sessionId") or "") in allowed
+            ]
+    return result
 
 
 async def _authorize_notch_question_answer(req: RpcRequest) -> None:
@@ -237,11 +469,12 @@ async def rpc_dispatch(
         }
     )
     try:
+        await _authorize_rpc_team_access(auth_context, method, req.params)
         if notch and (
             req.method.startswith("resident.")
             or req.method.startswith("nowplaying.")
             or req.method.startswith("plan.")
-            or req.method.startswith("mcp.")
+            or req.method in _NOTCH_MCP_READS
         ):
             params = req.params
             if req.method in _NOTCH_RESIDENT_APPROVALS:
@@ -271,6 +504,19 @@ async def rpc_dispatch(
                 else:
                     await _authorize_notch_session_read(req, request)
             result = await gw.call(req.method, req.params)
+        result = await _filter_rpc_team_result(auth_context, method, result)
+        if (
+            auth_context is not None
+            and auth_context.method == "oidc"
+            and method in {"session.create", "session.fork"}
+            and isinstance(result, dict)
+        ):
+            from machina.api import team_guard
+
+            created = result.get("session")
+            created_id = created.get("id") if isinstance(created, dict) else None
+            if isinstance(created_id, str) and created_id:
+                await team_guard.claim_created_session(auth_context, created_id)
         # AH-002: REST context previews are redacted, so the generic RPC
         # bridge must apply the same policy — otherwise context.get
         # previews and session.export markdown leak raw transcript

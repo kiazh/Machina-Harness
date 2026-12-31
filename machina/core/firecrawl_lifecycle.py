@@ -304,8 +304,8 @@ def _terminate_chain(child_pid: object, child_started: str) -> None:
         _log("stop: chain identity unavailable; leaving it to the marker fence")
         return
     current = _process_started(child_pid)
-    if current and current != child_started:
-        _log(f"stop: chain pid {child_pid} was reused; not signalling")
+    if not current or current != child_started:
+        _log(f"stop: chain pid {child_pid} identity could not be verified; not signalling")
         return
     try:
         os.killpg(child_pid, signal.SIGTERM)

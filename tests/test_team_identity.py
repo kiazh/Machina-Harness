@@ -737,3 +737,128 @@ async def test_team_api_flow_and_security_negative_tests(api_env) -> None:
         # Team audit exists for the owner.
         audit = await client.get(f"/api/v1/teams/{team['id']}/audit", headers=_oidc("alice"))
         assert audit.status_code == 200 and audit.json()["events"]
+
+
+@pytest.mark.asyncio
+async def test_rpc_team_mode_enforces_session_acl_and_filters_lists(api_env) -> None:
+    """OIDC team users cannot use /api/v1/rpc to read another user's session."""
+    from fastapi import FastAPI
+
+    from machina.api.routes import rpc as rpc_routes
+
+    alice = await team_store.ensure_user("oidc:alice", email="alice@example.com")
+    bob = await team_store.ensure_user("oidc:bob", email="bob@example.com")
+    alice_session = await session_manager.create(title="Alice private")
+    bob_session = await session_manager.create(title="Bob own")
+    await team_store.set_session_owner(alice_session.id, owner_user_id=alice["id"])
+    await team_store.set_session_owner(bob_session.id, owner_user_id=bob["id"])
+    assert await team_store.session_access(bob_session.id, principal="oidc:bob") == "manage"
+    assert await team_store.session_access(alice_session.id, principal="oidc:bob") == "none"
+
+    calls: list[tuple[str, dict]] = []
+
+    class _FakeGateway:
+        _local_only = False
+
+        async def call(self, method: str, params: dict | None = None):
+            params = params or {}
+            calls.append((method, params))
+            if method == "session.list":
+                return {
+                    "sessions": [
+                        {"id": str(alice_session.id), "title": "Alice private"},
+                        {"id": str(bob_session.id), "title": "Bob own"},
+                    ]
+                }
+            if method == "session.search":
+                return {
+                    "sessions": [
+                        {"id": str(alice_session.id), "title": "Alice private"},
+                        {"id": str(bob_session.id), "title": "Bob own"},
+                    ]
+                }
+            if method == "memory.list":
+                return {
+                    "memories": [
+                        {"id": "a", "sessionId": str(alice_session.id), "content": "secret"},
+                        {"id": "b", "sessionId": str(bob_session.id), "content": "mine"},
+                    ]
+                }
+            if method == "session.recall":
+                return {
+                    "hits": [
+                        {"sessionId": str(alice_session.id), "text": "secret"},
+                        {"sessionId": str(bob_session.id), "text": "mine"},
+                    ]
+                }
+            return {"ok": True}
+
+    app = FastAPI()
+    app.router.routes.extend(rpc_routes.router.routes)
+    app.state.gateway = _FakeGateway()
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app, client=("127.0.0.1", 1234)),
+        base_url="http://test",
+    ) as client:
+        bob_headers = _oidc("bob")
+
+        async def post(method: str, params: dict) -> httpx.Response:
+            return await client.post(
+                "/rpc",
+                headers=bob_headers,
+                json={"method": method, "params": params},
+            )
+
+        # Alice's session is invisible to Bob over the generic RPC bridge.
+        denied = await post("session.get", {"sessionId": str(alice_session.id)})
+        assert denied.status_code == 404
+        assert (
+            await post("session.history", {"sessionId": str(alice_session.id)})
+        ).status_code == 404
+        assert (
+            await post("session.export", {"sessionId": str(alice_session.id)})
+        ).status_code == 404
+        assert (
+            await post(
+                "session.recall.window",
+                {
+                    "sessionId": str(bob_session.id),
+                    "targetSessionId": str(alice_session.id),
+                    "chunkId": "00000000-0000-0000-0000-000000000001",
+                },
+            )
+        ).status_code == 404
+        assert (
+            await post(
+                "changes.list",
+                {"sessionId": str(bob_session.id), "scope": "workspace"},
+            )
+        ).status_code == 403
+        # Global listings are refused outright in team mode.
+        assert (await post("memory.list", {})).status_code == 403
+        assert (await post("jobs.list", {})).status_code == 403
+        assert (await post("fleet.overview", {})).status_code == 403
+        assert (await post("usage.report", {})).status_code == 403
+        # None of the denied calls reached the gateway.
+        assert calls == []
+
+        # Allowed lists are filtered to Bob's visible sessions.
+        listed = await post("session.list", {})
+        assert listed.status_code == 200
+        assert [row["id"] for row in listed.json()["result"]["sessions"]] == [
+            str(bob_session.id)
+        ]
+        searched = await post("session.search", {"query": "private"})
+        assert [row["id"] for row in searched.json()["result"]["sessions"]] == [
+            str(bob_session.id)
+        ]
+        memories = await post("memory.list", {"sessionId": str(bob_session.id)})
+        assert memories.status_code == 200
+        assert [row["id"] for row in memories.json()["result"]["memories"]] == ["b"]
+        recall = await post("session.recall", {"sessionId": str(bob_session.id)})
+        assert [row["sessionId"] for row in recall.json()["result"]["hits"]] == [
+            str(bob_session.id)
+        ]
+        # Bob's own session remains accessible.
+        own = await post("session.get", {"sessionId": str(bob_session.id)})
+        assert own.status_code == 200

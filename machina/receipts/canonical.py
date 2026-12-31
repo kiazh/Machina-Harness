@@ -203,7 +203,9 @@ def redact_text(value: Any, *, limit: int = MAX_EXCERPT_CHARS) -> str:
         elif isinstance(result, str):
             text = result
     except Exception:
-        pass
+        # Fail closed: never emit unredacted text because the shared redactor
+        # could not be imported or crashed.
+        text = "[redaction unavailable]"
     text = _URL_USERINFO_RE.sub(lambda m: f"{m.group('scheme')}[REDACTED]@", text)
     text = _BEARER_HEADER_RE.sub(lambda m: f"{m.group(1)}[REDACTED]", text)
     for pattern in _SECRET_PATTERNS:

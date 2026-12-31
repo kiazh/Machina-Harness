@@ -111,7 +111,7 @@ MAX_FIT_PASSES = 24
 # tiny results are cheaper to keep than to externalize.
 MIN_VIEWABLE_CHARS = 512
 
-_ROLES = frozenset({"system", "user", "assistant", "tool"})
+_ROLES = frozenset({"system", "developer", "user", "assistant", "tool"})
 _KINDS = frozenset({"history", "required", "retrieved"})
 _PIN_KINDS = (
     "objective",

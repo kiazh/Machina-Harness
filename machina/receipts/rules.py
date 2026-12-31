@@ -526,11 +526,21 @@ def check_violations(
         check_id = str(check.get("id") or f"check_{index}")
         exit_code = check.get("exit_code")
         result = str(check.get("result") or "unknown")
-        expected = "pass" if exit_code == 0 else "fail"
+        valid_exit = type(exit_code) is int
+        expected = "pass" if valid_exit and exit_code == 0 else "fail"
         if result not in CHECK_RESULTS:
             violations.append({"code": "check_result_invalid", "check": check_id, "index": index})
-        elif exit_code is not None and result in ("pass", "fail") and result != expected:
-            violations.append({"code": "check_result_mismatch", "check": check_id, "index": index})
+        elif result in ("pass", "fail"):
+            if not valid_exit:
+                # A null/bool/string exit code cannot substantiate a pass (or
+                # even a fail) claim; require an exact integer status.
+                violations.append(
+                    {"code": "check_exit_code_invalid", "check": check_id, "index": index}
+                )
+            elif result != expected:
+                violations.append(
+                    {"code": "check_result_mismatch", "check": check_id, "index": index}
+                )
         completed = _parse_time(check.get("completed_at"))
         claimed_final = check.get("on_final_diff") is True
         if claimed_final:

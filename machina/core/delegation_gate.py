@@ -246,10 +246,10 @@ def _is_price_task(task: str) -> bool:
 
 
 def _blocker(text: str) -> str | None:
-    lowered = (text or "").lower()
+    normalized = _normal(text)
     for pattern in _BLOCKERS:
-        for match in pattern.finditer(lowered):
-            prefix = lowered[max(0, match.start() - 16) : match.start()]
+        for match in pattern.finditer(normalized):
+            prefix = normalized[max(0, match.start() - 16) : match.start()]
             if _NEGATED.search(prefix):
                 continue
             return match.group(0).strip()

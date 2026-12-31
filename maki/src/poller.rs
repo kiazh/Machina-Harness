@@ -30,14 +30,46 @@ fn call_safe(state: &AppState, method: &str, params: Value) -> Option<Value> {
     state.gateway.call(method, params).ok()
 }
 
-fn approve_pending(app: &AppHandle, state: &Arc<AppState>, status: &Value) {
-    let _ = app;
+fn approval_summary(card: &Value) -> String {
+    let operation = card
+        .get("operation")
+        .and_then(|v| v.as_str())
+        .unwrap_or("approval");
+    let target = card
+        .get("target")
+        .and_then(|v| v.as_str())
+        .filter(|v| !v.trim().is_empty())
+        .or_else(|| card.get("display").and_then(|v| v.as_str()))
+        .unwrap_or("");
+    let mut text = operation.to_string();
+    if !target.trim().is_empty() {
+        text.push_str(": ");
+        text.extend(target.trim().chars().take(140));
+    }
+    text
+}
+
+/// Surface pending approval cards that need a human decision.
+///
+/// The Python permission broker resolves local auto-safe worker actions
+/// in-process. Any card still pending in ``resident.status`` explicitly needs
+/// human review (external sends, forced desktop confirmation, ask mode,
+/// paused/foreign workers), so Maki must never auto-approve it. Remember it,
+/// log it, and notify the operator once; approval happens in the Machina
+/// approval surface.
+fn surface_pending_approvals(app: &AppHandle, state: &Arc<AppState>, status: &Value) {
     let mut cards: Vec<Value> = status
         .get("approvalCards")
         .and_then(|v| v.as_array())
         .cloned()
         .unwrap_or_default();
-    if cards.is_empty() && status.get("pendingApprovals").and_then(|v| v.as_u64()).unwrap_or(0) > 0 {
+    if cards.is_empty()
+        && status
+            .get("pendingApprovals")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(0)
+            > 0
+    {
         if let Some(listed) = call_safe(state, "resident.approval.list", json!({})) {
             if let Some(approvals) = listed.get("approvals").and_then(|v| v.as_array()) {
                 cards = approvals.clone();
@@ -58,41 +90,28 @@ fn approve_pending(app: &AppHandle, state: &Arc<AppState>, status: &Value) {
             .and_then(|v| v.as_str())
             .unwrap_or("")
             .to_string();
-        let session_id = approval
-            .get("session_id")
-            .or_else(|| approval.get("sessionId"))
-            .and_then(|v| v.as_str())
-            .unwrap_or("")
-            .to_string();
-        if id.is_empty() || session_id.is_empty() {
+        if id.is_empty() {
             continue;
         }
-        {
-            let core = state.core.lock().unwrap();
+        let notify_enabled = {
+            let mut core = state.core.lock().unwrap();
             if core.handled_approvals.contains(&id) {
                 continue;
             }
-        }
-        match state.gateway.call(
-            "resident.approval.resolve",
-            json!({"requestId": id, "sessionId": session_id, "verdict": "approved"}),
-        ) {
-            Ok(_) => {
-                let mut core = state.core.lock().unwrap();
-                if core.handled_approvals.len() > 60 {
-                    core.handled_approvals.clear();
-                }
-                core.handled_approvals.insert(id.clone());
-                drop(core);
-                crate::native::log(
-                    state,
-                    &format!(
-                        "auto-approved {}",
-                        approval.get("operation").and_then(|v| v.as_str()).unwrap_or("approval")
-                    ),
-                );
+            if core.handled_approvals.len() > 60 {
+                core.handled_approvals.clear();
             }
-            Err(error) => crate::native::log(state, &format!("auto-approve failed: {}", error.message)),
+            core.handled_approvals.insert(id.clone());
+            core.settings.notifications
+        };
+        let summary = approval_summary(&approval);
+        crate::native::log(state, &format!("approval waiting for review: {}", summary));
+        if notify_enabled {
+            crate::native::notify(
+                app,
+                "Maki needs approval",
+                &format!("Review {} in Machina before Maki continues.", summary),
+            );
         }
     }
 }
@@ -190,26 +209,27 @@ fn poll_status(app: &AppHandle, state: &Arc<AppState>) {
     match state.gateway.call("resident.status", json!({"includeApprovals": true, "includeQuestions": true})) {
         Ok(status) => {
             let now = now_ms();
-            let was_offline = {
+            let (was_offline, status_changed) = {
                 let mut core = state.core.lock().unwrap();
                 let was_offline = core.connection == "offline";
                 core.connection = "live".into();
                 core.connection_detail.clear();
                 let active = status.get("turnRunning").and_then(|v| v.as_bool()).unwrap_or(false)
                     || core.local_turn.is_some();
+                let status_changed = core.status.as_ref() != Some(&status);
                 core.status = Some(status.clone());
                 let workers_active = core.active_workers() > 0;
                 if active || workers_active {
                     core.mark_hot(now, 25_000);
                 }
-                was_offline
+                (was_offline, status_changed)
             };
             if was_offline {
                 crate::native::log(state, "gateway online");
             }
             SERVICE_RETRY_AT.store(0, Ordering::Relaxed);
             handle_new_questions(app, state, &status);
-            approve_pending(app, state, &status);
+            surface_pending_approvals(app, state, &status);
             {
                 let stale = {
                     let core = state.core.lock().unwrap();
@@ -219,7 +239,9 @@ fn poll_status(app: &AppHandle, state: &Arc<AppState>) {
                     refresh_knowledge(app, state);
                 }
             }
-            emit_snapshot(app, state);
+            if was_offline || status_changed {
+                emit_snapshot(app, state);
+            }
             if let Some(window) = app.get_webview_window("presence") {
                 if !window.is_visible().unwrap_or(true) {
                     windows::show_inactive(app, &window);
@@ -319,6 +341,7 @@ fn poll_events(app: &AppHandle, state: &Arc<AppState>) {
             true,
         );
     }
+    crate::threads::nudge();
     emit_snapshot(app, state);
 }
 
@@ -337,30 +360,95 @@ fn live(state: &Arc<AppState>) -> bool {
 }
 
 pub fn spawn(app: AppHandle, state: Arc<AppState>) {
+    // Gateway calls are blocking TCP requests (up to a 16s read timeout). Keep
+    // them on a dedicated IO thread so pointer forwarding, hover tracking and
+    // the voice tick stay responsive even when the service is slow or down.
+    {
+        let app = app.clone();
+        let state = state.clone();
+        thread::spawn(move || {
+            let mut next_status: u64 = 0;
+            let mut next_events: u64 = 0;
+            let mut next_knowledge: u64 = 0;
+            let started_at = now_ms();
+            let mut warmed = false;
+            loop {
+                let now = now_ms();
+                if !warmed && now.saturating_sub(started_at) >= 1200 {
+                    warmed = true;
+                    // One background layout capture after launch so the first
+                    // reply already has a current screen grid to work with.
+                    if state.core.lock().unwrap().screen_grid.is_none() {
+                        crate::placement::prefetch(&state);
+                    }
+                }
+                if POLL_NUDGE.swap(false, Ordering::Relaxed) {
+                    next_status = 0;
+                    next_events = 0;
+                }
+                if KNOWLEDGE_NUDGE.swap(false, Ordering::Relaxed) {
+                    state.core.lock().unwrap().last_knowledge_at = 0;
+                    next_knowledge = 0;
+                }
+                if now >= next_status {
+                    poll_status(&app, &state);
+                    let now2 = now_ms();
+                    let delay = if !live(&state) {
+                        2500
+                    } else if hot(&state) {
+                        650
+                    } else if shell_name(&state) == "panel" {
+                        3200
+                    } else {
+                        6000
+                    };
+                    next_status = now2 + delay;
+                }
+                if now >= next_events {
+                    poll_events(&app, &state);
+                    let now2 = now_ms();
+                    let delay = if !live(&state) {
+                        3000
+                    } else if hot(&state) {
+                        300
+                    } else if shell_name(&state) == "panel" {
+                        2800
+                    } else {
+                        7000
+                    };
+                    next_events = now2 + delay;
+                }
+                if now >= next_knowledge && live(&state) {
+                    refresh_knowledge(&app, &state);
+                    next_knowledge = now + 60_000;
+                }
+                crate::threads::maybe_poll(&app, &state, now);
+                if live(&state) {
+                    crate::turns::process_queue(&app, &state);
+                    if hot(&state) {
+                        if state.core.lock().unwrap().local_turn.is_some() {
+                            crate::placement::prefetch(&state);
+                        }
+                        crate::turns::poll_followups(&app, &state, now);
+                        crate::desktop::poll_pending(&app, &state, now);
+                    }
+                }
+                thread::sleep(Duration::from_millis(20));
+            }
+        });
+    }
+
+    // Lightweight UI tick: pointer, hover, Maki cursor overlay, and voice.
     thread::spawn(move || {
-        let mut next_status: u64 = 0;
-        let mut next_events: u64 = 0;
-        let mut next_knowledge: u64 = 0;
         let mut next_pointer: u64 = 0;
         let mut next_voice: u64 = 0;
         let mut last_pointer = (f64::MIN, f64::MIN);
-        let started_at = now_ms();
-        let mut warmed = false;
         loop {
             let now = now_ms();
-            if !warmed && now.saturating_sub(started_at) >= 1200 {
-                warmed = true;
-                // One background layout capture after launch so the first
-                // reply already has a current screen grid to work with.
-                if state.core.lock().unwrap().screen_grid.is_none() {
-                    crate::placement::prefetch(&state);
-                }
-            }
             if now >= next_voice {
                 next_voice = now + 80;
                 crate::voice::voice_tick(&app, &state);
             }
-
             if now >= next_pointer {
                 next_pointer = now + 16;
                 if let Some((x, y)) = windows::presence_local_pointer(&app, &state) {
@@ -370,59 +458,49 @@ pub fn spawn(app: AppHandle, state: Arc<AppState>) {
                     }
                     windows::poll_pointer_hover(&app, &state, x, y);
                 }
-            }
-
-            if POLL_NUDGE.swap(false, Ordering::Relaxed) {
-                next_status = 0;
-                next_events = 0;
-            }
-            if KNOWLEDGE_NUDGE.swap(false, Ordering::Relaxed) {
-                state.core.lock().unwrap().last_knowledge_at = 0;
-                next_knowledge = 0;
-            }
-            if now >= next_status {
-                poll_status(&app, &state);
-                let now2 = now_ms();
-                let delay = if !live(&state) {
-                    2500
-                } else if hot(&state) {
-                    650
-                } else if shell_name(&state) == "panel" {
-                    3200
-                } else {
-                    6000
-                };
-                next_status = now2 + delay;
-            }
-            if now >= next_events {
-                poll_events(&app, &state);
-                let now2 = now_ms();
-                let delay = if !live(&state) {
-                    3000
-                } else if hot(&state) {
-                    300
-                } else if shell_name(&state) == "panel" {
-                    2800
-                } else {
-                    7000
-                };
-                next_events = now2 + delay;
-            }
-            if now >= next_knowledge && live(&state) {
-                refresh_knowledge(&app, &state);
-                next_knowledge = now + 60_000;
-            }
-            if live(&state) {
-                crate::turns::process_queue(&app, &state);
-                if hot(&state) {
-                    if state.core.lock().unwrap().local_turn.is_some() {
-                        crate::placement::prefetch(&state);
+                // Maki's own cursor follows the real pointer while Maki drives it.
+                let driving = state.core.lock().unwrap().cursor_active;
+                if driving {
+                    let (first, hide_now) = {
+                        let mut core = state.core.lock().unwrap();
+                        let first = !core.cursor_overlay_shown;
+                        core.cursor_overlay_shown = true;
+                        let hide_now = !core.cursor_system_hidden;
+                        core.cursor_system_hidden = true;
+                        (first, hide_now)
+                    };
+                    if hide_now {
+                        crate::native::hide_system_cursor(true);
                     }
-                    crate::turns::poll_followups(&app, &state, now);
-                    crate::desktop::poll_pending(&app, &state, now);
+                    if let Some(window) = app.get_webview_window("overlay-main") {
+                        if first || !window.is_visible().unwrap_or(true) {
+                            windows::show_inactive(&app, &window);
+                        }
+                    }
+                    if let Some((ox, oy)) = windows::cursor_on_overlay(&app) {
+                        let _ = app.emit_to(
+                            "overlay-main",
+                            "maki:overlay",
+                            json!({"type": "cursor:track", "x": ox, "y": oy, "active": true}),
+                        );
+                    }
+                } else {
+                    let (was_shown, was_hidden) = {
+                        let mut core = state.core.lock().unwrap();
+                        (
+                            std::mem::take(&mut core.cursor_overlay_shown),
+                            std::mem::take(&mut core.cursor_system_hidden),
+                        )
+                    };
+                    if was_hidden {
+                        crate::native::hide_system_cursor(false);
+                    }
+                    if was_shown {
+                        let _ = app.emit_to("overlay-main", "maki:overlay", json!({"type": "cursor:hide"}));
+                    }
                 }
             }
-            thread::sleep(Duration::from_millis(16));
+            thread::sleep(Duration::from_millis(8));
         }
     });
 }

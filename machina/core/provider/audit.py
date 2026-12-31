@@ -28,7 +28,7 @@ def _sanitize_value(value: Any) -> Any:
             return value
     if isinstance(value, str):
         sanitized = value
-        sanitized = re.sub(r"sk-[a-zA-Z0-9]{20,}", "[REDACTED_KEY]", sanitized)
+        sanitized = re.sub(r"\bsk-[a-zA-Z0-9_-]{20,}", "[REDACTED_KEY]", sanitized)
         sanitized = re.sub(r"sk-ant-[a-zA-Z0-9\-_]{20,}", "[REDACTED_KEY]", sanitized)
         sanitized = re.sub(r"sk-or-[a-zA-Z0-9\-_]{20,}", "[REDACTED_KEY]", sanitized)
         sanitized = re.sub(
@@ -104,7 +104,7 @@ def _sanitize_value(value: Any) -> Any:
 #: and ``#`` still terminate so ports (``host:8080/…``) and IPv6 literals
 #: never match. The username is optional (SEC-3): a password-only userinfo
 #: (``https://:pw@host``, ``redis://:pw@host``) is still a credential.
-_URL_USERINFO_RE = re.compile(r"([A-Za-z][A-Za-z0-9+.-]*://[^/\s?#@]*):([^/\s?#]*)@")
+_URL_USERINFO_RE = re.compile(r"([A-Za-z][A-Za-z0-9+.-]*://[^:/\s?#@]*):([^/\s?#]*)@")
 
 #: ``?name=value`` / ``&name=value`` / ``#name=value`` — value stops at the
 #: next delimiter or whitespace so surrounding parameters survive verbatim.
@@ -136,6 +136,8 @@ _CREDENTIAL_PARAM_EXACT = frozenset(
     {
         "authorization",
         "auth",
+        # Google API keys use ``?key=AIza...``.
+        "key",
         # Azure SAS signature (exact — a ``sig`` *suffix* would wrongly catch
         # benign ``resig``/``insig``).
         "sig",

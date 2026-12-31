@@ -229,6 +229,7 @@ def get_provider(
             api_key=api_key,
             model=model or spec.default_model,
             reasoning_effort=reasoning_effort,
+            read_timeout=read_timeout,
         )
     named = _named_provider(provider, model, reasoning_effort)
     if named is not None:

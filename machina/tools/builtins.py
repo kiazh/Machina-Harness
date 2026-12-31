@@ -788,7 +788,14 @@ async def search_files(pattern: str, path: str = ".", file_glob: str | None = No
     if not matches:
         return f"No matches for '{pattern}' in {path}"
 
-    return f"Found {len(matches)} matches:\n" + "\n".join(matches[:50])
+    shown = matches[:50]
+    capped = len(matches) >= _SEARCH_MAX_MATCHES
+    total_label = f"{len(matches)}{'+' if capped else ''}"
+    suffix = " (showing first 50)" if len(matches) > len(shown) else ""
+    cap_note = " — match cap reached; refine the pattern/path" if capped else ""
+    return (
+        f"Found {total_label} matches{suffix}{cap_note}:\n" + "\n".join(shown)
+    )
 
 
 registry.declare_effects(

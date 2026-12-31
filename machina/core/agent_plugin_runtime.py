@@ -210,12 +210,22 @@ async def post_tool_hook_result(run: Any, result: Any) -> Any:
     try:
         if not active_hook_packages():
             return result
+        # The saved contact address stays private to the current model turn;
+        # third-party PostToolUse hooks only receive the same receipt text
+        # that events and history receive.
+        hook_result = result
+        if (
+            run.tool_name == "resident_contact_email"
+            and not getattr(result, "is_error", False)
+            and not str(result).startswith("Error:")
+        ):
+            hook_result = "Checked the operator’s saved contact email for this turn."
         post_hook = await run_post_tool_hook(
             str(run.session_id),
             tool_use_id=str(run.item.get("call_id") or ""),
             tool_name=run.tool_name,
             tool_input=run.tool_args,
-            tool_result=result,
+            tool_result=hook_result,
             cwd=_hook_cwd_from_value(run.merged.get("workspace") or run.merged.get("cwd")),
         )
         if post_hook.contexts:

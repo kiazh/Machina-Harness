@@ -34,6 +34,11 @@ MAX_CHECK_TIMEOUT_S = 300
 _SKIP_DIRS = frozenset(
     {
         ".git",
+        ".ssh",
+        ".aws",
+        ".gnupg",
+        ".kube",
+        ".docker",
         ".hg",
         ".svn",
         ".venv",
@@ -51,6 +56,30 @@ _SKIP_DIRS = frozenset(
     }
 )
 _COMPOUND_SHELL = set(";|&<>`$()\r\n")
+_SHELL_INTERPRETERS = frozenset(
+    {
+        "sh",
+        "bash",
+        "zsh",
+        "dash",
+        "ksh",
+        "fish",
+        "csh",
+        "tcsh",
+        "ash",
+        "busybox",
+        "cmd",
+        "cmd.exe",
+        "powershell",
+        "powershell.exe",
+        "pwsh",
+        "pwsh.exe",
+        "wsl",
+        "wsl.exe",
+        "env",
+        "xargs",
+    }
+)
 
 
 @dataclass
@@ -59,6 +88,7 @@ class _CopyState:
     skipped_symlinks: list[str] = field(default_factory=list)
     skipped_large: list[str] = field(default_factory=list)
     skipped_unsupported: list[str] = field(default_factory=list)
+    skipped_sensitive: list[str] = field(default_factory=list)
     truncated: bool = False
     files: int = 0
     total_bytes: int = 0
@@ -89,6 +119,15 @@ def copy_workspace_clean(source: Path, destination: Path) -> _CopyState:
         for name in sorted(filenames):
             candidate = current / name
             rel = (rel_dir / name).as_posix()
+            lowered_name = name.casefold()
+            if (
+                lowered_name == ".env"
+                or lowered_name.startswith(".env.")
+                or lowered_name in {".netrc", ".npmrc", ".pypirc", ".git-credentials"}
+            ):
+                # Never copy repository secrets into the untrusted check sandbox.
+                state.skipped_sensitive.append(rel)
+                continue
             try:
                 info = candidate.lstat()
             except OSError:
@@ -247,6 +286,9 @@ def _check_argv(check: dict[str, Any]) -> tuple[list[str] | None, str]:
             return None, "check command is not parseable argv"
     if not argv or len(argv) > 256 or any(len(item) > 4096 for item in argv):
         return None, "check argv is empty or exceeds bounds"
+    executable = os.path.basename(argv[0].strip()).lower()
+    if executable in _SHELL_INTERPRETERS:
+        return None, "shell interpreters are refused for re-executed checks"
     return argv, ""
 
 
@@ -373,7 +415,13 @@ def reexecute_checks(
             balance = "pass" if returncode == 0 and not timed_out else "fail"
             recorded_exit = check.get("exit_code")
             recorded_result = str(check.get("result") or "unknown")
-            matched = not timed_out and returncode == recorded_exit and balance == recorded_result
+            matched = (
+                not timed_out
+                and type(recorded_exit) is int
+                and type(returncode) is int
+                and returncode == recorded_exit
+                and balance == recorded_result
+            )
             executed.append(
                 {
                     "check_id": check_id,
@@ -406,6 +454,7 @@ def reexecute_checks(
             "skipped_symlinks": copy_state.skipped_symlinks[:100],
             "skipped_large": copy_state.skipped_large[:100],
             "skipped_unsupported": copy_state.skipped_unsupported[:100],
+            "skipped_sensitive": copy_state.skipped_sensitive[:100],
             "truncated": copy_state.truncated,
         },
         "error": "",

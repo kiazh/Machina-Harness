@@ -502,7 +502,7 @@ class TeamStore:
                     code="team.invitation_unusable",
                     http_status=409,
                 )
-            if row["email"] and clean_email and row["email"] != clean_email:
+            if row["email"] and row["email"] != clean_email:
                 raise TeamError(
                     "invitation email does not match",
                     code="team.invitation_email_mismatch",

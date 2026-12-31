@@ -177,7 +177,11 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         # budget, while a real phone keeps one device budget across networks.
         clients = [device, f"peer:{peer}"] if device else [peer]
         supplied = request.headers.get("x-machina-notch", "")
-        is_notch = bool(self._notch_token) and hmac.compare_digest(supplied, self._notch_token)
+        # Header values may arrive as latin-1 text; compare bytes so a
+        # non-ASCII probe cannot raise TypeError inside hmac.compare_digest.
+        is_notch = bool(self._notch_token) and hmac.compare_digest(
+            supplied.encode("utf-8", "replace"), self._notch_token.encode("utf-8")
+        )
         limit = self.local_limit if is_notch else self.limit
         limited = await self._consume(self._calls, clients, time.monotonic(), limit)
         if limited is not None:

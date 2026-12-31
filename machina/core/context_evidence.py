@@ -358,12 +358,19 @@ async def collect_archive_evidence(
             return merged
         if whole_message:
             return []
-        # Focused phrases can under-match on terse prompts; preserve the old
-        # full-message behavior before declaring the archive empty.
-        archive_hits = context_manager.search_archive_text(
-            session_id, user_message, boundary_id=boundary_id
+        # Focused phrases can under-match on terse prompts; fall back to the
+        # whole-message archive lookup, but still apply the same bounded merge
+        # and in-window de-duplication as focused hits.
+        archive_hits = await asyncio.wait_for(
+            context_manager.search_archive_text(
+                session_id, user_message, boundary_id=boundary_id
+            ),
+            timeout=5,
         )
-        return await asyncio.wait_for(archive_hits, timeout=5)
+        return merge_archive_hits(
+            [archive_hits],
+            excluded_digests={text_digest(text) for text in (exclude_texts or []) if text},
+        )
     except Exception as exc:
         logger.warning("Archived context retrieval failed: %s", exc)
         return []

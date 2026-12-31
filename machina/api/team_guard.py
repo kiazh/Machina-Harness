@@ -81,6 +81,43 @@ async def visible_session_ids(auth: AuthContext) -> set[uuid.UUID] | None:
         return set()
 
 
+async def require_optional_session_access(
+    auth: AuthContext,
+    session_id: uuid.UUID | str | None,
+    action: str,
+    *,
+    field: str = "sessionId",
+) -> str | None:
+    """Require access when a session is named; in team mode require naming one.
+
+    Some legacy routes treat an omitted session as a global operator listing or
+    global memory store. In single-operator mode that remains allowed; an OIDC
+    team user must scope the request to a session they can access.
+    """
+    from machina.control_plane.team_store import team_mode_enabled
+
+    auth = route_auth(auth)
+    if session_id is not None and str(session_id).strip():
+        await require_session_access(auth, str(session_id).strip(), action)
+        return str(session_id).strip()
+    if team_mode_enabled() and auth_method(auth) == "oidc":
+        raise HTTPException(403, f"{field} is required in team mode")
+    return None
+
+
+async def is_session_visible(auth: AuthContext, session_id: uuid.UUID | str | None) -> bool:
+    """Whether *session_id* is in the caller's visible set."""
+    visible = await visible_session_ids(auth)
+    if visible is None:
+        return True
+    if not session_id:
+        return False
+    try:
+        return uuid.UUID(str(session_id)) in visible
+    except (TypeError, ValueError):
+        return False
+
+
 async def filter_sessions(auth: AuthContext, sessions: list[Any]) -> list[Any]:
     visible = await visible_session_ids(auth)
     if visible is None:

@@ -352,10 +352,16 @@ def verify_sigstore_signature(
                 False,
                 "sigstore verification requires an explicit pinned identity in policy.trust.sigstore_identities",
             )
-        # Identity pinning is checked against the bundle certificate subject
-        # when cosign verifies; here we still require the pinned list to be
-        # non-empty and pass the first pattern through cosign's flag.
-        argv[1:1] = ["--certificate-identity-regexp", identities[0]]
+        # Anchor the pinned identity matcher to the full certificate subject:
+        # passing an unanchored pattern would let a lookalike identity (for
+        # example the same prefix plus a suffix) satisfy the pin. Multiple
+        # pins are combined into one exact-match alternation.
+        import re as _re
+
+        anchored = "^(?:" + "|".join(_re.escape(str(item)) for item in identities if str(item)) + ")$"
+        if anchored == "^(?:)$":
+            return False, "sigstore identity pins are empty"
+        argv[1:1] = ["--certificate-identity-regexp", anchored]
         result = run(argv)
         if getattr(result, "returncode", 1) != 0:
             return False, "cosign verify-blob rejected the signature"

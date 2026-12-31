@@ -116,6 +116,11 @@ def completion_events(item: dict[str, Any], s3trace: Any) -> Iterator[StreamEven
     """Shape one typed completion event plus any typed pause events."""
     tool_name = item["name"]
     result_str = item["result"]
+    if item.get("_denied"):
+        # Denied calls are emitted exactly once by Phase D in provider order
+        # (with metrics and result hooks), including denials added mid-batch
+        # by plugin PreToolUse hooks.
+        return
     if not isinstance(result_str, str):
         # Defensive: normalization happens in run_one_guarded, but never let a
         # missing result crash Phase C or reach Phase D.

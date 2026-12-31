@@ -285,7 +285,203 @@ async def resident_chat_clear(gw: Gateway, params: dict[str, Any]) -> dict[str, 
 
     if await turn_active(session.id):
         raise RpcError(INVALID_PARAMS, "Stop the current reply before clearing the conversation.")
-    return {"cleared": await resident_store.clear_chat(session.id)}
+    cleared = await resident_store.clear_chat(session.id)
+    try:
+        from machina.resident import threads as resident_threads
+
+        await resident_threads.clear_session(session.id)
+    except Exception as error:
+        record_failure("resident.threads.clear", error)
+    return {"cleared": cleared}
+
+
+async def _session_or_error(params: dict[str, Any]):
+    _, session = await resident_runtime.ensure_session()
+    if "sessionId" in params:
+        try:
+            requested = uuid.UUID(_str(params, "sessionId", max_len=64))
+        except ValueError:
+            raise RpcError(INVALID_PARAMS, "sessionId must be a UUID") from None
+        if requested != session.id:
+            raise RpcError(INVALID_PARAMS, "Maki's session changed. Reopen its conversation.")
+    return session
+
+
+async def resident_threads_list(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
+    """List Maki's task chats and resident conversation for the desktop UI."""
+    _require_local_transport(gw, "resident.threads.list")
+    gw.require_db()
+    session = await _session_or_error(params)
+    limit = _int(params, "limit", 60, 1, 100)
+    from machina.resident import threads as resident_threads
+
+    return await resident_threads.list_threads(session.id, limit=limit)
+
+
+async def resident_threads_get(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
+    """Read one task chat (or the resident chat) with its messages."""
+    _require_local_transport(gw, "resident.threads.get")
+    gw.require_db()
+    session = await _session_or_error(params)
+    thread_id = _uuid(params, "threadId")
+    limit = _int(params, "limit", 200, 1, 200)
+    from machina.resident import threads as resident_threads
+
+    thread = await resident_threads.get_thread(session.id, thread_id, limit=limit)
+    if thread is None:
+        raise RpcError(NOT_FOUND, "That chat is no longer available.")
+    return {"thread": thread}
+
+
+async def resident_threads_read(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
+    """Mark one task chat as opened/read."""
+    _require_local_transport(gw, "resident.threads.read")
+    gw.require_db()
+    session = await _session_or_error(params)
+    thread_id = _uuid(params, "threadId")
+    from machina.resident import threads as resident_threads
+
+    changed = await resident_threads.mark_read(session.id, thread_id)
+    return {"threadId": str(thread_id), "read": bool(changed)}
+
+
+async def resident_threads_delete(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
+    """Delete one task chat and its messages; Maki's resident chat stays."""
+    _require_local_transport(gw, "resident.threads.delete")
+    gw.require_db()
+    session = await _session_or_error(params)
+    thread_id = _uuid(params, "threadId")
+    from machina.resident import threads as resident_threads
+
+    deleted = await resident_threads.delete_thread(session.id, thread_id)
+    return {"threadId": str(thread_id), "deleted": bool(deleted)}
+
+
+async def resident_threads_move(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
+    """Move one task chat into a folder, or ungroup it when folderId is null."""
+    _require_local_transport(gw, "resident.threads.move")
+    gw.require_db()
+    session = await _session_or_error(params)
+    thread_id = _uuid(params, "threadId")
+    raw_folder = params.get("folderId")
+    folder_id: uuid.UUID | None = None
+    if raw_folder not in (None, ""):
+        try:
+            folder_id = uuid.UUID(str(raw_folder).strip())
+        except (TypeError, ValueError):
+            raise RpcError(INVALID_PARAMS, "folderId must be a UUID") from None
+    from machina.resident import threads as resident_threads
+
+    moved = await resident_threads.move_thread(session.id, thread_id, folder_id)
+    if moved is None:
+        raise RpcError(NOT_FOUND, "That chat or folder is no longer available.")
+    return moved
+
+
+async def resident_threads_stop(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
+    """Stop the active workers of one task chat and finish that chat."""
+    _require_local_transport(gw, "resident.threads.stop")
+    gw.require_db()
+    session = await _session_or_error(params)
+    thread_id = _uuid(params, "threadId")
+    from machina.core.orchestrator import cancel_live_delegations
+    from machina.resident import store as resident_store
+    from machina.resident import threads as resident_threads
+
+    if not await resident_threads.task_thread_owned(session.id, thread_id):
+        raise RpcError(NOT_FOUND, "That chat is no longer available.")
+    active = await resident_store.stop_thread_workers(session.id, thread_id)
+    child_ids = [row["sessionId"] for row in active]
+    if child_ids:
+        cancel_live_delegations(child_ids)
+    for row in active:
+        try:
+            await resident_threads.record_worker_finished(
+                row["messageId"], "cancelled", "Stopped before finishing."
+            )
+        except Exception as error:
+            record_failure("resident.threads.stop_worker", error)
+    await resident_threads.mark_thread_stopped(session.id, thread_id)
+    try:
+        await gw._prompt_cancel({"sessionId": str(session.id)})
+    except Exception as error:
+        record_failure("resident.threads.stop_turn", error)
+    return {"threadId": str(thread_id), "stopped": len(child_ids)}
+
+
+async def resident_threads_steer(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
+    """Send operator steering to the live workers of one task chat."""
+    _require_local_transport(gw, "resident.threads.steer")
+    gw.require_db()
+    session = await _session_or_error(params)
+    thread_id = _uuid(params, "threadId")
+    text = _str(params, "text", max_len=4000)
+    from machina.core.steering import clean_text, queue_worker_steering
+    from machina.resident import store as resident_store
+    from machina.resident import threads as resident_threads
+
+    if not await resident_threads.task_thread_owned(session.id, thread_id):
+        raise RpcError(NOT_FOUND, "That chat is no longer available.")
+    try:
+        text = clean_text(text)
+    except ValueError as error:
+        raise RpcError(INVALID_PARAMS, str(error)) from None
+    active = await resident_store.active_thread_workers(session.id, thread_id)
+    steered = sum(1 for row in active if queue_worker_steering(row["sessionId"], text))
+    if steered:
+        try:
+            await resident_threads.record_steering(session.id, thread_id, text)
+        except Exception as error:
+            record_failure("resident.threads.steer_record", error)
+    return {"threadId": str(thread_id), "steered": steered, "workerCount": len(active)}
+
+
+async def resident_folders_create(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
+    """Create a folder for task chats; optionally move one chat into it."""
+    _require_local_transport(gw, "resident.folders.create")
+    gw.require_db()
+    session = await _session_or_error(params)
+    name = _str(params, "name", max_len=80)
+    raw_thread = params.get("threadId")
+    thread_id: uuid.UUID | None = None
+    if raw_thread not in (None, ""):
+        try:
+            thread_id = uuid.UUID(str(raw_thread).strip())
+        except (TypeError, ValueError):
+            raise RpcError(INVALID_PARAMS, "threadId must be a UUID") from None
+    from machina.resident import threads as resident_threads
+
+    folder = await resident_threads.create_folder(session.id, name, thread_id=thread_id)
+    if folder is None:
+        raise RpcError(INVALID_PARAMS, "Could not create that folder.")
+    return {"folder": folder}
+
+
+async def resident_folders_rename(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
+    """Rename one chat folder."""
+    _require_local_transport(gw, "resident.folders.rename")
+    gw.require_db()
+    session = await _session_or_error(params)
+    folder_id = _uuid(params, "folderId")
+    name = _str(params, "name", max_len=80)
+    from machina.resident import threads as resident_threads
+
+    folder = await resident_threads.rename_folder(session.id, folder_id, name)
+    if folder is None:
+        raise RpcError(NOT_FOUND, "That folder is no longer available.")
+    return {"folder": folder}
+
+
+async def resident_folders_delete(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
+    """Delete a folder; its chats stay in history as ungrouped tasks."""
+    _require_local_transport(gw, "resident.folders.delete")
+    gw.require_db()
+    session = await _session_or_error(params)
+    folder_id = _uuid(params, "folderId")
+    from machina.resident import threads as resident_threads
+
+    deleted = await resident_threads.delete_folder(session.id, folder_id)
+    return {"folderId": str(folder_id), "deleted": bool(deleted)}
 
 
 async def resident_prompt(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
@@ -311,26 +507,44 @@ async def resident_prompt(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]
             options["client_request_id"] = uuid.UUID(raw_id)
         except ValueError:
             raise RpcError(INVALID_PARAMS, "clientRequestId must be a UUID") from None
+    thread_id = params.get("threadId")
+    if thread_id is not None and (not isinstance(thread_id, str) or len(thread_id) > 64):
+        raise RpcError(INVALID_PARAMS, "threadId must be a chat id")
     screenshot = params.get("screenText")
     if screenshot is None:
-        return await gw._prompt_submit(payload, **options)
+        result = await gw._prompt_submit(payload, **options)
+    else:
+        try:
+            valid_screen_text = (
+                isinstance(screenshot, str)
+                and bool(screenshot.strip())
+                and len(screenshot.encode()) <= 6_000
+            )
+        except UnicodeEncodeError:
+            valid_screen_text = False
+        if not valid_screen_text or images:
+            raise RpcError(
+                INVALID_PARAMS, "screenText must contain up to 6000 bytes and be sent by itself"
+            )
+        token = resident_runtime.turn_screen_text.set((str(session.id), screenshot.strip()))
+        try:
+            result = await gw._prompt_submit(payload, **options)
+        finally:
+            resident_runtime.turn_screen_text.reset(token)
     try:
-        valid_screen_text = (
-            isinstance(screenshot, str)
-            and bool(screenshot.strip())
-            and len(screenshot.encode()) <= 6_000
-        )
-    except UnicodeEncodeError:
-        valid_screen_text = False
-    if not valid_screen_text or images:
-        raise RpcError(
-            INVALID_PARAMS, "screenText must contain up to 6000 bytes and be sent by itself"
-        )
-    token = resident_runtime.turn_screen_text.set((str(session.id), screenshot.strip()))
-    try:
-        return await gw._prompt_submit(payload, **options)
-    finally:
-        resident_runtime.turn_screen_text.reset(token)
+        from machina.resident import threads as resident_threads
+        from machina.resident.worker_updates import report_only
+
+        if not report_only.get() and isinstance(result, dict):
+            await resident_threads.record_prompt(
+                session.id,
+                result.get("turnId") if isinstance(result.get("turnId"), str) else None,
+                text,
+                thread_id=thread_id,
+            )
+    except Exception as error:
+        record_failure("resident.threads.prompt", error)
+    return result
 
 
 async def resident_prompt_cancel(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:

@@ -122,9 +122,24 @@
 
   function resize() {
     const rect = stage.getBoundingClientRect();
-    W = Math.max(1, Math.round(rect.width));
-    H = Math.max(1, Math.round(rect.height));
-    dpr = Math.min(2, window.devicePixelRatio || 1);
+    const nextW = Math.max(1, Math.round(rect.width));
+    const nextH = Math.max(1, Math.round(rect.height));
+    const nextDpr = Math.min(2, window.devicePixelRatio || 1);
+    const oldW = W;
+    const oldH = H;
+    // Preserve the painting across window/DPR resizes: snapshot it before the
+    // canvas dimensions reset (which clears the bitmap), then redraw over the
+    // fresh paper at the same logical scale.
+    let saved = null;
+    if (!previewVariant && canvas.width > 1 && canvas.height > 1 && oldW > 1 && oldH > 1) {
+      saved = document.createElement('canvas');
+      saved.width = canvas.width;
+      saved.height = canvas.height;
+      saved.getContext('2d').drawImage(canvas, 0, 0);
+    }
+    W = nextW;
+    H = nextH;
+    dpr = nextDpr;
     for (const c of [canvas, draft]) {
       c.width = Math.round(W * dpr);
       c.height = Math.round(H * dpr);
@@ -134,6 +149,12 @@
     baseCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
     draftCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
     fillPaper();
+    if (saved) {
+      baseCtx.save();
+      baseCtx.setTransform(1, 0, 0, 1, 0, 0);
+      baseCtx.drawImage(saved, 0, 0, saved.width, saved.height, 0, 0, oldW * dpr, oldH * dpr);
+      baseCtx.restore();
+    }
   }
 
   function localPoint(event) {
@@ -170,7 +191,6 @@
         && Math.abs(data[o + 3] - ta) <= tolerance;
     };
     const stack = [px, py];
-    let painted = 0;
     while (stack.length) {
       const sy = stack.pop();
       let sx = stack.pop();
@@ -184,8 +204,6 @@
         data[o + 1] = fg;
         data[o + 2] = fb;
         data[o + 3] = 255;
-        painted += 1;
-        if (painted > 1200000) return;
         x0 += 1;
       }
       const right = x0 - 1;

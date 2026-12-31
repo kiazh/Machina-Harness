@@ -167,6 +167,12 @@ TASK_RUN_OBSERVATION_LOOP_TEXT = (
     "You already have the evidence you need; answer from it now or take a concrete "
     "action instead of reading the same app/window again."
 )
+TASK_RUN_OBSERVATION_FAILURE_TEXT = (
+    "Reflection: observation calls have failed two turns in a row. Do not repeat the same "
+    "read/observe/list_windows approach. Scope the next call to the target app (for computer: "
+    "pass app=<the app name>), act from the last good snapshot, or report the blocker. "
+    "Change approach now; this is not a stop."
+)
 TASK_RUN_WEB_BLOCK_TEXT = (
     "Reflection: the site is blocking automated browsing (access denied, captcha, or bot "
     "check). Stop retrying that site; report the blocker clearly or use a different "
@@ -206,6 +212,16 @@ def _observation_signature(entry: dict[str, Any]) -> str:
             first = str(values[0])
         return f"browser:{command}:{first}:{args.get('backend') or ''}"
     return f"computer:{action}:{app}"
+
+
+def _observation_failed(entry: dict[str, Any]) -> bool:
+    """True when an observation entry failed or timed out without a snapshot."""
+    if _failed(entry):
+        return True
+    text = str(entry.get("result_preview") or entry.get("result") or "")[:600].casefold()
+    if text.startswith(("error:", "error (")):
+        return True
+    return "did not stabilize" in text or "did not finish within" in text or "timed out" in text
 
 
 def _is_web_block_entry(entry: dict[str, Any]) -> bool:
@@ -780,9 +796,12 @@ class TaskRunPolicy:
         self.repeated_failure = False
         self.repeated_action = False
         self.observation_loop = False
+        self.observation_failure_loop = False
         self.web_block_loop = False
         self._obs_signature = ""
         self._obs_streak = 0
+        self._obs_only_streak = 0
+        self._observation_failure_streak = 0
         self._web_block_streak = 0
         self._force_final_answer = False
         self.recall_loop = False
@@ -822,6 +841,7 @@ class TaskRunPolicy:
         self._recall_loop_nudged = False
         self._exploration_loop_nudged = False
         self._observation_loop_nudged = False
+        self._observation_failure_nudged = False
         self._web_block_loop_nudged = False
 
     @property
@@ -968,7 +988,12 @@ class TaskRunPolicy:
             # for a long task. Reading, searching, or changing something between
             # listings proves the agent is no longer orienting. Clear the stop
             # flag with the counter so a latched loop cannot outlive the burst.
-            if is_edit or _is_read_or_search(entry):
+            # Failed calls and listing commands that also look like reads
+            # (e.g. `find . | head`) are not progress and must not reset the
+            # orientation loop guard.
+            if is_edit or (
+                _is_read_or_search(entry) and not _failed(entry) and not _is_exploration(entry)
+            ):
                 self.exploration_calls = 0
                 self.exploration_loop = False
             if tool in _RECALL_TOOLS:
@@ -1052,7 +1077,21 @@ class TaskRunPolicy:
 
         entries = [entry for entry in batch or [] if isinstance(entry, dict)]
         if entries:
-            if all(_is_observation_entry(entry) for entry in entries):
+            observations_only = all(_is_observation_entry(entry) for entry in entries)
+            if observations_only:
+                self._obs_only_streak += 1
+                if all(_observation_failed(entry) for entry in entries):
+                    self._observation_failure_streak += 1
+                    if self._observation_failure_streak >= 2:
+                        self.observation_failure_loop = True
+                else:
+                    self._observation_failure_streak = 0
+                if self._obs_only_streak >= 5:
+                    self.observation_loop = True
+            else:
+                self._obs_only_streak = 0
+                self._observation_failure_streak = 0
+            if observations_only:
                 signature = _observation_signature(entries[0])
                 if signature == self._obs_signature:
                     self._obs_streak += len(entries)
@@ -1195,6 +1234,9 @@ class TaskRunPolicy:
         if not self._observation_loop_nudged and self.observation_loop:
             self._observation_loop_nudged = True
             return TASK_RUN_OBSERVATION_LOOP_TEXT
+        if not self._observation_failure_nudged and self.observation_failure_loop:
+            self._observation_failure_nudged = True
+            return TASK_RUN_OBSERVATION_FAILURE_TEXT
         if not self._web_block_loop_nudged and self.web_block_loop:
             self._web_block_loop_nudged = True
             return TASK_RUN_WEB_BLOCK_TEXT
@@ -1371,19 +1413,29 @@ class ExplorationPolicy:
             if not isinstance(entry, dict):
                 continue
             tool = str(entry.get("tool") or "")
+            # Exploration first: listing commands piped through head/grep also
+            # match the read/search heuristic and must still count as listings.
+            # Failed listing attempts count too so repeated failures trip the
+            # loop guard instead of looping forever unnoticed.
+            if _is_exploration(entry):
+                self.listing_calls += 1
+                if self._listing_nudged and self.listing_calls > self.max_listing_calls:
+                    self.exhausted = True
+                continue
+            if _failed(entry):
+                continue
             if tool in {"delegate", "delegate_status", "list_agents"}:
                 self.delegated = True
                 self._reset_listing_burst()
                 continue
             if _is_read_or_search(entry):
                 self._reset_listing_burst()
-                continue
-            if _is_exploration(entry) and not _failed(entry):
-                self.listing_calls += 1
-                if self._listing_nudged and self.listing_calls > self.max_listing_calls:
-                    self.exhausted = True
 
     def _reset_listing_burst(self) -> None:
+        # Once the report step has started, only the bounded terminal path may
+        # end the turn; later tool activity must not re-enable exploration.
+        if self.exhausted or self.answer_steps > 0:
+            return
         self.listing_calls = 0
         self.exhausted = False
         self.answer_steps = 0

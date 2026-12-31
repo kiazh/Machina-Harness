@@ -315,6 +315,11 @@ class TurnLifecycle:
             )
         except Exception:
             pass
+        # Receipt assembly can spend seconds in read-only git probes. It runs
+        # after ownership release; the gateway waits for this task to retire
+        # before starting a successor, so the next turn cannot race the
+        # snapshot and a prompt arriving during finalization does not hit a
+        # false 409.
         try:
             await self._finalize_receipt(cancelled=cancelled, timed_out=timed_out)
         except Exception as exc:  # pragma: no cover - defensive
