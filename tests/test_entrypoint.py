@@ -2,9 +2,11 @@
 
 import subprocess
 import sys
+from types import SimpleNamespace
 
+import machina.ui_launcher as ui_launcher
 from machina.entrypoint import _interactive_mode, _version_requested
-from machina.ui_launcher import ui_dir
+from machina.ui_launcher import _missing_ui_contracts, ui_dir
 
 
 def test_no_arguments_launches_the_ui_directly() -> None:
@@ -58,3 +60,26 @@ def test_version_fast_path_stays_import_light() -> None:
     )
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip().startswith("Machina v")
+
+
+def test_ui_launch_reports_missing_shared_contracts(tmp_path, monkeypatch) -> None:
+    ui = tmp_path / "ui"
+    (ui / "src").mkdir(parents=True)
+    (ui / "src" / "main.ts").write_text("", encoding="utf-8")
+    monkeypatch.setattr(ui_launcher, "ui_dir", lambda: ui)
+    monkeypatch.setattr(ui_launcher.shutil, "which", lambda _name: sys.executable)
+    monkeypatch.setattr(ui_launcher, "_node_version", lambda _node: (22, 20))
+    tty = SimpleNamespace(isatty=lambda: True)
+    monkeypatch.setattr(ui_launcher.sys, "stdin", tty)
+    monkeypatch.setattr(ui_launcher.sys, "stdout", tty)
+    reported: list[tuple[str, str | None]] = []
+    monkeypatch.setattr(
+        ui_launcher,
+        "_error",
+        lambda message, hint=None: reported.append((message, hint)),
+    )
+
+    assert ui_launcher.launch_ui() == 1
+    assert len(_missing_ui_contracts(ui)) == 5
+    assert reported and "contract sources are missing" in reported[0][0]
+    assert "packages/contracts" in (reported[0][1] or "")

@@ -23,6 +23,19 @@ from pathlib import Path
 __all__ = ["MIN_NODE_VERSION", "launch_ui", "ui_dir"]
 
 MIN_NODE_VERSION = (22, 19)
+_REQUIRED_UI_CONTRACTS = (
+    "client.ts",
+    "events.ts",
+    "rpc.ts",
+    "workspace-gateway.ts",
+    "workspace.ts",
+)
+
+
+def _missing_ui_contracts(directory: Path) -> list[str]:
+    """Return shared contract sources the UI imports but cannot find."""
+    root = directory.parent / "packages" / "contracts" / "src"
+    return [name for name in _REQUIRED_UI_CONTRACTS if not (root / name).is_file()]
 
 
 def _error(message: str, hint: str | None = None) -> None:
@@ -83,6 +96,14 @@ def launch_ui(
         _error(
             f"UI not found at {directory}.",
             "Set MACHINA_UI_DIR to the ui/ folder of an Machina checkout.",
+        )
+        return 1
+    missing_contracts = _missing_ui_contracts(directory)
+    if missing_contracts:
+        _error(
+            "UI contract sources are missing from this Machina install.",
+            "Reinstall Machina or restore packages/contracts next to "
+            f"{directory} (missing: {', '.join(missing_contracts)}).",
         )
         return 1
     if not (directory / "node_modules" / "@earendil-works" / "pi-tui").exists():
