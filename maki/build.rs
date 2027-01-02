@@ -16,6 +16,7 @@ fn watch_dir(dir: &Path) {
 
 fn main() {
     watch_dir(Path::new("renderer"));
+    watch_dir(Path::new("icons"));
     println!("cargo:rerun-if-changed=tauri.conf.json");
     tauri_build::build();
 }

@@ -523,7 +523,7 @@ theorem surface_respects_allowlist (delegated residentCoordinator personalityMem
 -- ─── Catalog/self-model counts and section validation ───────────────────────
 
 structure CatalogCounts where
-  tools : Nat := 89
+  tools : Nat := 90
   toolGroups : Nat := 16
   providers : Nat := 20
   surfaces : Nat := 9

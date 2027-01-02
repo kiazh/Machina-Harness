@@ -17,6 +17,7 @@ fn plist() -> &'static str {
 <dict>
   <key>CFBundleDevelopmentRegion</key><string>en</string>
   <key>CFBundleExecutable</key><string>MakiVoice</string>
+  <key>CFBundleIconFile</key><string>Maki.icns</string>
   <key>CFBundleIdentifier</key><string>com.machina.maki.voice</string>
   <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
   <key>CFBundleName</key><string>Maki Voice</string>
@@ -52,9 +53,16 @@ pub fn ensure_voice_ready(state: &AppState) -> Result<PathBuf, String> {
     let contents = app_dir.join("Contents");
     let binary = contents.join("MacOS").join("MakiVoice");
     let plist_path = contents.join("Info.plist");
+    let resources_dir = contents.join("Resources");
+    let icon_dest = resources_dir.join("Maki.icns");
     let signature = contents.join("_CodeSignature").join("CodeResources");
     let stamp = contents.join(".maki-source.sha256");
     fs::create_dir_all(binary.parent().unwrap()).map_err(|e| e.to_string())?;
+    let icon_src = state.source_root().join("assets").join("Maki.icns");
+    if icon_src.is_file() && !icon_dest.is_file() {
+        let _ = fs::create_dir_all(&resources_dir);
+        let _ = fs::copy(&icon_src, &icon_dest);
+    }
     let wanted_plist = plist();
     let current_plist = fs::read_to_string(&plist_path).unwrap_or_default();
     let source = state.source_root().join("native").join("macos").join("MakiVoice.swift");

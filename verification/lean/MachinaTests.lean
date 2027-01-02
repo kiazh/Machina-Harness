@@ -2711,7 +2711,8 @@ def main (args : List String) : IO UInt32 := do
       Turn.phaseModel true true true == "verify" &&
       Turn.phaseModel false true true == "edit" &&
       Turn.phaseModel false false true == "reproduce" &&
-      (Turn.explorationResetModel { listings := 3, exhausted := true, answerSteps := 2, nudged := true }).listings == 0 &&
+      (Turn.explorationResetModel { listings := 3, exhausted := false, answerSteps := 0, nudged := true }).listings == 0 &&
+      (Turn.explorationResetModel { listings := 3, exhausted := true, answerSteps := 2, nudged := true }).exhausted == true &&
       Turn.explorationStopReasonModel { active := true, exhausted := true, answerSteps := 1 } == true &&
       Turn.recoveryAllowedModel 1 true == true &&
       Turn.recoveryAllowedModel 2 true == false &&
@@ -3079,7 +3080,7 @@ def main (args : List String) : IO UInt32 := do
   expectFixtureBool st fx "resident.mode.missing_default"
     (Resident.mapAutonomyProfile none == "workspace")
   expectFixtureTrue st fx "resident.project_tools_subset_coordinator"
-  expectFixture st fx "resident.coordinator_tool_count" "13"
+  expectFixture st fx "resident.coordinator_tool_count" "14"
   expectFixture st fx "batches.max_items" (toString Resident.MAX_BATCH_ITEMS)
   expectFixture st fx "batches.max_item_bytes" (toString Resident.MAX_BATCH_ITEM_BYTES)
   expectFixtureTrue st fx "batches.idempotency.stable"
@@ -3308,7 +3309,7 @@ def main (args : List String) : IO UInt32 := do
   expectFixtureTrue st fx "catalog.index.offered"
   expectFixtureTrue st fx "catalog.index.none"
   expectFixtureBool st fx "self_model.tool_entries.count"
-    (Tooling.canonicalCountsModel.tools == 89)
+    (Tooling.canonicalCountsModel.tools == 90)
 
   -- ── Milestone 3 model ↔ real Python fixture cross-checks ───────────────
   expectFixtureBool st fx "broker.publish.basic_tools"

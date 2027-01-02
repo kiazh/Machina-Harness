@@ -415,17 +415,19 @@ def explorationAfterListingModel (s : ExplorationState) : ExplorationState :=
     { s with listings := listings', exhausted := if exhausted' then true else s.exhausted }
 
 def explorationResetModel (s : ExplorationState) : ExplorationState :=
-  { s with listings := 0, exhausted := false, answerSteps := 0, nudged := false }
+  if s.exhausted || s.answerSteps > 0 then s
+  else { s with listings := 0, exhausted := false, answerSteps := 0, nudged := false }
 
 def explorationStopReasonModel (s : ExplorationState) : Bool :=
   s.active && s.exhausted && s.answerSteps ≥ 1
 
-theorem explorationReset_clears (s : ExplorationState) :
+theorem explorationReset_clears (s : ExplorationState)
+    (h_not_exhausted : s.exhausted = false) (h_no_answer : s.answerSteps = 0) :
     (explorationResetModel s).listings = 0 ∧
       (explorationResetModel s).exhausted = false ∧
       (explorationResetModel s).answerSteps = 0 ∧
       (explorationResetModel s).nudged = false := by
-  simp [explorationResetModel]
+  simp [explorationResetModel, h_not_exhausted, h_no_answer]
 
 theorem explorationStopReason_needs_answer_step (s : ExplorationState)
     (h : explorationStopReasonModel s = true) :

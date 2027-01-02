@@ -182,7 +182,14 @@ def _binary_name() -> str:
 
 def _source_stamp(maki_dir: Path) -> float:
     newest = 0.0
-    for pattern in ("Cargo.toml", "src/**/*.rs", "renderer/**/*", "native/**/*", "assets/**/*"):
+    for pattern in (
+        "Cargo.toml",
+        "src/**/*.rs",
+        "renderer/**/*",
+        "native/**/*",
+        "assets/**/*",
+        "icons/**/*",
+    ):
         for path in maki_dir.glob(pattern):
             if path.is_file():
                 newest = max(newest, path.stat().st_mtime)
@@ -238,6 +245,12 @@ def _compose_bundle(maki_dir: Path, binary: Path, app: Path) -> None:
         folder = maki_dir / asset
         if folder.is_dir():
             shutil.copytree(folder, app / RESOURCES / asset)
+    icon_src = maki_dir / "icons" / "icon.icns"
+    if not icon_src.is_file():
+        icon_src = maki_dir / "assets" / "Maki.icns"
+    has_icon = icon_src.is_file()
+    if has_icon:
+        shutil.copy2(icon_src, app / RESOURCES / "Maki.icns")
     info = {
         "CFBundleName": "Maki",
         "CFBundleDisplayName": "Maki",
@@ -253,6 +266,8 @@ def _compose_bundle(maki_dir: Path, binary: Path, app: Path) -> None:
         "NSSpeechRecognitionUsageDescription": "Maki turns your speech into text on this Mac.",
         "NSAppleEventsUsageDescription": "Maki automates apps you ask it to drive on this Mac.",
     }
+    if has_icon:
+        info["CFBundleIconFile"] = "Maki.icns"
     (app / PLIST).write_bytes(plistlib.dumps(info))
     # Ad-hoc signing normally binds TCC permissions to the binary cdhash, so
     # every rebuilt Maki loses Accessibility/Screen Recording. An explicit

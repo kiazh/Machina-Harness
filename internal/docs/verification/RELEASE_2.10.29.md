@@ -50,6 +50,10 @@ permissions, continuous hands-free voice mode, and full Windows Maki parity.
   - Added continuous hands-free voice mode (`1.1 s` silence auto-commit + live
     mid-turn steering), fixed `maki/build.rs` `renderer/` tracking and
     `setup.py` source-freshness checks, and completed Windows Maki parity.
+  - Added the custom Maki buddy app icon (obsidian capsule sphere with glowing
+    eyes and orbital ring) across macOS (`Maki.icns`, `CFBundleIconFile` for
+    `Maki.app` and `MakiVoice.app`), Windows (`icon.ico`), and Tauri bundles
+    (`maki/icons/`).
 
 ## Measured performance & theoretical ceiling proof
 
