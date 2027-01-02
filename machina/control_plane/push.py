@@ -429,9 +429,7 @@ def build_vapid_header(endpoint: str, vapid: dict[str, Any], *, now: int | None 
     return f"vapid t={token}, k={vapid['public']}"
 
 
-def _pinned_push_post(
-    endpoint: str, body: bytes, headers: dict[str, str], timeout: float
-) -> int:
+def _pinned_push_post(endpoint: str, body: bytes, headers: dict[str, str], timeout: float) -> int:
     """POST to a push endpoint over a DNS-pinned, public-address-only socket.
 
     Push endpoints are user-supplied, so the server must not be steerable to

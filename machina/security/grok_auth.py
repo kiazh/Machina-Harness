@@ -338,8 +338,7 @@ def refresh(
             # The caller loaded tokens before a logout; never recreate the
             # removed store from a refresh.
             raise GrokAuthError(
-                "Grok credentials were signed out after they were loaded; "
-                f"{LOGIN_HINT}",
+                f"Grok credentials were signed out after they were loaded; {LOGIN_HINT}",
                 code="grok_reauthorization_required",
             )
         if (

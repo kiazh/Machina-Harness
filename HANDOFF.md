@@ -9,7 +9,7 @@ still open.
 
 - **Repository:** `https://github.com/kiazh/Machina-Harness.git`, branch `main`.
 - **Current Mac checkout:** `/private/var/folders/sk/y8w9dwmd4lnc2yvygqqxd4xw0000gn/T/opencode/machina-src` (a temp path; on Windows use a normal checkout).
-- **Version:** `2.10.28` everywhere (`pyproject.toml`, `maki/Cargo.toml`, `maki/tauri.conf.json`, `ui/package.json`, `web/package.json`).
+- **Version:** `2.10.29` everywhere (`pyproject.toml`, `maki/Cargo.toml`, `maki/tauri.conf.json`, `ui/package.json`, `web/package.json`).
 - **Latest feature commits:**
   - `e21c5802` — Add live job and inbox dexterity benchmarks with persistent macOS helper
   - `814817c5` — Add brush-only emerald dragon scene to Maki Paint

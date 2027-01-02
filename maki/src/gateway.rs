@@ -1,9 +1,11 @@
 use serde_json::{json, Value};
+use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::time::Duration;
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant, SystemTime};
 
 #[derive(Debug, Clone)]
 pub struct GatewayError {
@@ -55,6 +57,24 @@ fn env_nonempty(name: &str) -> Option<String> {
         .filter(|value| !value.is_empty())
 }
 
+struct CachedToken {
+    path: PathBuf,
+    mtime: Option<SystemTime>,
+    checked_at: Instant,
+    token: Option<String>,
+}
+
+static TOKEN_CACHE: OnceLock<Mutex<Option<CachedToken>>> = OnceLock::new();
+static CONN_POOL: OnceLock<Mutex<HashMap<String, Vec<TcpStream>>>> = OnceLock::new();
+
+fn invalidate_token_cache() {
+    if let Some(lock) = TOKEN_CACHE.get() {
+        if let Ok(mut guard) = lock.lock() {
+            *guard = None;
+        }
+    }
+}
+
 fn read_token(home: &Path) -> Option<String> {
     if let Some(direct) = env_nonempty("MACHINA_NOTCH_TOKEN") {
         return Some(direct);
@@ -63,10 +83,177 @@ fn read_token(home: &Path) -> Option<String> {
         Some(custom) => PathBuf::from(custom),
         None => home.join("notch.token"),
     };
-    std::fs::read_to_string(path).ok().and_then(|text| {
+    let lock = TOKEN_CACHE.get_or_init(|| Mutex::new(None));
+    if let Ok(guard) = lock.lock() {
+        if let Some(ref cached) = *guard {
+            if cached.path == path && cached.checked_at.elapsed() < Duration::from_secs(2) {
+                return cached.token.clone();
+            }
+        }
+    }
+    let mtime = std::fs::metadata(&path).and_then(|m| m.modified()).ok();
+    if let Ok(mut guard) = lock.lock() {
+        if let Some(ref mut cached) = *guard {
+            if cached.path == path && cached.mtime == mtime && mtime.is_some() {
+                cached.checked_at = Instant::now();
+                return cached.token.clone();
+            }
+        }
+    }
+    let token = std::fs::read_to_string(&path).ok().and_then(|text| {
         let trimmed = text.trim().to_string();
         if trimmed.is_empty() { None } else { Some(trimmed) }
-    })
+    });
+    if let Ok(mut guard) = lock.lock() {
+        *guard = Some(CachedToken {
+            path,
+            mtime,
+            checked_at: Instant::now(),
+            token: token.clone(),
+        });
+    }
+    token
+}
+
+fn checkout_stream(socket_addr: &str) -> Result<(TcpStream, bool), GatewayError> {
+    let pool = CONN_POOL.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Ok(mut guard) = pool.lock() {
+        if let Some(list) = guard.get_mut(socket_addr) {
+            if let Some(stream) = list.pop() {
+                return Ok((stream, true));
+            }
+        }
+    }
+    let stream = TcpStream::connect(socket_addr)
+        .map_err(|_| GatewayError::network("Machina is not answering."))?;
+    let _ = stream.set_nodelay(true);
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(16)));
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
+    Ok((stream, false))
+}
+
+fn return_stream(socket_addr: &str, stream: TcpStream) {
+    let pool = CONN_POOL.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Ok(mut guard) = pool.lock() {
+        let list = guard.entry(socket_addr.to_string()).or_default();
+        if list.len() < 4 {
+            list.push(stream);
+        }
+    }
+}
+
+fn find_header_end(buf: &[u8]) -> Option<usize> {
+    buf.windows(4).position(|w| w == b"\r\n\r\n")
+}
+
+/// Read one complete HTTP/1.1 response from a persistent or closing socket.
+/// Returns `(status, body_bytes, can_keep_alive)`.
+fn read_http_response(stream: &mut TcpStream) -> Result<(u16, Vec<u8>, bool), std::io::Error> {
+    let mut buf = Vec::with_capacity(4096);
+    let mut tmp = [0u8; 4096];
+    let header_end = loop {
+        if let Some(pos) = find_header_end(&buf) {
+            break pos;
+        }
+        let n = stream.read(&mut tmp)?;
+        if n == 0 {
+            if buf.is_empty() {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::UnexpectedEof,
+                    "connection closed before headers",
+                ));
+            }
+            break buf.len();
+        }
+        buf.extend_from_slice(&tmp[..n]);
+        if buf.len() > 256 * 1024 {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "HTTP response headers too large",
+            ));
+        }
+    };
+    let head = String::from_utf8_lossy(&buf[..header_end]).to_string();
+    let body_start = (header_end + 4).min(buf.len());
+    let status = head
+        .lines()
+        .next()
+        .and_then(|line| line.split_whitespace().nth(1))
+        .and_then(|code| code.parse::<u16>().ok())
+        .unwrap_or(0);
+    let mut content_length: Option<usize> = None;
+    let mut chunked = false;
+    let mut conn_close = false;
+    for line in head.lines().skip(1) {
+        if let Some((name, value)) = line.split_once(':') {
+            let lname = name.trim().to_ascii_lowercase();
+            let lval = value.trim().to_ascii_lowercase();
+            if lname == "content-length" {
+                content_length = lval.parse::<usize>().ok();
+            } else if lname == "transfer-encoding" && lval.contains("chunked") {
+                chunked = true;
+            } else if lname == "connection" && lval.contains("close") {
+                conn_close = true;
+            }
+        }
+    }
+    if let Some(expected) = content_length {
+        let mut body = Vec::with_capacity(expected);
+        body.extend_from_slice(&buf[body_start..]);
+        while body.len() < expected {
+            let remaining = expected - body.len();
+            let to_read = remaining.min(tmp.len());
+            let n = stream.read(&mut tmp[..to_read])?;
+            if n == 0 {
+                break;
+            }
+            body.extend_from_slice(&tmp[..n]);
+        }
+        let complete = body.len() >= expected;
+        body.truncate(expected);
+        return Ok((status, body, complete && !conn_close));
+    }
+    if chunked {
+        let mut raw_body = buf[body_start..].to_vec();
+        loop {
+            if let Some(decoded) = try_decode_complete_chunked(&raw_body) {
+                return Ok((status, decoded, !conn_close));
+            }
+            let n = stream.read(&mut tmp)?;
+            if n == 0 {
+                return Ok((status, decode_chunked(&raw_body), false));
+            }
+            raw_body.extend_from_slice(&tmp[..n]);
+        }
+    }
+    let mut body = buf[body_start..].to_vec();
+    stream.read_to_end(&mut body)?;
+    Ok((status, body, false))
+}
+
+fn try_decode_complete_chunked(body: &[u8]) -> Option<Vec<u8>> {
+    let mut out = Vec::new();
+    let mut rest = body;
+    loop {
+        let line_end = rest.windows(2).position(|w| w == b"\r\n")?;
+        let size_line = String::from_utf8_lossy(&rest[..line_end]);
+        let size_text = size_line.trim().split(';').next().unwrap_or("0").trim();
+        let size = usize::from_str_radix(size_text, 16).ok()?;
+        let start = line_end + 2;
+        if size == 0 {
+            let tail = &rest[start..];
+            if tail.starts_with(b"\r\n") || tail.windows(4).any(|w| w == b"\r\n\r\n") {
+                return Some(out);
+            }
+            return None;
+        }
+        let next = start.checked_add(size)?;
+        if rest.len() < next + 2 {
+            return None;
+        }
+        out.extend_from_slice(&rest[start..next]);
+        rest = &rest[next + 2..];
+    }
 }
 
 fn parse_loopback_origin(raw: Option<String>) -> (String, String, u16) {
@@ -127,12 +314,8 @@ impl Gateway {
         } else {
             addr.clone()
         };
-        let mut stream = TcpStream::connect(&socket_addr)
-            .map_err(|_| GatewayError::network("Machina is not answering."))?;
-        let _ = stream.set_read_timeout(Some(Duration::from_secs(16)));
-        let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
         let mut headers = format!(
-            "{method} {path} HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\nAccept: application/json\r\n"
+            "{method} {path} HTTP/1.1\r\nHost: {addr}\r\nConnection: keep-alive\r\nAccept: application/json\r\n"
         );
         if auth {
             if let Some(token) = read_token(&self.home) {
@@ -147,41 +330,30 @@ impl Gateway {
             headers.push_str(&format!("Content-Length: {}\r\n", payload.len()));
         }
         headers.push_str("\r\n");
-        stream
-            .write_all(headers.as_bytes())
-            .map_err(|_| GatewayError::network("Machina is not answering."))?;
-        if !payload.is_empty() {
-            stream
-                .write_all(payload)
-                .map_err(|_| GatewayError::network("Machina is not answering."))?;
+
+        for _attempt in 0..2 {
+            let (mut stream, reused) = checkout_stream(&socket_addr)?;
+            let write_ok = stream.write_all(headers.as_bytes()).is_ok()
+                && (payload.is_empty() || stream.write_all(payload).is_ok())
+                && stream.flush().is_ok();
+            if !write_ok {
+                if reused {
+                    continue;
+                }
+                return Err(GatewayError::network("Machina is not answering."));
+            }
+            match read_http_response(&mut stream) {
+                Ok((status, body_bytes, keep_alive)) => {
+                    if keep_alive && status > 0 {
+                        return_stream(&socket_addr, stream);
+                    }
+                    return Ok((status, String::from_utf8_lossy(&body_bytes).to_string()));
+                }
+                Err(_) if reused => continue,
+                Err(_) => return Err(GatewayError::network("Machina is not answering.")),
+            }
         }
-        stream
-            .flush()
-            .map_err(|_| GatewayError::network("Machina is not answering."))?;
-        let mut raw = Vec::new();
-        stream
-            .read_to_end(&mut raw)
-            .map_err(|_| GatewayError::network("Machina is not answering."))?;
-        let split = raw
-            .windows(4)
-            .position(|window| window == b"\r\n\r\n")
-            .map(|index| (index, index + 4))
-            .unwrap_or((raw.len(), raw.len()));
-        let head = String::from_utf8_lossy(&raw[..split.0]).to_string();
-        let body_raw = &raw[split.1..];
-        let status = head
-            .lines()
-            .next()
-            .and_then(|line| line.split_whitespace().nth(1))
-            .and_then(|code| code.parse::<u16>().ok())
-            .unwrap_or(0);
-        let lower_head = head.to_ascii_lowercase();
-        let decoded = if lower_head.contains("transfer-encoding: chunked") {
-            decode_chunked(body_raw)
-        } else {
-            body_raw.to_vec()
-        };
-        Ok((status, String::from_utf8_lossy(&decoded).to_string()))
+        Err(GatewayError::network("Machina is not answering."))
     }
 
     pub fn call(&self, method: &str, params: Value) -> Result<Value, GatewayError> {
@@ -200,6 +372,7 @@ impl Gateway {
             return Err(GatewayError { kind: "busy".into(), status: 409, message });
         }
         if status == 401 || status == 403 {
+            invalidate_token_cache();
             return Err(GatewayError { kind: "auth".into(), status, message: "The local token was refused.".into() });
         }
         if status == 0 || status >= 500 {
@@ -310,11 +483,13 @@ fn decode_chunked(body: &[u8]) -> Vec<u8> {
             break;
         }
         let start = line_end + 2;
-        if rest.len() < start + size {
+        let Some(next) = start.checked_add(size) else {
+            break;
+        };
+        if rest.len() < next {
             break;
         }
-        out.extend_from_slice(&rest[start..start + size]);
-        let next = start + size;
+        out.extend_from_slice(&rest[start..next]);
         rest = if rest.len() >= next + 2 && &rest[next..next + 2] == b"\r\n" {
             &rest[next + 2..]
         } else {
@@ -322,4 +497,102 @@ fn decode_chunked(body: &[u8]) -> Vec<u8> {
         };
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn decode_chunked_handles_multi_chunk_extensions_and_overflow_header() {
+        let valid = b"5;ext=1\r\nhello\r\n6\r\n world\r\n0\r\n\r\n";
+        assert_eq!(decode_chunked(valid), b"hello world");
+        // Malformed huge chunk size must not panic with integer overflow.
+        let overflow = b"ffffffffffffffff\r\nabc\r\n";
+        assert_eq!(decode_chunked(overflow), b"");
+    }
+
+    #[test]
+    fn parse_loopback_origin_rejects_remote_hosts_and_supports_ipv6() {
+        let (origin, host, port) = parse_loopback_origin(Some("http://[::1]:9123/".into()));
+        assert_eq!((origin.as_str(), host.as_str(), port), ("http://[::1]:9123", "::1", 9123));
+
+        let (origin, host, port) = parse_loopback_origin(Some("https://evil.example:9999".into()));
+        assert_eq!((origin.as_str(), host.as_str(), port), ("http://127.0.0.1:8000", "127.0.0.1", 8000));
+    }
+
+    #[test]
+    fn try_decode_complete_chunked_distinguishes_partial_and_complete() {
+        assert_eq!(try_decode_complete_chunked(b"5\r\nhello\r\n"), None);
+        assert_eq!(
+            try_decode_complete_chunked(b"5\r\nhello\r\n6\r\n world\r\n0\r\n\r\n"),
+            Some(b"hello world".to_vec())
+        );
+    }
+
+    #[test]
+    fn keepalive_connection_pool_reuses_socket_and_recovers_from_eof() {
+        use std::net::TcpListener;
+        let Ok(probe_listener) = TcpListener::bind("127.0.0.1:0") else {
+            return;
+        };
+        let probe_port = probe_listener.local_addr().unwrap().port();
+        if let Err(err) = TcpStream::connect(format!("127.0.0.1:{probe_port}")) {
+            if err.kind() == std::io::ErrorKind::PermissionDenied {
+                return;
+            }
+        }
+        drop(probe_listener);
+        let Ok(listener) = TcpListener::bind("127.0.0.1:0") else {
+            return;
+        };
+        let port = listener.local_addr().unwrap().port();
+        let accepts = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let accepts_bg = accepts.clone();
+        let server = std::thread::spawn(move || {
+            for idx in 0..2 {
+                let Ok((mut sock, _)) = listener.accept() else { break };
+                accepts_bg.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                let _ = sock.set_read_timeout(Some(Duration::from_secs(2)));
+                let requests_on_conn = if idx == 0 { 20 } else { 1 };
+                for _ in 0..requests_on_conn {
+                    let mut req = [0u8; 2048];
+                    let Ok(n) = sock.read(&mut req) else { break };
+                    if n == 0 {
+                        break;
+                    }
+                    let body = br#"{"result":{"ok":true}}"#;
+                    let resp = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: keep-alive\r\n\r\n",
+                        body.len()
+                    );
+                    if sock.write_all(resp.as_bytes()).is_err() || sock.write_all(body).is_err() {
+                        break;
+                    }
+                }
+                // Drop socket after 20 requests to exercise stale-EOF reconnect.
+            }
+        });
+
+        let gw = Gateway {
+            origin: format!("http://127.0.0.1:{port}"),
+            host: "127.0.0.1".into(),
+            port,
+            home: PathBuf::from("/tmp/maki-gw-bench-nonexistent"),
+        };
+        let t0 = Instant::now();
+        for _ in 0..20 {
+            let (status, text) = gw.request("GET", "/health", None, false).unwrap();
+            assert_eq!(status, 200);
+            assert!(text.contains("\"ok\":true"));
+        }
+        let elapsed_us = t0.elapsed().as_secs_f64() * 1_000_000.0 / 20.0;
+        eprintln!("[BENCH] gateway keep-alive loopback avg = {:.1} us/req", elapsed_us);
+        assert_eq!(accepts.load(std::sync::atomic::Ordering::SeqCst), 1);
+        // 21st request hits closed socket and transparently reconnects once.
+        let (status, _) = gw.request("GET", "/health", None, false).unwrap();
+        assert_eq!(status, 200);
+        assert_eq!(accepts.load(std::sync::atomic::Ordering::SeqCst), 2);
+        let _ = server.join();
+    }
 }

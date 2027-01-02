@@ -179,7 +179,15 @@ def _git_driver_overrides(git: str, workspace: Path, env: dict[str, str]) -> lis
     """
     try:
         listed = subprocess.run(
-            [git, "-C", str(workspace), "config", "--name-only", "--get-regexp", r"^(filter|diff)\."],
+            [
+                git,
+                "-C",
+                str(workspace),
+                "config",
+                "--name-only",
+                "--get-regexp",
+                r"^(filter|diff)\.",
+            ],
             capture_output=True,
             timeout=5,
             check=False,
@@ -984,9 +992,7 @@ def snapshot_by_id(
 def mark_undone(payload: dict[str, Any], path: Path) -> None:
     payload["status"] = "undone"
     payload["undone_at"] = _now()
-    _atomic_write_private(
-        path, json.dumps(payload, indent=2, sort_keys=True).encode("utf-8")
-    )
+    _atomic_write_private(path, json.dumps(payload, indent=2, sort_keys=True).encode("utf-8"))
 
 
 def _read_text(path: Path | None) -> str:

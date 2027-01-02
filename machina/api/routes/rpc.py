@@ -89,8 +89,31 @@ _HTTP_TURN_METHODS = frozenset({"prompt.submit", "prompt.cancel"})
 
 _NOTCH_SESSION_READS = frozenset({"session.history", "approvals.list"})
 _NOTCH_RESIDENT_APPROVALS = frozenset({"resident.approval.list", "resident.approval.resolve"})
-_NOTCH_MCP_READS = frozenset(
-    {"mcp.list", "mcp.status", "mcp.catalog", "mcp.config", "mcp.preview", "mcp.tools", "mcp.oauth.status"}
+_NOTCH_MCP_SESSION_SCOPED = frozenset(
+    {
+        "mcp.config",
+        "mcp.preview",
+        "mcp.connect",
+        "mcp.oauth.preview",
+        "mcp.oauth.start",
+        "mcp.oauth.status",
+        "mcp.oauth.url",
+        "mcp.oauth.open",
+        "mcp.oauth.cancel",
+        "mcp.oauth.forget",
+    }
+)
+_NOTCH_MCP_METHODS = frozenset(
+    {
+        "mcp.list",
+        "mcp.status",
+        "mcp.catalog",
+        "mcp.tools",
+        "mcp.configure",
+        "mcp.disconnect",
+        "mcp.remove",
+        *_NOTCH_MCP_SESSION_SCOPED,
+    }
 )
 
 _TEAM_READ_METHODS = frozenset(
@@ -246,9 +269,7 @@ async def _authorize_rpc_team_access(
         raise HTTPException(403, f"{method} requires sessionId in team mode")
 
 
-async def _filter_rpc_team_result(
-    auth: AuthContext | None, method: str, result: Any
-) -> Any:
+async def _filter_rpc_team_result(auth: AuthContext | None, method: str, result: Any) -> Any:
     """Redact cross-session rows from list-shaped RPC results in team mode."""
     if auth is None or auth.method != "oidc" or not isinstance(result, dict):
         return result
@@ -474,7 +495,7 @@ async def rpc_dispatch(
             req.method.startswith("resident.")
             or req.method.startswith("nowplaying.")
             or req.method.startswith("plan.")
-            or req.method in _NOTCH_MCP_READS
+            or req.method in _NOTCH_MCP_METHODS
         ):
             params = req.params
             if req.method in _NOTCH_RESIDENT_APPROVALS:
@@ -495,6 +516,16 @@ async def rpc_dispatch(
                     ):
                         raise HTTPException(403, "notch credentials are scoped to the resident")
                 params = {**params, "sessionId": requested}
+            elif req.method in _NOTCH_MCP_SESSION_SCOPED:
+                from machina.resident.runtime import ensure_session
+
+                gw.require_db()
+                _, session = await ensure_session()
+                session_id = str(session.id)
+                requested = params.get("sessionId", session_id)
+                if requested != session_id:
+                    raise HTTPException(403, "notch MCP actions are scoped to the resident")
+                params = {**params, "sessionId": session_id}
             with allow_notch_local():
                 result = await gw.call(req.method, params)
         else:

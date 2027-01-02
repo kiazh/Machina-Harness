@@ -107,7 +107,7 @@ _CURL_SAFE_FLAGS = {
     "--create-dirs",
 }
 _BLOCKED_URL_SUFFIXES = (".localhost", ".local", ".internal", ".home.arpa")
-_LOOPBACK_HOSTS = {"localhost", "localhost.localdomain", "0.0.0.0", "::1"}
+_LOOPBACK_HOSTS = {"localhost", "localhost.localdomain", "0.0.0.0", "::1"}  # nosec B104
 _OPTION_ALLOWLISTS = {
     "cp": frozenset("anpRrv"),
     "mv": frozenset("fnv"),
@@ -168,9 +168,7 @@ def _has_hidden_or_sensitive_part(path: Path) -> bool:
     return False
 
 
-def _safe_path(
-    value: str, roots: tuple[Path, ...], *, base: Path | None = None
-) -> bool:
+def _safe_path(value: str, roots: tuple[Path, ...], *, base: Path | None = None) -> bool:
     raw = str(value or "").strip()
     if not raw:
         return True
@@ -186,9 +184,7 @@ def _safe_path(
                 return False
             if any(part in _SENSITIVE_PARTS for part in parts):
                 return False
-            return not any(
-                part.startswith(".") and part not in {".", ".."} for part in parts
-            )
+            return not any(part.startswith(".") and part not in {".", ".."} for part in parts)
         candidate = base / candidate
     try:
         resolved = candidate.resolve()
@@ -201,9 +197,7 @@ def _safe_path(
     return any(resolved == root or resolved.is_relative_to(root) for root in roots)
 
 
-def _safe_delete_path(
-    value: str, roots: tuple[Path, ...], *, base: Path | None = None
-) -> bool:
+def _safe_delete_path(value: str, roots: tuple[Path, ...], *, base: Path | None = None) -> bool:
     if not _safe_path(value, roots, base=base):
         return False
     raw = str(value or "").strip()
@@ -267,9 +261,7 @@ def _public_http_url(raw: str) -> bool:
     return True
 
 
-def _split_options(
-    args: list[str], allowed_short: frozenset[str]
-) -> tuple[list[str], bool]:
+def _split_options(args: list[str], allowed_short: frozenset[str]) -> tuple[list[str], bool]:
     paths: list[str] = []
     options_done = False
     for arg in args:
@@ -297,9 +289,7 @@ def _resolve_for_cwd(value: str, cwd: Path) -> Path | None:
         return None
 
 
-def _curl_args_safe(
-    args: list[str], write_roots: tuple[Path, ...], *, base: Path
-) -> bool:
+def _curl_args_safe(args: list[str], write_roots: tuple[Path, ...], *, base: Path) -> bool:
     urls = 0
     index = 0
     while index < len(args):
@@ -323,9 +313,7 @@ def _curl_args_safe(
                 if not _safe_path(str(base), write_roots):
                     return False
             elif token in {"--max-time", "--retry"}:
-                if index >= len(args) or not re.fullmatch(
-                    r"\d+(?:\.\d+)?", args[index].strip()
-                ):
+                if index >= len(args) or not re.fullmatch(r"\d+(?:\.\d+)?", args[index].strip()):
                     return False
                 index += 1
             continue
@@ -461,9 +449,7 @@ def _safe_shell(
                     return False
                 cwd = resolved
                 continue
-            if not _head_args_safe(
-                head, args, read_roots, write_roots, base=cwd
-            ):
+            if not _head_args_safe(head, args, read_roots, write_roots, base=cwd):
                 return False
             continue
         return False
@@ -490,9 +476,7 @@ def auto_safe_local_request(req: ActionRequest, decision: Decision) -> bool:
             initial_cwd = start.resolve()
         except (OSError, ValueError):
             return False
-        return _safe_shell(
-            command, read_roots, write_roots, initial_cwd=initial_cwd
-        )
+        return _safe_shell(command, read_roots, write_roots, initial_cwd=initial_cwd)
     if not req.targets:
         return False
     if req.operation == "file.read":

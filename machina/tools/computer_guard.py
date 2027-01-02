@@ -49,6 +49,7 @@ RUN_ACTIONS = frozenset(
         "list_windows",
         "click",
         "double_click",
+        "right_click",
         "focus",
         "type",
         "set_value",
@@ -67,6 +68,7 @@ MUTATING_ACTIONS = frozenset(
     {
         "click",
         "double_click",
+        "right_click",
         "focus",
         "type",
         "set_value",
@@ -85,6 +87,7 @@ REF_ACTIONS = frozenset(
     {
         "click",
         "double_click",
+        "right_click",
         "focus",
         "type",
         "set_value",
@@ -94,7 +97,7 @@ REF_ACTIONS = frozenset(
         "scroll",
     }
 )
-CLICK_ACTIONS = frozenset({"click", "double_click"})
+CLICK_ACTIONS = frozenset({"click", "double_click", "right_click"})
 RISK_WORDS = re.compile(
     r"\b(?:send|submit|delete|remove|erase|destroy|buy|pay|purchase|checkout|order|"
     r"transfer|post|publish|confirm|approve|allow|sign\s*in|log\s*in|password|"

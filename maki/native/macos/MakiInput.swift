@@ -624,19 +624,28 @@ case "screen":
     let frame = screen?.frame ?? .zero
     let safeTop = screen?.safeAreaInsets.top ?? 0
     let hasNotch = safeTop > 0
-    var notchWidth: CGFloat = 264
+    var hardwareNotchWidth: CGFloat = 0
+    var earWidth: CGFloat = 0
+    var notchWidth: CGFloat = 156
     var notchHeight: CGFloat = 32
     if hasNotch {
         notchHeight = max(30, safeTop)
         if let left = screen?.auxiliaryTopLeftArea, let right = screen?.auxiliaryTopRightArea {
-            notchWidth = max(140, min(frame.width * 0.42, frame.width - left.width - right.width))
+            hardwareNotchWidth = max(140, min(frame.width * 0.36, frame.width - left.width - right.width))
         } else {
-            notchWidth = min(220, max(150, frame.width * 0.13))
+            hardwareNotchWidth = min(210, max(160, frame.width * 0.13))
         }
+        // Extend black eye wings outside both sides of the physical Apple notch
+        // so Maki's eyes wrap cleanly around the camera housing instead of
+        // being hidden underneath it.
+        earWidth = 36
+        notchWidth = min(frame.width * 0.46, hardwareNotchWidth + earWidth * 2)
     }
     reply([
         "outcome": "ok",
         "hasNotch": hasNotch,
+        "hardwareNotchWidth": Double(hardwareNotchWidth),
+        "earWidth": Double(earWidth),
         "notchWidth": Double(notchWidth),
         "notchHeight": Double(notchHeight),
         "screenWidth": Double(frame.width),

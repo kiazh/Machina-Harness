@@ -759,9 +759,7 @@ class JobRunner:
                         # A job execution that self-cancelled must not kill the
                         # scheduler poll loop; record the failure and continue.
                         error = "cancelled"
-                        logger.warning(
-                            "Job %s (%s) execution cancelled itself", job.name, job.id
-                        )
+                        logger.warning("Job %s (%s) execution cancelled itself", job.name, job.id)
                 except PermissionError as e:
                     # AH-AUDIT-021: typed approval pause parks durably (no
                     # rerun before explicit resume) instead of error-retry.

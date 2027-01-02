@@ -845,13 +845,9 @@ async def test_rpc_team_mode_enforces_session_acl_and_filters_lists(api_env) -> 
         # Allowed lists are filtered to Bob's visible sessions.
         listed = await post("session.list", {})
         assert listed.status_code == 200
-        assert [row["id"] for row in listed.json()["result"]["sessions"]] == [
-            str(bob_session.id)
-        ]
+        assert [row["id"] for row in listed.json()["result"]["sessions"]] == [str(bob_session.id)]
         searched = await post("session.search", {"query": "private"})
-        assert [row["id"] for row in searched.json()["result"]["sessions"]] == [
-            str(bob_session.id)
-        ]
+        assert [row["id"] for row in searched.json()["result"]["sessions"]] == [str(bob_session.id)]
         memories = await post("memory.list", {"sessionId": str(bob_session.id)})
         assert memories.status_code == 200
         assert [row["id"] for row in memories.json()["result"]["memories"]] == ["b"]

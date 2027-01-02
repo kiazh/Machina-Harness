@@ -579,11 +579,7 @@ def _detect_providers() -> dict[str, Any]:
 
             st = grok_auth.status()
             key_ok = bool(st.get("signed_in"))
-            reason = (
-                ""
-                if key_ok
-                else "not signed in - run `machina auth grok login`"
-            )
+            reason = "" if key_ok else "not signed in - run `machina auth grok login`"
         elif selected == "claude-code":
             from machina.security import claude_code_auth
 

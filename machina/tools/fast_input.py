@@ -1,8 +1,9 @@
-"""Persistent macOS input helper for low-latency native actions.
+"""Persistent cross-platform input helper for low-latency native actions.
 
 ``agent-desktop`` remains the accessibility/observation authority. Once a
 target's screen bounds are known, real pointer and keyboard delivery can go
-through Maki's Swift ``MakiInput --server`` helper instead of paying a fresh
+through Maki's persistent helper (Swift ``MakiInput --server`` on macOS or
+PowerShell ``MakiInput.ps1 -Server`` on Windows) instead of paying a fresh
 process and accessibility-lease round trip for every click or key. That helper
 already powers Maki Paint and the dexterity benchmarks; this module exposes a
 tiny thread-safe client for the computer tool and live-app benchmark.
@@ -16,7 +17,7 @@ from __future__ import annotations
 import atexit
 import json
 import os
-import select
+import queue
 import shutil
 import subprocess
 import sys
@@ -38,65 +39,127 @@ def fast_input_enabled() -> bool:
         return False
     if os.environ.get("MACHINA_MAKI_INPUT", "").strip():
         return True
-    return sys.platform == "darwin"
+    return sys.platform in {"darwin", "win32"}
+
+
+def _is_powershell_script(path: Path) -> bool:
+    return path.suffix.lower() == ".ps1"
+
+
+def _is_windows_batch(path: Path) -> bool:
+    return path.suffix.lower() in {".cmd", ".bat"}
+
+
+def _is_usable_helper(path: Path) -> bool:
+    if not path.is_file():
+        return False
+    if _is_powershell_script(path) or _is_windows_batch(path):
+        return True
+    return os.access(path, os.X_OK)
+
+
+def _helper_argv(helper: Path) -> list[str]:
+    if _is_powershell_script(helper):
+        shell = shutil.which("powershell.exe") or shutil.which("pwsh") or "powershell.exe"
+        return [
+            shell,
+            "-NoProfile",
+            "-NonInteractive",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-File",
+            str(helper),
+            "-Server",
+        ]
+    if _is_windows_batch(helper):
+        return ["cmd.exe", "/c", str(helper), "--server"]
+    return [str(helper), "--server"]
 
 
 def _helper_path() -> Path | None:
     configured = os.environ.get("MACHINA_MAKI_INPUT", "").strip()
     if configured:
         candidate = Path(configured).expanduser()
-        return candidate if candidate.is_file() and os.access(candidate, os.X_OK) else None
+        return candidate if _is_usable_helper(candidate) else None
     home = Path(os.environ.get("MACHINA_HOME") or Path.home() / ".machina")
+    if sys.platform == "win32":
+        for candidate in (
+            home / "maki-bin" / "MakiInput.ps1",
+            Path(__file__).resolve().parents[2] / "maki" / "native" / "windows" / "MakiInput.ps1",
+        ):
+            if _is_usable_helper(candidate):
+                return candidate
+        return None
     candidate = home / "maki-bin" / "MakiInput"
-    if candidate.is_file() and os.access(candidate, os.X_OK):
+    if _is_usable_helper(candidate):
         return candidate
     found = shutil.which("MakiInput")
     return Path(found) if found else None
 
 
 class FastInput:
-    """Line-delimited JSON client for ``MakiInput --server``."""
+    """Line-delimited JSON client for ``MakiInput --server`` / ``MakiInput.ps1 -Server``."""
 
     def __init__(self, helper: Path | str | None = None, *, timeout: float = 4.0) -> None:
         self.helper = Path(helper).expanduser() if helper else _helper_path()
         self.timeout = float(timeout)
         self._proc: subprocess.Popen[str] | None = None
+        self._lines: queue.Queue[str | None] | None = None
         self._lock = threading.Lock()
         self._failed_at = 0.0
 
     @property
     def available(self) -> bool:
         return bool(
-            fast_input_enabled()
-            and self.helper is not None
-            and self.helper.is_file()
-            and os.access(self.helper, os.X_OK)
+            fast_input_enabled() and self.helper is not None and _is_usable_helper(self.helper)
         )
 
     def _ensure(self) -> bool:
         if self._proc is not None and self._proc.poll() is None:
             return True
-        if not self.available:
+        if not self.available or self.helper is None:
             return False
         if self._failed_at and time.monotonic() - self._failed_at < 5.0:
             return False
+        popen_kwargs: dict[str, Any] = {
+            "stdin": subprocess.PIPE,
+            "stdout": subprocess.PIPE,
+            "stderr": subprocess.DEVNULL,
+            "text": True,
+            "encoding": "utf-8",
+            "errors": "replace",
+            "bufsize": 1,
+        }
+        if sys.platform == "win32":
+            popen_kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
         try:
-            self._proc = subprocess.Popen(
-                [str(self.helper), "--server"],
-                stdin=subprocess.PIPE,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.DEVNULL,
-                text=True,
-                bufsize=1,
-            )
+            proc = subprocess.Popen(_helper_argv(self.helper), **popen_kwargs)
         except OSError:
             self._proc = None
+            self._lines = None
             self._failed_at = time.monotonic()
             return False
+        lines: queue.Queue[str | None] = queue.Queue()
+
+        def _drain(stdout: Any, target: queue.Queue[str | None]) -> None:
+            try:
+                for raw in stdout:
+                    target.put(raw)
+            except Exception:
+                pass
+            finally:
+                target.put(None)
+
+        threading.Thread(
+            target=_drain, args=(proc.stdout, lines), daemon=True, name="maki-fast-input-reader"
+        ).start()
+        self._proc = proc
+        self._lines = lines
         return True
 
     def _stop(self) -> None:
         proc, self._proc = self._proc, None
+        self._lines = None
         if proc is None:
             return
         try:
@@ -130,22 +193,18 @@ class FastInput:
             if not self._ensure():
                 return None
             proc = self._proc
-            assert proc is not None and proc.stdin is not None and proc.stdout is not None
+            lines = self._lines
+            assert proc is not None and proc.stdin is not None and lines is not None
             try:
                 proc.stdin.write(json.dumps(payload, ensure_ascii=False) + "\n")
                 proc.stdin.flush()
-                ready, _, _ = select.select([proc.stdout], [], [], self.timeout)
-                if not ready:
-                    self._stop()
-                    self._failed_at = time.monotonic()
-                    return None
-                line = proc.stdout.readline()
+                line = lines.get(timeout=self.timeout)
                 if not line:
                     self._stop()
                     self._failed_at = time.monotonic()
                     return None
                 response = json.loads(line)
-            except (BrokenPipeError, OSError, ValueError):
+            except (BrokenPipeError, OSError, ValueError, queue.Empty):
                 self._stop()
                 self._failed_at = time.monotonic()
                 return None

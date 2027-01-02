@@ -1497,7 +1497,12 @@ class Config:
         # rejected with a warning and the default kept — never activated.
         # Per-key isolation: one unreadable key (e.g. a startup import-cycle
         # failure) must never discard the entire file.
-        if load_path.exists():
+        try:
+            config_exists = load_path.exists()
+        except OSError as e:
+            logger.warning("Failed to stat config %s: %s", load_path, e)
+            config_exists = False
+        if config_exists:
             file_data: dict = {}
             try:
                 if load_path.is_dir():
@@ -1538,9 +1543,13 @@ class Config:
         # zero (after the marker/save) keeps its documented "keep forever"
         # meaning. The marker lives beside config.yaml so no schema key or
         # extra config surface is needed.
-        if load_path.exists():
+        if config_exists:
             marker = _retention_marker(load_path)
-            if not marker.exists():
+            try:
+                marker_exists = marker.exists()
+            except OSError:
+                marker_exists = True
+            if not marker_exists:
                 changed = False
                 if getattr(config, "context_retention_days", None) == 0:
                     config.context_retention_days = int(DEFAULTS["context_retention_days"])

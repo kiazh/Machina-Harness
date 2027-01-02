@@ -256,7 +256,14 @@ def _sanitize_page_data(data: dict[str, Any]) -> dict[str, Any]:
             if not isinstance(item, dict):
                 continue
             row = dict(item)
-            for key, limit in (("name", 160), ("value", 160), ("href", 300), ("role", 40), ("tag", 20), ("type", 40)):
+            for key, limit in (
+                ("name", 160),
+                ("value", 160),
+                ("href", 300),
+                ("role", 40),
+                ("tag", 20),
+                ("type", 40),
+            ):
                 if key in row:
                     row[key] = _safe(row[key], limit)
             clean.append(row)
@@ -592,7 +599,9 @@ async def run(
         if command == "extract":
             selector = values[0] if values else "body"
             text = await page.inner_text(selector, timeout=timeout_ms)
-            return _json({"ok": True, "url": _safe(page.url, 2_000), "text": _safe(text, _MAX_TEXT)})
+            return _json(
+                {"ok": True, "url": _safe(page.url, 2_000), "text": _safe(text, _MAX_TEXT)}
+            )
         if command == "wait":
             return await _wait(page, values, timeout_ms)
         if command == "scroll":

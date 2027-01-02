@@ -69,27 +69,36 @@ fn luma_from_bmp(bytes: &[u8]) -> Option<Vec<f32>> {
     }
     let mut luma = vec![0.0_f32; COLS * ROWS];
     let pixels = &bytes[offset..];
+    let mut x_bounds = [(0usize, 0usize); COLS];
+    for gx in 0..COLS {
+        let x0 = gx * w / COLS;
+        let x1 = (((gx + 1) * w / COLS).max(x0 + 1)).min(w);
+        x_bounds[gx] = (x0, x1);
+    }
+    let mut col_sums = [0_u64; COLS];
+    let mut col_counts = [0_u64; COLS];
     for gy in 0..ROWS {
         let y0 = gy * h / ROWS;
         let y1 = (((gy + 1) * h / ROWS).max(y0 + 1)).min(h);
-        for gx in 0..COLS {
-            let x0 = gx * w / COLS;
-            let x1 = (((gx + 1) * w / COLS).max(x0 + 1)).min(w);
-            let mut sum = 0_u64;
-            let mut count = 0_u64;
-            for y in y0..y1 {
-                let row = if top_down { y } else { h - 1 - y };
-                let base = row * stride;
-                for x in x0..x1 {
-                    let p = base + x * 4;
-                    let b = pixels[p] as u64;
-                    let g = pixels[p + 1] as u64;
-                    let r = pixels[p + 2] as u64;
-                    sum += 54 * r + 183 * g + 19 * b;
-                    count += 1;
+        col_sums.fill(0);
+        col_counts.fill(0);
+        for y in y0..y1 {
+            let row = if top_down { y } else { h - 1 - y };
+            let row_slice = &pixels[row * stride..(row + 1) * stride];
+            for gx in 0..COLS {
+                let (x0, x1) = x_bounds[gx];
+                let mut s = 0_u64;
+                for px in row_slice[x0 * 4..x1 * 4].chunks_exact(4) {
+                    s += 54 * (px[2] as u64) + 183 * (px[1] as u64) + 19 * (px[0] as u64);
                 }
+                col_sums[gx] += s;
+                col_counts[gx] += (x1 - x0) as u64;
             }
-            luma[gy * COLS + gx] = (sum as f64 / (count.max(1) as f64 * 256.0 * 255.0)) as f32;
+        }
+        let out_row = &mut luma[gy * COLS..(gy + 1) * COLS];
+        for gx in 0..COLS {
+            out_row[gx] =
+                (col_sums[gx] as f64 / (col_counts[gx].max(1) as f64 * 256.0 * 255.0)) as f32;
         }
     }
     Some(luma)
@@ -192,6 +201,24 @@ pub fn capture_grid(state: &AppState) -> Option<ScreenGrid> {
         let _ = fs::remove_file(&bmp);
         if trace {
             eprintln!("[placement] bmp captured in {captured:?}, parsed={} total={:?}", luma.is_some(), started.elapsed());
+        }
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let result = crate::native::run_input(
+            state,
+            json!({"action": "capture_bmp", "path": bmp.to_string_lossy()}),
+            5000,
+        );
+        let captured = started.elapsed();
+        if result.get("outcome").and_then(|v| v.as_str()) == Some("ok") && bmp.exists() {
+            if let Ok(bytes) = fs::read(&bmp) {
+                luma = luma_from_bmp(&bytes);
+            }
+        }
+        let _ = fs::remove_file(&bmp);
+        if trace {
+            eprintln!("[placement] win bmp captured in {captured:?}, parsed={} total={:?}", luma.is_some(), started.elapsed());
         }
     }
     if luma.is_none() {
@@ -757,5 +784,77 @@ mod tests {
         // Bad headers are rejected rather than producing nonsense.
         bytes[28] = 24;
         assert!(luma_from_bmp(&bytes).is_none());
+    }
+
+    #[test]
+    fn bmp_parser_4k_throughput_and_exactness() {
+        let (w, h) = (3840usize, 2160usize);
+        let offset = 138usize;
+        let stride = w * 4;
+        let mut bytes = vec![0u8; offset + stride * h];
+        bytes[0..2].copy_from_slice(b"BM");
+        bytes[10..14].copy_from_slice(&(offset as u32).to_le_bytes());
+        bytes[14..18].copy_from_slice(&124u32.to_le_bytes());
+        bytes[18..22].copy_from_slice(&(w as i32).to_le_bytes());
+        bytes[22..26].copy_from_slice(&(h as i32).to_le_bytes()); // bottom-up
+        bytes[28..30].copy_from_slice(&32u16.to_le_bytes());
+        bytes[30..34].copy_from_slice(&3u32.to_le_bytes());
+        bytes[54..58].copy_from_slice(&0x00ff_0000u32.to_le_bytes());
+        bytes[58..62].copy_from_slice(&0x0000_ff00u32.to_le_bytes());
+        bytes[62..66].copy_from_slice(&0x0000_00ffu32.to_le_bytes());
+        // Fill with a deterministic gradient pattern.
+        for y in 0..h {
+            let row_base = offset + y * stride;
+            let gv = ((y * 255) / h) as u8;
+            for x in 0..w {
+                let p = row_base + x * 4;
+                bytes[p] = ((x * 255) / w) as u8;
+                bytes[p + 1] = gv;
+                bytes[p + 2] = (((x + y) * 255) / (w + h)) as u8;
+                bytes[p + 3] = 255;
+            }
+        }
+        let started = std::time::Instant::now();
+        let mut last = Vec::new();
+        for _ in 0..5 {
+            last = luma_from_bmp(&bytes).expect("4K bmp should parse");
+        }
+        let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0 / 5.0;
+        eprintln!("[BENCH] placement::luma_from_bmp 3840x2160 = {:.2} ms/frame", elapsed_ms);
+        assert_eq!(last.len(), COLS * ROWS);
+        // Bottom-up BMP: top of screen (gy=0) is y=h-1 (gv≈255), bottom (gy=ROWS-1) is y=0 (gv≈0).
+        assert!(last[0] > last[(ROWS - 1) * COLS], "top should be brighter than bottom");
+    }
+
+    #[test]
+    fn bmp_parser_handles_windows_gdi_40_byte_header() {
+        // Exact GDI+ Format32bppArgb + ImageFormat.Bmp layout: 40-byte
+        // BITMAPINFOHEADER, offset=54, compression=0 (BI_RGB), bottom-up.
+        let (w, h) = (128usize, 80usize);
+        let offset = 54usize;
+        let stride = w * 4;
+        let mut bytes = vec![0u8; offset + stride * h];
+        bytes[0..2].copy_from_slice(b"BM");
+        bytes[10..14].copy_from_slice(&(offset as u32).to_le_bytes());
+        bytes[14..18].copy_from_slice(&40u32.to_le_bytes());
+        bytes[18..22].copy_from_slice(&(w as i32).to_le_bytes());
+        bytes[22..26].copy_from_slice(&(h as i32).to_le_bytes());
+        bytes[28..30].copy_from_slice(&32u16.to_le_bytes());
+        bytes[30..34].copy_from_slice(&0u32.to_le_bytes());
+        for y in 0..h {
+            for x in 0..w {
+                let p = offset + y * stride + x * 4;
+                let v: u8 = if y >= h / 2 { 220 } else { 30 };
+                bytes[p] = v;
+                bytes[p + 1] = v;
+                bytes[p + 2] = v;
+                bytes[p + 3] = 255;
+            }
+        }
+        let luma = luma_from_bmp(&bytes).expect("GDI+ 40-byte BMP header should parse");
+        assert_eq!(luma.len(), COLS * ROWS);
+        // Bottom-up: y >= h/2 maps to top half of screen (gy < ROWS/2).
+        assert!((luma[5 * COLS + 5] - 220.0 / 255.0).abs() < 0.01);
+        assert!((luma[(ROWS - 5) * COLS + 5] - 30.0 / 255.0).abs() < 0.01);
     }
 }

@@ -1577,7 +1577,9 @@ def _verify_reexecute(
     return outcome
 
 
-def _safe_section(rows: list[dict[str, Any]], section: str, fn: Any, *args: Any, **kwargs: Any) -> Any:
+def _safe_section(
+    rows: list[dict[str, Any]], section: str, fn: Any, *args: Any, **kwargs: Any
+) -> Any:
     """Run one verification section; a malformed receipt must fail, not crash."""
     try:
         return fn(*args, **kwargs)
@@ -1823,7 +1825,9 @@ def verify_bundle(
         rows, "files", _verify_files, receipt, repo_path, resolved_policy, rows
     )
     entries, actual_after = (files_result[0], files_result[1]) if files_result else ([], {})
-    _safe_section(rows, "manifest", _manifest_self_rows, receipt, rows, loaded.bundle_dir, raw_receipt_bytes)
+    _safe_section(
+        rows, "manifest", _manifest_self_rows, receipt, rows, loaded.bundle_dir, raw_receipt_bytes
+    )
     _safe_section(
         rows,
         "diff",

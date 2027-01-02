@@ -759,7 +759,6 @@ async def test_read_and_observe_default_to_the_active_app(monkeypatch):
         finally:
             computer_mod._active_app.reset(token)
 
-
     await check()
     snapshots = [call for call in calls if call[0] == "snapshot"]
     assert len(snapshots) == 2

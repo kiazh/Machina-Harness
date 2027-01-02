@@ -316,6 +316,30 @@ test("R4-094(f) the FULL HOST notice points at /grants revoke", async () => {
 	assert.doesNotMatch(out, /\/mode revoke/, "the nonexistent /mode revoke copy is gone");
 });
 
+test("R4-094(f1) /permission <mode> default persists global default and applies to session", async () => {
+	const { permissionCommand } = await import("../src/features/mode.ts");
+	const host = new MiniHost();
+	host.responses["mode.set"] = { mode: "workspace", backend: "host", scope: "global" };
+	await permissionCommand.run("workspace default", host as unknown as FeatureHost);
+	const call = host.calls.find((c) => c.method === "mode.set");
+	assert.ok(call, "calls mode.set");
+	assert.equal(call.params.mode, "workspace");
+	assert.equal(call.params.scope, "global");
+	assert.equal(call.params.persist, true);
+	assert.match(host.printed.join("\n"), /saved as default/i);
+
+	const hostFull = new MiniHost();
+	hostFull.responses["mode.set"] = { mode: "full", backend: "host", scope: "global" };
+	hostFull.picks.push("global");
+	await permissionCommand.run("full", hostFull as unknown as FeatureHost);
+	const fullCall = hostFull.calls.find((c) => c.method === "mode.set");
+	assert.ok(fullCall, "calls mode.set for full default");
+	assert.equal(fullCall.params.mode, "full");
+	assert.equal(fullCall.params.scope, "global");
+	assert.equal(fullCall.params.persist, true);
+	assert.match(hostFull.printed.join("\n"), /saved as your default/i);
+});
+
 test("R4-094(f2) /permission rules renders the ordered operator rules", async () => {
 	const { permissionCommand } = await import("../src/features/mode.ts");
 	const host = new MiniHost();

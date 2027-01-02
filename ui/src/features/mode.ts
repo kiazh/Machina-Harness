@@ -12,23 +12,27 @@ const MODE_HELP = [
 	"full — explicit FULL HOST grant (session-scoped by default)",
 ].join("\n");
 
-async function refreshMode(host: FeatureHost): Promise<string> {
+async function refreshModeInfo(host: FeatureHost): Promise<ModeResult> {
 	// Finding 8: status must resolve the ACTIVE session's authority, never
 	// the global default. Without the session ID the gateway answers
 	// mode.get with the process-global default (ask), so a full session
 	// would be reported as ask.
 	const session = host.session();
-	const { mode } = await host.request<ModeResult>(
+	return host.request<ModeResult>(
 		"mode.get",
 		session ? { sessionId: session.id } : {},
 	);
+}
+
+async function refreshMode(host: FeatureHost): Promise<string> {
+	const { mode } = await refreshModeInfo(host);
 	return mode;
 }
 
 export const permissionCommand: Command = {
 	name: "permission",
 	description: "Show or set execution permission",
-	argumentHint: "[ask|workspace|sandbox|full|rules]",
+	argumentHint: "[ask|workspace|sandbox|full|rules] [default]",
 	getArgumentCompletions: options([
 		["ask", "Ask for risky actions (default)"],
 		["workspace", "Project operation"],
@@ -37,7 +41,16 @@ export const permissionCommand: Command = {
 		["rules", "List ordered policy rules"],
 	]),
 	async run(args, host) {
-		const [sub] = splitSub(args);
+		const [rawSub, rawRest] = splitSub(args);
+		let sub = rawSub;
+		let saveDefault = false;
+		if (rawSub === "default") {
+			const [nextMode] = splitSub(rawRest);
+			sub = nextMode;
+			saveDefault = true;
+		} else if (rawRest.trim().toLowerCase() === "default" || rawRest.trim().toLowerCase() === "--default") {
+			saveDefault = true;
+		}
 		if (sub === "rules") {
 			const { rules } = await host.request<PolicyListResult>("policy.list", {});
 			if (!rules.length) {
@@ -64,8 +77,12 @@ export const permissionCommand: Command = {
 			return;
 		}
 		if (!sub) {
-			const mode = await refreshMode(host);
-			host.print(`Permission: ${mode}\n${MODE_HELP}`, "plain");
+			const info = await refreshModeInfo(host);
+			const saved = info.default ? ` (saved default: ${info.default})` : "";
+			host.print(
+				`Permission: ${info.mode}${saved}\n${MODE_HELP}\nTip: add \`default\` (e.g. /permission workspace default) to remember across new chats.`,
+				"plain",
+			);
 			return;
 		}
 		if (!["ask", "workspace", "sandbox", "full"].includes(sub)) {
@@ -74,7 +91,7 @@ export const permissionCommand: Command = {
 				"permission",
 				sub,
 				["ask", "workspace", "sandbox", "full", "rules"],
-				"/permission [ask|workspace|sandbox|full|rules]",
+				"/permission [ask|workspace|sandbox|full|rules] [default]",
 			);
 			return;
 		}
@@ -82,21 +99,39 @@ export const permissionCommand: Command = {
 		const session = host.session();
 		if (session) params.sessionId = session.id;
 		if (sub === "full") {
-			const choice = await host.pick("FULL HOST access — grant to this session?", [
-				{ label: "Grant this session", value: "session" },
-				{ label: "Cancel", value: "cancel" },
-			]);
+			const choice = await host.pick(
+				saveDefault
+					? "FULL HOST access — grant and remember as your default?"
+					: "FULL HOST access — grant to this session or remember as default?",
+				[
+					{ label: "Grant this session", value: "session" },
+					{ label: "Grant & remember as default", value: "global" },
+					{ label: "Cancel", value: "cancel" },
+				],
+			);
 			if (!choice || choice.value === "cancel") {
 				host.print("Full permission not activated.", "plain");
 				return;
 			}
-			params.scope = "session";
+			if (choice.value === "global") {
+				saveDefault = true;
+			} else {
+				saveDefault = false;
+				params.scope = "session";
+			}
+		}
+		if (saveDefault) {
+			params.scope = "global";
+			params.persist = true;
+			if (session) params.applyToSession = true;
 		}
 		const result = await host.request<ModeResult>("mode.set", params);
 		host.print(
 			sub === "full"
-				? `FULL HOST active for this session: host operations proceed without further approval, including credential access, elevation, and destructive system ops. This session only. /grants revoke to leave.`
-				: `Permission: ${result.mode} (backend: ${result.backend})`,
+				? saveDefault
+					? `FULL HOST active and saved as your default: host operations proceed without further approval, including credential access, elevation, and destructive system ops. /grants revoke to leave.`
+					: `FULL HOST active for this session: host operations proceed without further approval, including credential access, elevation, and destructive system ops. This session only. /grants revoke to leave.`
+				: `Permission: ${result.mode}${saveDefault ? " (saved as default)" : ""} (backend: ${result.backend})`,
 			sub === "full" ? "warning" : "success",
 		);
 	},

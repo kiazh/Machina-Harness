@@ -358,7 +358,9 @@ def verify_sigstore_signature(
         # pins are combined into one exact-match alternation.
         import re as _re
 
-        anchored = "^(?:" + "|".join(_re.escape(str(item)) for item in identities if str(item)) + ")$"
+        anchored = (
+            "^(?:" + "|".join(_re.escape(str(item)) for item in identities if str(item)) + ")$"
+        )
         if anchored == "^(?:)$":
             return False, "sigstore identity pins are empty"
         argv[1:1] = ["--certificate-identity-regexp", anchored]

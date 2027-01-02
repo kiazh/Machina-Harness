@@ -1,6 +1,9 @@
 use crate::state::{AppState, Core};
 use crate::windows::emit_snapshot;
 use serde_json::{json, Value};
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
+use std::io::{self, Write};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::thread;
@@ -14,29 +17,46 @@ pub fn nudge() {
     NUDGE.store(true, Ordering::Relaxed);
 }
 
-fn signature(core: &Core) -> String {
-    json!({
-        "threads": core.threads,
-        "folders": core.folders,
-        "resident": core.resident_thread,
-        "selected": core.selected_thread_id,
-        "open": core.open_thread,
-        "home": core.home_thread,
-        "unread": core.thread_unread,
-        "active": core.thread_active,
-        "shell": core.shell,
-    })
-    .to_string()
+struct HashSink<'a, H: Hasher>(&'a mut H);
+
+impl<H: Hasher> Write for HashSink<'_, H> {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.0.write(buf);
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+fn hash_json<T: serde::Serialize + ?Sized>(hasher: &mut DefaultHasher, value: &T) {
+    let _ = serde_json::to_writer(HashSink(hasher), value);
+    hasher.write_u8(0xff);
+}
+
+fn signature_hash(core: &Core) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    hash_json(&mut hasher, &core.threads);
+    hash_json(&mut hasher, &core.folders);
+    hash_json(&mut hasher, &core.resident_thread);
+    core.selected_thread_id.hash(&mut hasher);
+    hash_json(&mut hasher, &core.open_thread);
+    hash_json(&mut hasher, &core.home_thread);
+    core.thread_unread.hash(&mut hasher);
+    core.thread_active.hash(&mut hasher);
+    core.shell.hash(&mut hasher);
+    hasher.finish()
 }
 
 fn emit_if_changed(app: &AppHandle, state: &Arc<AppState>) {
     let changed = {
         let mut core = state.core.lock().unwrap();
-        let next = signature(&core);
-        if next == core.thread_sig {
+        let next = signature_hash(&core);
+        if core.thread_sig == Some(next) {
             false
         } else {
-            core.thread_sig = next;
+            core.thread_sig = Some(next);
             true
         }
     };
@@ -60,12 +80,18 @@ fn thread_sig(thread: Option<&Value>) -> String {
     .to_string()
 }
 
-fn thread_has_messages(thread: Option<&Value>) -> bool {
-    thread
-        .and_then(|value| value.get("messages"))
-        .and_then(|value| value.as_array())
-        .map(|messages| !messages.is_empty())
-        .unwrap_or(false)
+fn thread_has_fetched_messages(thread: Option<&Value>, target_id: &str) -> bool {
+    let Some(value) = thread else { return false };
+    let id_matches = value.get("id").and_then(|v| v.as_str()) == Some(target_id);
+    id_matches
+        && value
+            .get("messages")
+            .and_then(|v| v.as_array())
+            .is_some()
+}
+
+fn needs_thread_fetch(target_id: &str, meta: Option<&Value>, cached: Option<&Value>) -> bool {
+    !thread_has_fetched_messages(cached, target_id) || thread_sig(meta) != thread_sig(cached)
 }
 
 fn select_target(core: &Core, resident: Option<&Value>) -> Option<(String, bool)> {
@@ -139,12 +165,12 @@ pub fn refresh(app: &AppHandle, state: &Arc<AppState>) {
             .find(|thread| thread.get("id").and_then(|v| v.as_str()) == Some(target_id.as_str()))
             .cloned()
     };
-    let (cached_updated, cached_messages) = {
+    let should_fetch = {
         let core = state.core.lock().unwrap();
         let cached = if is_home { &core.home_thread } else { &core.open_thread };
-        (thread_sig(cached.as_ref()), thread_has_messages(cached.as_ref()))
+        needs_thread_fetch(&target_id, meta.as_ref(), cached.as_ref())
     };
-    if thread_sig(meta.as_ref()) != cached_updated || !cached_messages {
+    if should_fetch {
         if let Ok(fetched) = state
             .gateway
             .call("resident.threads.get", json!({"threadId": target_id}))
@@ -303,4 +329,91 @@ pub fn warm(app: &AppHandle, state: &Arc<AppState>) {
         refresh(&app, &state);
         crate::poller::nudge();
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    fn sample_core_with_history() -> Core {
+        let mut core = Core::new(&PathBuf::from("/tmp/maki-test-nonexistent"), "darwin");
+        core.shell = "panel".into();
+        for i in 0..60 {
+            core.threads.push(json!({
+                "id": format!("thread-{i}"),
+                "title": format!("Task {i}: inspect and fix benchmark pipeline"),
+                "status": if i == 0 { "working" } else { "done" },
+                "updatedAt": format!("2027-01-01T00:00:{:02}Z", i % 60),
+                "activeWorkers": if i == 0 { 1 } else { 0 },
+                "workerCount": 1,
+                "unread": i < 3,
+                "agents": ["coder", "reviewer"],
+            }));
+        }
+        let messages: Vec<Value> = (0..50)
+            .map(|i| {
+                json!({
+                    "id": format!("msg-{i}"),
+                    "role": if i % 2 == 0 { "user" } else { "assistant" },
+                    "content": format!("Message {i}: detailed execution transcript and tool output summary for benchmark testing."),
+                    "createdAt": format!("2027-01-01T00:00:{:02}Z", i % 60),
+                })
+            })
+            .collect();
+        core.home_thread = Some(json!({
+            "id": "home-1",
+            "title": "Maki",
+            "status": "done",
+            "updatedAt": "2027-01-01T00:00:59Z",
+            "messages": messages,
+        }));
+        core.open_thread = core.home_thread.clone();
+        core
+    }
+
+    #[test]
+    fn thread_signature_throughput_bench() {
+        let mut core = sample_core_with_history();
+        let first = signature_hash(&core);
+        assert_eq!(first, signature_hash(&core));
+        core.thread_unread += 1;
+        assert_ne!(first, signature_hash(&core));
+        let started = std::time::Instant::now();
+        let mut acc = 0u64;
+        for _ in 0..200 {
+            acc = acc.wrapping_add(signature_hash(&core));
+        }
+        let elapsed_us = started.elapsed().as_secs_f64() * 1_000_000.0 / 200.0;
+        eprintln!("[BENCH] threads::signature_hash (60 threads + 2x50 msgs) = {:.1} us/call (acc={acc})", elapsed_us);
+        assert!(acc != 0);
+    }
+
+    #[test]
+    fn empty_fetched_thread_is_not_refetched_every_poll() {
+        let meta = json!({
+            "id": "home-1",
+            "title": "Maki",
+            "status": "done",
+            "updatedAt": "2027-01-01T00:00:00Z",
+            "activeWorkers": 0,
+            "workerCount": 0,
+            "unread": false,
+            "agents": [],
+        });
+        // Unfetched (None) or stub without `messages` array must fetch.
+        assert!(needs_thread_fetch("home-1", Some(&meta), None));
+        assert!(needs_thread_fetch("home-1", Some(&meta), Some(&meta)));
+
+        // Already-fetched empty thread (`messages: []`) with matching sig must NOT refetch.
+        let mut fetched_empty = meta.clone();
+        fetched_empty["messages"] = json!([]);
+        assert!(!needs_thread_fetch("home-1", Some(&meta), Some(&fetched_empty)));
+
+        // Different thread id or updated metadata MUST refetch.
+        assert!(needs_thread_fetch("other-2", Some(&meta), Some(&fetched_empty)));
+        let mut updated_meta = meta.clone();
+        updated_meta["updatedAt"] = json!("2027-01-01T00:00:05Z");
+        assert!(needs_thread_fetch("home-1", Some(&updated_meta), Some(&fetched_empty)));
+    }
 }

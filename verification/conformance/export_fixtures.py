@@ -1251,7 +1251,7 @@ def main() -> int:
         "request_projection.validate.invalid_role",
         validation_result(
             ProjectionInput(
-                messages=(pmsg("u1", role="developer"),),
+                messages=(pmsg("u1", role="bogus"),),
                 budget_tokens=100,
                 count_tokens=count_tokens,
             )

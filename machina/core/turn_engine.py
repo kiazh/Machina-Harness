@@ -867,9 +867,7 @@ class TurnEngine:
                     return
                 self._record("compact", exc)
                 try:
-                    _services._record_compaction_status(
-                        "failed", error_class=type(exc).__name__
-                    )
+                    _services._record_compaction_status("failed", error_class=type(exc).__name__)
                 except Exception:
                     pass
 

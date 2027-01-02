@@ -1,5 +1,22 @@
 # Release notes
 
+## 2.10.29 - 2027-01-01
+
+- **120 Hz GPU-composited Maki notch & performance pass:**
+  - Measured and audited every Maki CSS keyframe (`9/9` now animate exclusively `transform` and `opacity` on the GPU compositor thread — converted `@keyframes live-bar` from layout-thrashing `height` to `scaleY` and `@keyframes voice-live-pulse` from repainting `box-shadow` to a GPU-composited `::after` ring).
+  - Replaced detached CSS `radial-gradient` corner masks and rubber-stretching `scaleX(0.46)` animations with crisp sub-pixel inline SVG concave bezel fillets attached directly to the unified GPU surface layer, pure `#000000` top crown blending seamlessly with the MacBook notch, and deferred marching-squares backdrop rasterization past the 220 ms open morph (eliminating 17 ms+ frame-0 main-thread hitch).
+  - Measured physical Apple notch (`hardwareNotchWidth`) and added 36 pt black eye wings on both sides so Maki's eyes visibly wrap outside the physical camera cutout (e.g. `209 pt` cutout -> `281 × 38 pt` pill); auto-upgrades legacy `maki-screen.json`.
+  - Upgraded pointer/hover loop from `16 ms + 8 ms` jitter (`41–62 Hz`, 2× `NSScreen` IPC + 2× JSON allocations + 6× mutex locks/tick) to an exact `8 ms` (`120 Hz` ProMotion) loop with cached scalar `FastGeometry` (**1.3 ns/call** release bench — 4 CPU clock cycles), `Condvar` instant IO wakeup (`<50 µs`), parallel 6-way `refresh_knowledge`, HTTP/1.1 Keep-Alive + `TCP_NODELAY` + cached token gateway pooling (**122.3 µs/req** loopback avg), and skipped the wasted pre-prompt `session.history` RPC while tightening reply polling from `110 ms` to `35 ms` (`3.1×` lower reply delivery latency).
+- **Maki model selector, shared Machina MCP, and multi-select foldering:**
+  - Added model & provider switcher right in Maki's chat header and Control → General (`resident.models.list`, `resident.model.set` with optional default persistence) while keeping raw `session.setModel` restricted from notch tokens.
+  - Granted Maki scoped access to Machina's shared MCP server catalog, configuration, connection, and OAuth management (`_NOTCH_MCP_METHODS`), injecting live connected MCP servers into Maki's resident context.
+  - Added atomic backend batch thread/folder operations (`resident.threads.move`, `resident.threads.delete`, `resident.folders.create` with `threadIds`, `resident.folders.reorder`) and Maki sidebar multi-select (`⌘`/`Ctrl`-click, `Shift`-click range, Select mode checkboxes, per-folder select-all, `⌘A`, floating bulk bar), pointer-based drag-and-drop (single chat or multi-selected stack onto folders with 450 ms auto-expand, Unsorted, or `+ Drop to create folder`, plus vertical folder drag-to-reorder), double-click inline rename, and live sidebar filter.
+- **Continuous hands-free voice, casual Maki persona, permissions persistence, and Windows Maki port:**
+  - Upgraded macOS (`MakiVoice.swift`) and Windows (`MakiVoice.ps1`) voice helpers to continuous hands-free conversation mode with 1.1 s silence auto-commit, live steering mid-turn, and explicit exit phrases.
+  - Hardened permissions persistence end-to-end: `full` autonomy syncs `sessions.execution_mode` and reconciles session authority across restarts; added `Maki.app` TCC usage descriptions, SHA-256 content-hashed helper builds with shared `SWIFT_BUILD_LOCK` + stable designated `codesign` requirements, live non-cached Screen Recording detection (`--check-screen-recording`) + one-click Relaunch, native 1-click Microphone/Speech Allow prompts (`--request-permissions`), and automatic live permission refresh on window focus and in Control settings.
+  - Fixed `maki/build.rs` to watch `renderer/` assets and `machina/resident/setup.py` to detect source freshness and wait cleanly for Maki exit before replacing `Maki.app`.
+  - Completed full Windows parity for Maki (`MakiInput.ps1`, `MakiVoice.ps1`, Win32 DPI/cursor/GDI BMP capture/registry login item/settings URIs) and added frontier SWE-bench / OSWorld / deterministic paint verification adapters.
+
 ## 2.10.28 - 2026-12-28
 
 - **More than 2× faster everyday interactions:** full 63-task black-box suite **63/63 passed (100%)**, 62/63 clean first try, median **8.54 s** vs **17.64 s** in 2.10.27 (**2.07× faster**, 51.6% less time). An earlier clean run on the same changes hit median **8.05 s (2.19×)** with 60/63 clean. Calculator median **2.66×** faster (7.56 s); download **2.32×**; app smoke **1.87×**; browser reads **1.80×**; app interactions **1.81×**; Discord **1.85×**.

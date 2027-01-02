@@ -20,12 +20,12 @@
       "ceiling": 4971
     },
     "tool_schema_default": {
-      "baseline": 1055,
-      "ceiling": 1087
+      "baseline": 1058,
+      "ceiling": 1090
     },
     "tool_schema_full": {
-      "baseline": 6963,
-      "ceiling": 7172
+      "baseline": 6968,
+      "ceiling": 7178
     },
     "transcript_50_before": {
       "baseline": 2310,

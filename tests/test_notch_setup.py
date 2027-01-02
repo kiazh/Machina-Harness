@@ -67,6 +67,19 @@ def test_setup_installs_maki_app_once_and_reuses_it(installation):
     assert (target / desktop.EXECUTABLE).read_text(encoding="utf-8") == "kept"
     assert opened == [target, target]
 
+    # When Maki sources are newer than the installed binary, Setup rebuilds & replaces it.
+    import os
+
+    newer = (target / desktop.EXECUTABLE).stat().st_mtime + 10
+    renderer = source / "renderer"
+    renderer.mkdir(exist_ok=True)
+    js = renderer / "presence.js"
+    js.write_text("// updated", encoding="utf-8")
+    os.utime(js, (newer, newer))
+    desktop.setup_desktop(env_file, allow_consent=False, source=source, destination=target)
+    assert (target / desktop.EXECUTABLE).read_text(encoding="utf-8") == "#!/bin/sh\n"
+    assert opened == [target, target, target]
+
 
 def test_setup_restores_previous_bundle_if_new_app_does_not_launch(tmp_path, monkeypatch):
     source = _maki_source(tmp_path)

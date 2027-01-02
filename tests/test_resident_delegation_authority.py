@@ -663,7 +663,11 @@ async def test_resident_grant_resolution_bypasses_a_stale_turn_mode_cache(
     session_mode.reset_for_tests()
     coordinator = await _new_session(database, mode="ask")
     grant = await _full_grant(coordinator)
-    await store.update_profile(autonomy_mode="full", session_id=str(coordinator))
+    await store.update_profile(session_id=str(coordinator))
+    await database.execute(
+        "UPDATE resident_profile SET autonomy_mode = 'full' WHERE profile_key = $1",
+        "default",
+    )
     orchestration = _delegation_orchestrator(monkeypatch)
 
     token = session_mode.begin_turn_scope()

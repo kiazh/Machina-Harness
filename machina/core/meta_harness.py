@@ -1068,10 +1068,7 @@ def _route_one(
     query_tokens = set(_tokens(prompt))
     query_vector = _embed(prompt)
     ranked = sorted(
-        (
-            _score_card(descriptor, prompt, query_vector, query_tokens, card)
-            for card in external
-        ),
+        (_score_card(descriptor, prompt, query_vector, query_tokens, card) for card in external),
         key=lambda candidate: (-candidate.score, candidate.name),
     )
     available = [candidate for candidate in ranked if candidate.available]

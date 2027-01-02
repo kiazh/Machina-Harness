@@ -67,3 +67,27 @@ def test_hidden_legacy_config_warns_once(monkeypatch, tmp_path: Path, caplog) ->
         record.getMessage() for record in caplog.records if record.name == "machina.core.config"
     ]
     assert sum("older config exists" in message for message in messages) == 1
+
+
+def test_unreadable_config_directory_falls_back_to_defaults(tmp_path: Path, caplog) -> None:
+    import os
+    import sys
+
+    if sys.platform == "win32" or (hasattr(os, "geteuid") and os.geteuid() == 0):
+        return
+    locked = tmp_path / "locked"
+    locked.mkdir(mode=0o700)
+    cfg_path = locked / "config.yaml"
+    cfg_path.write_text("theme: dracula\n", encoding="utf-8")
+    os.chmod(locked, 0o000)
+    try:
+        with caplog.at_level(logging.WARNING, logger="machina.core.config"):
+            loaded = Config.load(path=str(cfg_path))
+        assert loaded.get("theme") == DEFAULTS["theme"]
+        assert any(
+            "Failed to stat config" in record.getMessage()
+            for record in caplog.records
+            if record.name == "machina.core.config"
+        )
+    finally:
+        os.chmod(locked, 0o700)

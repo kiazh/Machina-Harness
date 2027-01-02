@@ -13,6 +13,14 @@ from machina.bench.ledger import (
     canonical_hash,
     percentile,
 )
+from machina.bench.swebench_adapter import (
+    SWEBenchInstance,
+    SWEBenchResult,
+    load_swebench_instances,
+    run_swebench_suite,
+    solve_best_of_n,
+    write_predictions_jsonl,
+)
 
 __all__ = [
     "Ledger",
@@ -21,4 +29,10 @@ __all__ = [
     "TaskLockbox",
     "canonical_hash",
     "percentile",
+    "SWEBenchInstance",
+    "SWEBenchResult",
+    "load_swebench_instances",
+    "run_swebench_suite",
+    "solve_best_of_n",
+    "write_predictions_jsonl",
 ]

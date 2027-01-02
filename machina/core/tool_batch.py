@@ -41,14 +41,15 @@ from machina.core.prompt import _ensure_tool_call_id
 from machina.core.provider import audit_log
 from machina.core.tool_authority import publish_authority
 from machina.core.tool_batch_guards import (
+    await_bounded_execution,
     completion_events,
+    finalize_tool_item,
     join_finish_batch,
     run_one_guarded,
     save_tool_result,
 )
 from machina.core.tool_events import approval_pause_events
 from machina.core.tool_invoke import expand_tool_invoke
-from machina.core.tool_outcomes import mask_turn_contact, note_skill_read
 from machina.core.tool_scope import clear_tool_scope, invoke_with_parent_questions
 from machina.core.tool_surface import visible_tool_definitions
 from machina.observability.diagnostics import record_failure
@@ -752,21 +753,13 @@ class ToolBatchExecutor:
                 duration_ms=int((time.monotonic() - run.start) * 1000),
             )
             result = f"Error: {error_text}"
-        item["_failed"] = bool(getattr(result, "is_error", False)) or str(result).startswith(
-            "Error:"
-        )
-        if isinstance(_exit_code := getattr(result, "returncode", None), int):
-            item["_exit_code"] = _exit_code
-        note_skill_read(tool_name, result, tool_args, failed=item["_failed"])
-        item["result"] = str(result)
-        mask_turn_contact(item, tool_name)
-        item["elapsed_ms"] = (time.monotonic() - run.start) * 1000
-        emit_tool_hook(
-            "tool.after",
-            session_id,
-            tool_name,
-            result=item["result"],
-            elapsed_ms=int(item["elapsed_ms"]),
+        finalize_tool_item(
+            item,
+            session_id=session_id,
+            tool_name=tool_name,
+            tool_args=tool_args,
+            result=result,
+            start=run.start,
         )
 
     async def _invoke_tool(self, run: _ToolRun) -> bool:
@@ -953,28 +946,12 @@ class ToolBatchExecutor:
             if run.tool_name == "delegate":
                 result = await execution
             else:
-                # asyncio.wait_for waits for cancellation to finish on timeout,
-                # so a tool that ignores cancellation could defeat the deadline.
-                # Bound the cancellation join explicitly instead.
-                done, _pending = await asyncio.wait({execution}, timeout=run.timeout)
-                if execution not in done:
-                    execution.cancel()
-                    await asyncio.wait(
-                        {execution}, timeout=_CANCEL_JOIN_TIMEOUT_SECONDS
-                    )
-
-                    def _consume_late(task: asyncio.Task[Any]) -> None:
-                        try:
-                            task.exception()
-                        except BaseException:
-                            pass
-
-                    if not execution.done():
-                        execution.add_done_callback(_consume_late)
-                    raise TimeoutError(
-                        f"tool '{run.tool_name}' timed out after {run.timeout:g}s"
-                    )
-                result = execution.result()
+                result = await await_bounded_execution(
+                    execution,
+                    timeout=run.timeout,
+                    cancel_join_timeout=_CANCEL_JOIN_TIMEOUT_SECONDS,
+                    tool_name=run.tool_name,
+                )
         except asyncio.CancelledError:
             execution.cancel()
 
@@ -983,11 +960,9 @@ class ToolBatchExecutor:
                 for error in outcomes:
                     if isinstance(error, Exception):
                         record_failure("agent.cancelled_execution", error)
-                if "elapsed_ms" not in run.item:
-                    _aid = run.item.get("_approval_id", "")
-                    if _aid:
-                        run.item["_cancelled"] = True
-                        await self.agent._retire_tool_approval(run.item, "cancelled")
+                if "elapsed_ms" not in run.item and run.item.get("_approval_id"):
+                    run.item["_cancelled"] = True
+                    await self.agent._retire_tool_approval(run.item, "cancelled")
 
             await await_joined(
                 finish_execution(),

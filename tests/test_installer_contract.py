@@ -235,6 +235,7 @@ def _run_helper_snippet(tmp_path, body: str, extra_env=None):
         text=True,
         timeout=20,
         check=False,
+        start_new_session=True,
     )
 
 

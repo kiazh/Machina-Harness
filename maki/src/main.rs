@@ -289,6 +289,14 @@ fn close_legacy_notch() {
 }
 
 fn main() {
+    // Fast non-cached TCC probe subprocess: macOS caches CGPreflightScreenCaptureAccess()
+    // as false for the lifetime of a running process even after the user enables Screen
+    // Recording in System Settings. Spawning a 4ms self-probe gets a fresh OS answer.
+    if std::env::args().any(|arg| arg == "--check-screen-recording") {
+        let allowed = native::preflight_screen_recording_direct();
+        println!("{}", if allowed { "1" } else { "0" });
+        std::process::exit(0);
+    }
     let home = home_dir();
     let gateway = Gateway::from_env(&home);
     let source_root = resolve_source_root();
@@ -353,7 +361,11 @@ fn main() {
                         let mut core = state.core.lock().unwrap();
                         core.focused = *focused;
                     }
-                    if !*focused {
+                    if *focused {
+                        // Returning from System Settings? Refresh all OS + voice
+                        // permissions immediately so badges flip to Granted live.
+                        actions::refresh_permissions_async(app.clone(), state.clone(), false, false);
+                    } else {
                         let app = app.clone();
                         let state = event_state.clone();
                         thread::spawn(move || {

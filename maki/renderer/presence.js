@@ -34,7 +34,13 @@
     railScroll: $('railScroll'),
     homeRowHost: $('homeRowHost'),
     taskCount: $('taskCount'),
+    filterChatsButton: $('filterChatsButton'),
+    selectModeButton: $('selectModeButton'),
     newFolderButton: $('newFolderButton'),
+    railFilter: $('railFilter'),
+    railFilterInput: $('railFilterInput'),
+    railFilterClear: $('railFilterClear'),
+    bulkBar: $('bulkBar'),
     taskList: $('taskList'),
     voiceButton: $('voiceButton'),
     voiceLabel: $('voiceLabel'),
@@ -44,6 +50,8 @@
     chatCrumb: $('chatCrumb'),
     chatTitle: $('chatTitle'),
     chatSubtitle: $('chatSubtitle'),
+    chatModelButton: $('chatModelButton'),
+    chatModelText: $('chatModelText'),
     chatStatusChip: $('chatStatusChip'),
     stopButton: $('stopButton'),
     messageScroll: $('messageScroll'),
@@ -73,6 +81,13 @@
     pendingThreadSelection: null,
     sidebarAction: null,
     collapsedFolders: loadCollapsedFolders(),
+    selectMode: false,
+    selectedThreads: new Set(),
+    selectionAnchor: null,
+    chatFilter: '',
+    filterOpen: false,
+    drag: null,
+    justDraggedAt: 0,
     pointer: { x: 0, y: 0 },
     noticeText: '',
     noticeUntil: 0,
@@ -171,6 +186,7 @@
     folder: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M1.8 4.3c0-.7.5-1.2 1.2-1.2h3l1.3 1.4h5.7c.7 0 1.2.5 1.2 1.2v6.2c0 .7-.5 1.2-1.2 1.2H3c-.7 0-1.2-.5-1.2-1.2V4.3z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg>',
     trash: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.8 4.2h10.4M6.2 4.2V2.9h3.6v1.3M4.2 4.2l.6 8.1c0 .6.5 1 1.1 1h4.2c.6 0 1-.4 1.1-1l.6-8.1M6.6 6.8v4M9.4 6.8v4" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>',
     pencil: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10.4 2.9 13.1 5.6 6.2 12.5 2.9 13.1 3.5 9.8 10.4 2.9zM9.3 4 12 6.7" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+    select: '<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2.4" y="2.4" width="11.2" height="11.2" rx="2.6" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M5.2 8.1 7.1 10l3.7-4" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"/></svg>',
   };
 
   const WORKER_LABEL = {
@@ -354,8 +370,10 @@
   const eyeState = {
     canvas: null,
     ctx: null,
-    width: 264,
-    height: 36,
+    width: 156,
+    height: 32,
+    hasNotch: false,
+    earWidth: 0,
     gaze: { x: 0, y: 0 },
     target: { x: 0, y: 0 },
     raf: null,
@@ -392,7 +410,13 @@
     ctx.clearRect(0, 0, w, h);
     const mood = document.body.dataset.mood || 'idle';
     const win = document.body.dataset.platform === 'win32';
-    const eyeEdge = win ? 24 : 20.5;
+    const notched = !win && eyeState.hasNotch && eyeState.earWidth >= 20;
+    // On notched Macs, center each eye squarely inside its own left/right black
+    // wing OUTSIDE the physical Apple camera cutout so the eyes visibly wrap
+    // around the notch instead of sitting behind it.
+    const eyeEdge = notched
+      ? eyeState.earWidth * 0.5
+      : (win ? 24 : 28);
     const centers = [eyeEdge, w - eyeEdge];
     const baseY = h / 2 + 0.5;
     const offline = mood === 'offline';
@@ -414,7 +438,8 @@
       eyeW = 6.0;
       eyeH = 2.8;
     }
-    const gx = ui.reduceMotion ? 0 : eyeState.gaze.x;
+    const maxGx = notched ? Math.min(2.8, Math.max(1.5, eyeState.earWidth * 0.16)) : 3.2;
+    const gx = ui.reduceMotion ? 0 : clamp(eyeState.gaze.x, -maxGx, maxGx);
     const gy = ui.reduceMotion ? 0 : eyeState.gaze.y;
     ctx.fillStyle = offline ? 'rgba(247, 243, 232, 0.4)' : '#f7f3e8';
     for (const cx of centers) {
@@ -431,14 +456,16 @@
 
   function eyeFrame(now) {
     eyeState.raf = null;
-    const dt = Math.min(48, now - (eyeState.last || now));
+    const dt = Math.min(32, Math.max(1, now - (eyeState.last || now)));
     eyeState.last = now;
-    const k = 1 - Math.exp(-dt / 95);
-    eyeState.gaze.x += (eyeState.target.x - eyeState.gaze.x) * k;
-    eyeState.gaze.y += (eyeState.target.y - eyeState.gaze.y) * k;
+    // Critically damped 120Hz-ready exponential smoothing (~62ms time constant).
+    const k = 1 - Math.exp(-dt / 62);
+    const dx = eyeState.target.x - eyeState.gaze.x;
+    const dy = eyeState.target.y - eyeState.gaze.y;
+    eyeState.gaze.x += dx * k;
+    eyeState.gaze.y += dy * k;
     drawEyes(now);
-    const settled = Math.abs(eyeState.target.x - eyeState.gaze.x) < 0.04 &&
-      Math.abs(eyeState.target.y - eyeState.gaze.y) < 0.04;
+    const settled = Math.abs(dx) < 0.025 && Math.abs(dy) < 0.025;
     if (!settled || now < eyeState.activeUntil) requestEyeFrame();
   }
 
@@ -669,10 +696,15 @@
     if (!metrics) return;
     const root = document.documentElement.style;
     if (Number.isFinite(Number(metrics.notchWidth))) root.setProperty('--notch-width', `${Math.round(Number(metrics.notchWidth))}px`);
+    if (Number.isFinite(Number(metrics.hardwareNotchWidth))) root.setProperty('--notch-hw-width', `${Math.round(Number(metrics.hardwareNotchWidth))}px`);
+    if (Number.isFinite(Number(metrics.earWidth))) root.setProperty('--notch-ear', `${Math.round(Number(metrics.earWidth))}px`);
     if (Number.isFinite(Number(metrics.notchHeight))) root.setProperty('--notch-height', `${Math.round(Number(metrics.notchHeight))}px`);
     if (Number.isFinite(Number(metrics.notchRadius))) root.setProperty('--notch-radius', `${Math.round(Number(metrics.notchRadius))}px`);
     if (Number.isFinite(Number(metrics.notchTopGap))) root.setProperty('--notch-top-gap', `${Math.round(Number(metrics.notchTopGap))}px`);
     if (Number.isFinite(Number(metrics.surfaceTop))) root.setProperty('--surface-top', `${Math.round(Number(metrics.surfaceTop))}px`);
+    eyeState.hasNotch = Boolean(metrics.hasNotch);
+    eyeState.earWidth = eyeState.hasNotch ? Math.max(24, Number(metrics.earWidth) || 36) : 0;
+    document.body.dataset.hasNotch = eyeState.hasNotch ? 'true' : 'false';
   }
 
   function applyShell(shell) {
@@ -705,7 +737,7 @@
           dom.workspaceView.hidden = true;
           document.body.dataset.shell = 'compact';
           requestAnimationFrame(resizeEyes);
-        }, 175);
+        }, 155);
         return;
       }
       dom.surfaceWrap.hidden = true;
@@ -718,6 +750,7 @@
       return;
     }
     clearTimeout(ui.closeTimer);
+    clearTimeout(ui.backdropTimer);
     dom.surfaceWrap.classList.remove('is-closing');
     document.body.dataset.shell = ui.shell;
     if (!wasOpen) ui.lastRequestedHeight = 0;
@@ -745,10 +778,14 @@
     dom.notchShell.setAttribute('aria-expanded', ui.shell === 'panel' ? 'true' : 'false');
     requestAnimationFrame(() => {
       resizeEyes();
-      if (ui.shell === 'panel' && !ui.controlOpen) {
-        resizeBackdrop();
-      }
     });
+    // Defer heavy marching-squares contour backdrop rasterization until AFTER
+    // the 220ms open animation finishes so frames 0..220ms stay locked at 120 FPS.
+    if (ui.shell === 'panel' && !ui.controlOpen) {
+      ui.backdropTimer = setTimeout(() => {
+        if (ui.shell === 'panel' && !ui.controlOpen) resizeBackdrop();
+      }, 235);
+    }
     updateAll(true);
     requestResize(true);
   }
@@ -801,10 +838,11 @@
     if (ui.noticeText && Date.now() < ui.noticeUntil) return { text: ui.noticeText, state: 'notice' };
     const voice = snapshot?.voice || {};
     if (voice.active) {
-      if (voice.starting) return { text: 'Opening microphone', state: 'working' };
-      if (voice.finishing) return { text: 'Finishing that thought', state: 'working' };
-      if (voice.transcript) return { text: `Listening: ${shortText(voice.transcript, 46)}`, state: 'working' };
-      return { text: 'Listening', state: 'working' };
+      if (voice.starting) return { text: 'Mic warming up…', state: 'working' };
+      if (voice.finishing) return { text: 'Wrapping voice…', state: 'working' };
+      if (voice.transcript) return { text: `Hearing: ${shortText(voice.transcript, 46)}`, state: 'working' };
+      if (isBusy(snapshot)) return { text: 'Voice live · speak to steer', state: 'working' };
+      return { text: 'Voice live · just talk', state: 'working' };
     }
     if (!snapshot || snapshot.connection !== 'live') return { text: 'Offline: gateway not answering', state: 'offline' };
     if (snapshot.status?.profile?.paused) return { text: 'Paused', state: 'idle' };
@@ -895,17 +933,17 @@
     if (ui.voiceButtonsKey === key) return;
     ui.voiceButtonsKey = key;
     setHidden(dom.glanceVoice, !supported);
-    setText(dom.glanceVoice, `${shortcut} ${active ? 'stop' : 'talk'}`);
+    setText(dom.glanceVoice, `${shortcut} ${active ? 'voice live · end' : 'talk'}`);
     setClass(dom.glanceVoice, 'is-live', active);
     setAttr(dom.glanceVoice, 'aria-pressed', active ? 'true' : 'false');
-    const voiceTitle = active ? 'Stop listening' : 'Talk to Maki';
+    const voiceTitle = active ? 'End live voice mode' : 'Start live voice mode';
     if (dom.glanceVoice.title !== voiceTitle) dom.glanceVoice.title = voiceTitle;
 
     setHidden(dom.voiceButton, false);
     if (dom.voiceButton.disabled === supported) dom.voiceButton.disabled = !supported;
     setClass(dom.voiceButton, 'is-live', active);
     setAttr(dom.voiceButton, 'aria-pressed', active ? 'true' : 'false');
-    setText(dom.voiceLabel, supported ? (active ? 'Stop listening' : 'Talk') : 'Voice unavailable');
+    setText(dom.voiceLabel, supported ? (active ? 'End voice' : 'Talk') : 'Voice unavailable');
     setText(dom.voiceShortcut, shortcut);
 
     setHidden(dom.voiceToggle, !supported);
@@ -988,7 +1026,13 @@
     const el = dom.glanceReply;
     if (!el) return;
     const s = ui.snapshot || {};
+    const voice = s.voice || {};
     const reply = s.lastReply;
+    const voiceSentAt = Number(voice.lastSentAt || 0);
+    if (voice.active && voiceSentAt > ui.glanceAskAt) {
+      ui.glanceAskAt = voiceSentAt;
+      ui.glanceAskPending = true;
+    }
     if (ui.glanceAskPending) {
       if (reply && String(reply.text || '').trim() && Number(reply.at || 0) >= ui.glanceAskAt) {
         ui.glanceReply = {
@@ -1006,7 +1050,7 @@
       text = ui.glanceReply.text;
       failed = Boolean(ui.glanceReply.failed);
     } else if (ui.glanceAskPending) {
-      text = 'Working on it…';
+      text = 'On it…';
       state = 'working';
     }
     const key = `${state}|${failed}|${text}`;
@@ -1201,16 +1245,25 @@
 
   function sidebarActionKey(action) {
     if (!action) return null;
-    return [action.type, action.threadId || '', action.folderId || ''];
+    return [action.type, action.threadId || '', action.folderId || '', (action.threadIds || []).join(',')];
   }
 
   function pruneSidebarAction(s) {
-    const action = ui.sidebarAction;
-    if (!action) return;
     const threads = arrays(s.threads);
     const folders = arrays(s.folders);
-    if (action.threadId && !threads.some((thread) => thread.id === action.threadId)) ui.sidebarAction = null;
+    const threadIdSet = new Set(threads.map((thread) => thread.id));
+    for (const id of [...ui.selectedThreads]) {
+      if (!threadIdSet.has(id)) ui.selectedThreads.delete(id);
+    }
+    if (ui.selectionAnchor && !threadIdSet.has(ui.selectionAnchor)) ui.selectionAnchor = null;
+    const action = ui.sidebarAction;
+    if (!action) return;
+    if (action.threadId && !threadIdSet.has(action.threadId)) ui.sidebarAction = null;
     if (action.folderId && !folders.some((folder) => folder.id === action.folderId)) ui.sidebarAction = null;
+    if (action.threadIds) {
+      action.threadIds = action.threadIds.filter((id) => threadIdSet.has(id));
+      if (!action.threadIds.length && action.type !== 'create-folder') ui.sidebarAction = null;
+    }
   }
 
   function toggleSidebarAction(action) {
@@ -1218,7 +1271,8 @@
     const same = current
       && current.type === action.type
       && current.threadId === action.threadId
-      && current.folderId === action.folderId;
+      && current.folderId === action.folderId
+      && (current.threadIds || []).join(',') === (action.threadIds || []).join(',');
     ui.sidebarAction = same ? null : action;
     ui.sidebarSig = '';
     renderSidebar(true);
@@ -1239,6 +1293,107 @@
     renderSidebar(true);
   }
 
+  function clearThreadSelection(exitSelectMode = false) {
+    const had = ui.selectedThreads.size > 0 || (exitSelectMode && ui.selectMode);
+    ui.selectedThreads.clear();
+    ui.selectionAnchor = null;
+    if (exitSelectMode) ui.selectMode = false;
+    if (ui.sidebarAction && ['bulk-move', 'bulk-delete'].includes(ui.sidebarAction.type)) {
+      ui.sidebarAction = null;
+    }
+    if (had) {
+      ui.sidebarSig = '';
+      renderSidebar(true);
+    }
+  }
+
+  function toggleSelectMode() {
+    ui.selectMode = !ui.selectMode;
+    if (!ui.selectMode) {
+      ui.selectedThreads.clear();
+      ui.selectionAnchor = null;
+      if (ui.sidebarAction && ['bulk-move', 'bulk-delete'].includes(ui.sidebarAction.type)) {
+        ui.sidebarAction = null;
+      }
+    }
+    ui.sidebarSig = '';
+    renderSidebar(true);
+  }
+
+  function filteredThreads(s) {
+    const threads = arrays(s?.threads);
+    const query = ui.chatFilter.trim().toLowerCase();
+    if (!query) return threads;
+    return threads.filter((thread) => {
+      const hay = `${thread.title || ''} ${thread.preview || ''} ${thread.prompt || ''}`.toLowerCase();
+      return hay.includes(query);
+    });
+  }
+
+  function visibleThreadOrder(s) {
+    const threads = filteredThreads(s);
+    const folders = arrays(s?.folders);
+    const folderIds = new Set(folders.map((folder) => folder.id));
+    const byFolder = new Map(folders.map((folder) => [folder.id, []]));
+    const loose = [];
+    for (const thread of threads) {
+      if (thread.folderId && folderIds.has(thread.folderId)) byFolder.get(thread.folderId).push(thread);
+      else loose.push(thread);
+    }
+    const order = [];
+    const filterActive = Boolean(ui.chatFilter.trim());
+    for (const folder of folders) {
+      if (!filterActive && ui.collapsedFolders.has(folder.id)) continue;
+      for (const thread of byFolder.get(folder.id) || []) order.push(thread.id);
+    }
+    for (const thread of loose) order.push(thread.id);
+    return order;
+  }
+
+  function toggleThreadSelected(threadId, { range = false } = {}) {
+    if (!threadId) return;
+    if (range && ui.selectionAnchor && ui.snapshot) {
+      const order = visibleThreadOrder(ui.snapshot);
+      const from = order.indexOf(ui.selectionAnchor);
+      const to = order.indexOf(threadId);
+      if (from !== -1 && to !== -1) {
+        const [start, end] = from < to ? [from, to] : [to, from];
+        for (let idx = start; idx <= end; idx += 1) ui.selectedThreads.add(order[idx]);
+      } else {
+        ui.selectedThreads.add(threadId);
+      }
+    } else if (ui.selectedThreads.has(threadId)) {
+      ui.selectedThreads.delete(threadId);
+    } else {
+      ui.selectedThreads.add(threadId);
+    }
+    ui.selectionAnchor = threadId;
+    ui.sidebarSig = '';
+    renderSidebar(true);
+  }
+
+  function selectFolderThreads(folderId) {
+    const threads = filteredThreads(ui.snapshot).filter((thread) => thread.folderId === folderId);
+    if (!threads.length) return;
+    const allAlready = threads.every((thread) => ui.selectedThreads.has(thread.id));
+    if (allAlready) {
+      for (const thread of threads) ui.selectedThreads.delete(thread.id);
+    } else {
+      for (const thread of threads) ui.selectedThreads.add(thread.id);
+      ui.selectionAnchor = threads[0].id;
+    }
+    ui.sidebarSig = '';
+    renderSidebar(true);
+  }
+
+  function selectAllVisibleThreads() {
+    const order = visibleThreadOrder(ui.snapshot);
+    for (const id of order) ui.selectedThreads.add(id);
+    if (order.length) ui.selectionAnchor = order[0];
+    ui.sidebarSig = '';
+    renderSidebar(true);
+  }
+
   function sidebarSignature(s) {
     return JSON.stringify({
       threads: arrays(s.threads).map((t) => [t.id, t.title, t.status, t.unread, t.updatedAt, t.workerCount, t.activeWorkers, t.preview, t.folderId || '']),
@@ -1250,6 +1405,11 @@
       homePreview: latestHomePreview(s),
       action: sidebarActionKey(ui.sidebarAction),
       collapsed: [...ui.collapsedFolders].sort(),
+      selectMode: ui.selectMode,
+      checked: [...ui.selectedThreads].sort(),
+      filter: ui.chatFilter,
+      filterOpen: ui.filterOpen,
+      dragKind: ui.drag?.active ? ui.drag.kind : '',
     });
   }
 
@@ -1280,34 +1440,107 @@
     return { form, input };
   }
 
-  function submitThreadMove(threadId, folderId) {
-    if (folderId) {
-      ui.collapsedFolders.delete(folderId);
+  function submitThreadsMove(threadIds, folderId) {
+    const ids = [...new Set(arrays(threadIds).filter(Boolean))];
+    if (!ids.length) return;
+    const targetFolder = folderId || '';
+    if (ui.snapshot) {
+      const threads = arrays(ui.snapshot.threads);
+      const idSet = new Set(ids);
+      const matched = threads.filter((thread) => idSet.has(thread.id));
+      if (matched.length && matched.every((thread) => (thread.folderId || '') === targetFolder)) {
+        for (const id of ids) ui.selectedThreads.delete(id);
+        if (!ui.selectedThreads.size) ui.selectionAnchor = null;
+        ui.sidebarAction = null;
+        ui.sidebarSig = '';
+        renderSidebar(true);
+        return;
+      }
+    }
+    if (targetFolder) {
+      ui.collapsedFolders.delete(targetFolder);
       saveCollapsedFolders();
     }
+    // Optimistic UI update so dragging/moving feels instantaneous.
+    if (ui.snapshot) {
+      const idSet = new Set(ids);
+      for (const thread of arrays(ui.snapshot.threads)) {
+        if (idSet.has(thread.id)) thread.folderId = targetFolder;
+      }
+      if (ui.snapshot.openThread && idSet.has(ui.snapshot.openThread.id)) {
+        ui.snapshot.openThread.folderId = targetFolder;
+      }
+    }
+    for (const id of ids) ui.selectedThreads.delete(id);
+    if (!ui.selectedThreads.size) ui.selectionAnchor = null;
     ui.sidebarAction = null;
     ui.sidebarSig = '';
     renderSidebar(true);
-    invokeAction('thread-move', { threadId, folderId: folderId || null });
+    if (ids.length === 1) {
+      invokeAction('thread-move', { threadId: ids[0], folderId: targetFolder || null });
+    } else {
+      invokeAction('thread-move', { threadIds: ids, folderId: targetFolder || null });
+    }
+  }
+
+  function submitThreadMove(threadId, folderId) {
+    submitThreadsMove([threadId], folderId);
+  }
+
+  function submitThreadsDelete(threadIds) {
+    const ids = [...new Set(arrays(threadIds).filter(Boolean))];
+    if (!ids.length) return;
+    let deletedOpen = false;
+    if (ui.snapshot) {
+      const idSet = new Set(ids);
+      ui.snapshot.threads = arrays(ui.snapshot.threads).filter((thread) => !idSet.has(thread.id));
+      if (ui.selectedThreadId && idSet.has(ui.selectedThreadId)) {
+        deletedOpen = true;
+        ui.selectedThreadId = null;
+        ui.snapshot.openThread = null;
+        ui.pendingThreadSelection = { id: null, at: Date.now() };
+        ui.transcriptSig = '';
+      }
+    }
+    for (const id of ids) ui.selectedThreads.delete(id);
+    if (!ui.selectedThreads.size) ui.selectionAnchor = null;
+    ui.sidebarAction = null;
+    ui.sidebarSig = '';
+    renderSidebar(true);
+    if (deletedOpen) renderWorkspace(true);
+    if (ids.length === 1) {
+      invokeAction('thread-delete', { threadId: ids[0] });
+    } else {
+      invokeAction('thread-delete', { threadIds: ids });
+    }
   }
 
   function submitThreadDelete(threadId) {
-    ui.sidebarAction = null;
-    ui.sidebarSig = '';
-    renderSidebar(true);
-    invokeAction('thread-delete', { threadId });
+    submitThreadsDelete([threadId]);
   }
 
-  function submitFolderCreate(name, threadId = '') {
+  function submitFolderCreate(name, threadIds = []) {
+    const ids = Array.isArray(threadIds)
+      ? [...new Set(threadIds.filter(Boolean))]
+      : (threadIds ? [threadIds] : []);
+    for (const id of ids) ui.selectedThreads.delete(id);
+    if (!ui.selectedThreads.size) ui.selectionAnchor = null;
     ui.sidebarAction = null;
     ui.sidebarSig = '';
     renderSidebar(true);
     const payload = { name };
-    if (threadId) payload.threadId = threadId;
+    if (ids.length > 1) payload.threadIds = ids;
+    else if (ids.length === 1) payload.threadId = ids[0];
     invokeAction('folder-create', payload);
   }
 
   function submitFolderDelete(folderId) {
+    if (ui.snapshot) {
+      ui.snapshot.folders = arrays(ui.snapshot.folders).filter((f) => f.id !== folderId);
+      for (const thread of arrays(ui.snapshot.threads)) {
+        if (thread.folderId === folderId) thread.folderId = '';
+      }
+    }
     ui.sidebarAction = null;
     ui.sidebarSig = '';
     renderSidebar(true);
@@ -1315,47 +1548,277 @@
   }
 
   function submitFolderRename(folderId, name) {
+    if (ui.snapshot) {
+      const folder = arrays(ui.snapshot.folders).find((f) => f.id === folderId);
+      if (folder) folder.name = name;
+    }
     ui.sidebarAction = null;
     ui.sidebarSig = '';
     renderSidebar(true);
     invokeAction('folder-rename', { folderId, name });
   }
 
-  function buildMovePanel(thread) {
+  function submitFolderReorder(folderIds) {
+    const ids = [...new Set(arrays(folderIds).filter(Boolean))];
+    if (!ids.length) return;
+    if (ui.snapshot) {
+      const byId = new Map(arrays(ui.snapshot.folders).map((f) => [f.id, f]));
+      const ordered = [];
+      for (const id of ids) {
+        if (byId.has(id)) ordered.push(byId.get(id));
+      }
+      for (const folder of arrays(ui.snapshot.folders)) {
+        if (!ordered.includes(folder)) ordered.push(folder);
+      }
+      ordered.forEach((folder, idx) => { folder.position = idx; });
+      ui.snapshot.folders = ordered;
+    }
+    ui.sidebarSig = '';
+    renderSidebar(true);
+    invokeAction('folder-reorder', { folderIds: ids });
+  }
+
+  // ─── Pointer drag-and-drop (chats, multi-select stacks & folder reorder) ─
+
+  function clearDragVisuals() {
+    for (const el of document.querySelectorAll('.is-drop-target, .is-drop-before, .is-drop-after, .is-dragging')) {
+      el.classList.remove('is-drop-target', 'is-drop-before', 'is-drop-after', 'is-dragging');
+    }
+  }
+
+  function cancelDrag() {
+    const drag = ui.drag;
+    if (!drag) return;
+    clearTimeout(drag.hoverExpandTimer);
+    if (drag.ghost) drag.ghost.remove();
+    document.body.classList.remove('is-dragging-threads', 'is-dragging-folder');
+    clearDragVisuals();
+    ui.drag = null;
+    ui.sidebarSig = '';
+    renderSidebar(true);
+  }
+
+  function startThreadDrag(event, thread) {
+    if (event.button !== 0) return;
+    if (event.target && typeof event.target.closest === 'function' && event.target.closest('.row-tool, .task-check, input, .side-panel')) return;
+    const ids = ui.selectedThreads.has(thread.id) && ui.selectedThreads.size > 1
+      ? [...ui.selectedThreads]
+      : [thread.id];
+    ui.drag = {
+      kind: 'threads',
+      ids,
+      label: ids.length > 1 ? `${ids.length} chats` : shortText(thread.title || 'Chat', 28),
+      startX: event.clientX,
+      startY: event.clientY,
+      active: false,
+      ghost: null,
+      target: null,
+      hoverExpandTimer: 0,
+      hoverExpandId: '',
+    };
+  }
+
+  function startFolderDrag(event, folder) {
+    if (event.button !== 0) return;
+    if (event.target && typeof event.target.closest === 'function' && event.target.closest('.row-tool, input, .folder-rename-form')) return;
+    ui.drag = {
+      kind: 'folder',
+      folderId: folder.id,
+      label: shortText(folder.name || 'Folder', 26),
+      startX: event.clientX,
+      startY: event.clientY,
+      active: false,
+      ghost: null,
+      target: null,
+      hoverExpandTimer: 0,
+      hoverExpandId: '',
+    };
+  }
+
+  function activateDrag(drag, x, y) {
+    drag.active = true;
+    ui.sidebarAction = null;
+    const ghost = h('div', {
+      class: `drag-ghost${drag.kind === 'threads' && drag.ids.length > 1 ? ' is-multi' : ''}`,
+    },
+      drag.kind === 'threads' && drag.ids.length > 1
+        ? h('span', { class: 'drag-ghost-count' }, String(drag.ids.length))
+        : (drag.kind === 'folder' ? h('span', { html: ICONS.folder }) : null),
+      h('span', {}, drag.label),
+    );
+    ghost.style.transform = `translate3d(${Math.round(x + 14)}px, ${Math.round(y + 12)}px, 0)`;
+    document.body.append(ghost);
+    drag.ghost = ghost;
+    document.body.classList.add(drag.kind === 'threads' ? 'is-dragging-threads' : 'is-dragging-folder');
+    ui.sidebarSig = '';
+    renderSidebar(true);
+    markDraggedNodes(drag);
+  }
+
+  function markDraggedNodes(drag) {
+    if (!drag || !drag.active) return;
+    if (drag.kind === 'threads') {
+      const idSet = new Set(drag.ids);
+      for (const node of dom.taskList.querySelectorAll('.task-item')) {
+        if (idSet.has(node.dataset.id)) node.classList.add('is-dragging');
+      }
+    } else if (drag.kind === 'folder') {
+      const node = dom.taskList.querySelector(`.folder-block[data-folder-id="${CSS.escape(drag.folderId)}"]`);
+      if (node) node.classList.add('is-dragging');
+    }
+  }
+
+  function updateDragTarget(drag, x, y) {
+    clearDragVisuals();
+    markDraggedNodes(drag);
+    drag.target = null;
+    const hits = document.elementsFromPoint(x, y);
+    if (drag.kind === 'threads') {
+      const newFolderZone = hits.find((el) => el.dataset && el.dataset.dropNewFolder === 'true');
+      if (newFolderZone) {
+        newFolderZone.classList.add('is-drop-target');
+        drag.target = { kind: 'new-folder' };
+        clearTimeout(drag.hoverExpandTimer);
+        drag.hoverExpandId = '';
+        return;
+      }
+      const folderBlock = hits.find((el) => el.classList && el.classList.contains('folder-block'));
+      if (folderBlock && folderBlock.dataset.folderId) {
+        const fid = folderBlock.dataset.folderId;
+        folderBlock.classList.add('is-drop-target');
+        drag.target = { kind: 'folder', folderId: fid };
+        if (ui.collapsedFolders.has(fid)) {
+          if (drag.hoverExpandId !== fid) {
+            clearTimeout(drag.hoverExpandTimer);
+            drag.hoverExpandId = fid;
+            drag.hoverExpandTimer = setTimeout(() => {
+              if (!ui.drag || !ui.drag.active) return;
+              ui.collapsedFolders.delete(fid);
+              saveCollapsedFolders();
+              ui.sidebarSig = '';
+              renderSidebar(true);
+              markDraggedNodes(ui.drag);
+              const expanded = dom.taskList.querySelector(`.folder-block[data-folder-id="${CSS.escape(fid)}"]`);
+              if (expanded) expanded.classList.add('is-drop-target');
+            }, 450);
+          }
+        } else {
+          clearTimeout(drag.hoverExpandTimer);
+          drag.hoverExpandId = '';
+        }
+        return;
+      }
+      clearTimeout(drag.hoverExpandTimer);
+      drag.hoverExpandId = '';
+      const unsortedZone = hits.find((el) => el.dataset && el.dataset.dropUnsorted === 'true');
+      if (unsortedZone) {
+        unsortedZone.classList.add('is-drop-target');
+        drag.target = { kind: 'unsorted' };
+      }
+      return;
+    }
+    if (drag.kind === 'folder') {
+      const targetBlock = hits.find(
+        (el) => el.classList && el.classList.contains('folder-block') && el.dataset.folderId && el.dataset.folderId !== drag.folderId,
+      );
+      if (targetBlock) {
+        const rect = targetBlock.getBoundingClientRect();
+        const pos = y < rect.top + rect.height / 2 ? 'before' : 'after';
+        targetBlock.classList.add(pos === 'before' ? 'is-drop-before' : 'is-drop-after');
+        drag.target = { kind: 'reorder', targetFolderId: targetBlock.dataset.folderId, position: pos };
+      }
+    }
+  }
+
+  function finishDrag(drag) {
+    clearTimeout(drag.hoverExpandTimer);
+    if (drag.ghost) drag.ghost.remove();
+    document.body.classList.remove('is-dragging-threads', 'is-dragging-folder');
+    clearDragVisuals();
+    const target = drag.target;
+    const wasActive = drag.active;
+    ui.drag = null;
+    if (!wasActive) return;
+    ui.justDraggedAt = Date.now();
+    if (drag.kind === 'threads' && target) {
+      if (target.kind === 'folder') {
+        submitThreadsMove(drag.ids, target.folderId);
+        return;
+      }
+      if (target.kind === 'unsorted') {
+        submitThreadsMove(drag.ids, '');
+        return;
+      }
+      if (target.kind === 'new-folder') {
+        ui.sidebarAction = { type: 'create-folder', threadIds: [...drag.ids] };
+        ui.sidebarSig = '';
+        renderSidebar(true);
+        return;
+      }
+    }
+    if (drag.kind === 'folder' && target && target.kind === 'reorder') {
+      const current = arrays(ui.snapshot?.folders).map((f) => f.id);
+      const next = current.filter((id) => id !== drag.folderId);
+      const idx = next.indexOf(target.targetFolderId);
+      if (idx !== -1) {
+        next.splice(target.position === 'after' ? idx + 1 : idx, 0, drag.folderId);
+        const changed = next.length === current.length && next.some((id, i) => id !== current[i]);
+        if (changed) {
+          submitFolderReorder(next);
+          return;
+        }
+      }
+    }
+    ui.sidebarSig = '';
+    renderSidebar(true);
+  }
+
+  function buildMovePanel(threadIds, currentFolderId = '') {
+    const ids = Array.isArray(threadIds) ? threadIds : [threadIds];
     const folders = arrays(ui.snapshot?.folders);
+    const label = ids.length > 1 ? `Move ${ids.length} chats to` : 'Move to folder';
     const options = [
       h('button', {
-        class: `side-option${!thread.folderId ? ' is-current' : ''}`,
+        class: `side-option${ids.length === 1 && !currentFolderId ? ' is-current' : ''}`,
         type: 'button',
-        onclick: () => submitThreadMove(thread.id, ''),
+        onclick: () => submitThreadsMove(ids, ''),
       },
-        h('span', { class: 'side-option-label' }, 'No folder'),
-        !thread.folderId ? h('span', { class: 'side-option-mark' }, '✓') : null,
+        h('span', { class: 'side-option-label' }, 'Unsorted (no folder)'),
+        ids.length === 1 && !currentFolderId ? h('span', { class: 'side-option-mark' }, '✓') : null,
       ),
       ...folders.map((folder) => h('button', {
-        class: `side-option${thread.folderId === folder.id ? ' is-current' : ''}`,
+        class: `side-option${ids.length === 1 && currentFolderId === folder.id ? ' is-current' : ''}`,
         type: 'button',
-        onclick: () => submitThreadMove(thread.id, folder.id),
+        onclick: () => submitThreadsMove(ids, folder.id),
       },
         h('span', { class: 'side-option-label' }, folder.name || 'Folder'),
-        thread.folderId === folder.id ? h('span', { class: 'side-option-mark' }, '✓') : null,
+        ids.length === 1 && currentFolderId === folder.id ? h('span', { class: 'side-option-mark' }, '✓') : null,
       )),
     ];
-    const { form } = sideForm('New folder…', '', 'Create', (name) => submitFolderCreate(name, thread.id));
+    const { form } = sideForm(
+      ids.length > 1 ? `New folder with ${ids.length} chats…` : 'New folder…',
+      '',
+      'Create',
+      (name) => submitFolderCreate(name, ids),
+    );
     return h('div', { class: 'side-panel' },
-      h('p', { class: 'side-panel-title' }, 'Move to folder'),
+      h('p', { class: 'side-panel-title' }, label),
       h('div', { class: 'side-options' }, options),
       form,
       h('button', { class: 'side-cancel', type: 'button', onclick: closeSidebarAction }, 'Cancel'),
     );
   }
 
-  function buildDeleteThreadPanel(thread) {
+  function buildDeleteThreadPanel(threadIds) {
+    const ids = Array.isArray(threadIds) ? threadIds : [threadIds];
+    const count = ids.length;
     return h('div', { class: 'side-panel' },
-      h('p', { class: 'side-panel-title' }, 'Delete this chat?'),
-      h('p', { class: 'side-panel-note' }, 'Removes it from the sidebar and Maki’s history. This can’t be undone.'),
+      h('p', { class: 'side-panel-title' }, count > 1 ? `Delete ${count} chats?` : 'Delete this chat?'),
+      h('p', { class: 'side-panel-note' }, count > 1
+        ? `Removes all ${count} selected chats from Maki’s history. This can’t be undone.`
+        : 'Removes it from the sidebar and Maki’s history. This can’t be undone.'),
       h('div', { class: 'side-panel-actions' },
-        h('button', { class: 'side-btn is-danger', type: 'button', onclick: () => submitThreadDelete(thread.id) }, 'Delete'),
+        h('button', { class: 'side-btn is-danger', type: 'button', onclick: () => submitThreadsDelete(ids) }, count > 1 ? `Delete ${count}` : 'Delete'),
         h('button', { class: 'side-btn', type: 'button', onclick: closeSidebarAction }, 'Cancel'),
       ),
     );
@@ -1363,6 +1826,8 @@
 
   function buildTaskRow(thread) {
     const active = !ui.controlOpen && ui.selectedThreadId === thread.id;
+    const checked = ui.selectedThreads.has(thread.id);
+    const showCheck = ui.selectMode || ui.selectedThreads.size > 0;
     const status = taskStatus(thread);
     const idle = !['working', 'waiting'].includes(status);
     const time = compactTime(thread.updatedAt || thread.lastMessageAt);
@@ -1370,14 +1835,44 @@
     if (thread.workerCount) meta.push(`${thread.workerCount} ${thread.workerCount === 1 ? 'worker' : 'workers'}`);
     const action = ui.sidebarAction;
     const itemAction = action && action.threadId === thread.id ? action.type : '';
+    const checkBtn = showCheck
+      ? h('span', {
+        class: 'task-check',
+        role: 'checkbox',
+        'aria-checked': checked ? 'true' : 'false',
+        'aria-label': `Select ${thread.title || 'chat'}`,
+        onclick: (event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          toggleThreadSelected(thread.id, { range: event.shiftKey });
+        },
+        html: ICONS.check,
+      })
+      : null;
     const row = h('button', {
       class: `task-row${active ? ' is-active' : ''}${idle ? ' is-idle' : ''}`,
       type: 'button',
       'aria-current': active ? 'true' : 'false',
       dataset: { id: thread.id, status },
-      title: thread.title || 'Untitled task',
-      onclick: () => openThread(thread.id),
+      title: `${thread.title || 'Untitled task'} · drag to organize · ⌘/Shift-click to multi-select`,
+      onpointerdown: (event) => startThreadDrag(event, thread),
+      onclick: (event) => {
+        if (Date.now() - ui.justDraggedAt < 180) return;
+        if (event.shiftKey) {
+          event.preventDefault();
+          toggleThreadSelected(thread.id, { range: true });
+          return;
+        }
+        if (event.metaKey || event.ctrlKey || ui.selectMode) {
+          event.preventDefault();
+          toggleThreadSelected(thread.id);
+          return;
+        }
+        if (ui.selectedThreads.size > 0) clearThreadSelection(false);
+        openThread(thread.id);
+      },
     },
+      checkBtn,
       h('span', { class: 'task-dot', dataset: { status }, 'aria-hidden': 'true' }),
       h('span', { class: 'task-text' },
         h('span', { class: 'task-title' }, thread.title || 'Untitled task'),
@@ -1389,6 +1884,18 @@
       ),
     );
     const tools = h('div', { class: 'task-tools' },
+      h('button', {
+        class: `row-tool${checked ? ' is-on' : ''}`,
+        type: 'button',
+        title: checked ? 'Deselect chat' : 'Select chat',
+        'aria-label': `Select ${thread.title || 'chat'}`,
+        onclick: (event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          toggleThreadSelected(thread.id, { range: event.shiftKey });
+        },
+        html: ICONS.select,
+      }),
       h('button', {
         class: `row-tool${itemAction === 'move-thread' ? ' is-on' : ''}`,
         type: 'button',
@@ -1414,15 +1921,19 @@
         html: ICONS.trash,
       }),
     );
-    const item = h('div', { class: `task-item${itemAction ? ' is-action' : ''}`, dataset: { id: thread.id } }, row, tools);
-    if (itemAction === 'move-thread') item.append(buildMovePanel(thread));
-    else if (itemAction === 'confirm-delete-thread') item.append(buildDeleteThreadPanel(thread));
+    const item = h('div', {
+      class: `task-item${itemAction ? ' is-action' : ''}${checked ? ' is-selected' : ''}`,
+      dataset: { id: thread.id },
+    }, row, tools);
+    if (itemAction === 'move-thread') item.append(buildMovePanel([thread.id], thread.folderId));
+    else if (itemAction === 'confirm-delete-thread') item.append(buildDeleteThreadPanel([thread.id]));
     return item;
   }
 
   function buildFolderBlock(folder, children) {
     const action = ui.sidebarAction;
-    const collapsed = ui.collapsedFolders.has(folder.id);
+    const filterActive = Boolean(ui.chatFilter.trim());
+    const collapsed = !filterActive && ui.collapsedFolders.has(folder.id);
     const renaming = action && action.type === 'rename-folder' && action.folderId === folder.id;
     const confirming = action && action.type === 'confirm-delete-folder' && action.folderId === folder.id;
     let head;
@@ -1448,19 +1959,43 @@
         form,
       );
     } else {
+      const allSelected = children.length > 0 && children.every((c) => ui.selectedThreads.has(c.id));
       head = h('div', { class: 'folder-row' },
         h('button', {
           class: `folder-toggle${collapsed ? ' is-collapsed' : ''}`,
           type: 'button',
           'aria-expanded': collapsed ? 'false' : 'true',
-          title: collapsed ? 'Expand folder' : 'Collapse folder',
-          onclick: () => toggleFolder(folder.id),
+          title: `${folder.name || 'Folder'} · click to expand, double-click to rename, drag to reorder`,
+          onpointerdown: (event) => startFolderDrag(event, folder),
+          onclick: () => {
+            if (Date.now() - ui.justDraggedAt < 180) return;
+            toggleFolder(folder.id);
+          },
+          ondblclick: (event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            toggleSidebarAction({ type: 'rename-folder', folderId: folder.id });
+          },
         },
           h('span', { class: 'folder-chevron', 'aria-hidden': 'true', html: ICONS.chevron }),
           h('span', { class: 'folder-name' }, folder.name || 'Folder'),
           h('span', { class: 'folder-count' }, String(children.length)),
         ),
         h('div', { class: 'folder-tools' },
+          children.length
+            ? h('button', {
+              class: `row-tool${allSelected ? ' is-on' : ''}`,
+              type: 'button',
+              title: allSelected ? 'Deselect chats in folder' : 'Select all chats in folder',
+              'aria-label': `Select chats in ${folder.name || 'folder'}`,
+              onclick: (event) => {
+                event.preventDefault();
+                event.stopPropagation();
+                selectFolderThreads(folder.id);
+              },
+              html: ICONS.select,
+            })
+            : null,
           h('button', {
             class: 'row-tool',
             type: 'button',
@@ -1488,7 +2023,10 @@
         ),
       );
     }
-    const block = h('div', { class: `folder-block${confirming ? ' is-action' : ''}`, dataset: { folderId: folder.id } }, head);
+    const block = h('div', {
+      class: `folder-block${confirming ? ' is-action' : ''}`,
+      dataset: { folderId: folder.id, dropFolder: folder.id },
+    }, head);
     if (confirming) {
       block.append(h('div', { class: 'side-panel' },
         h('p', { class: 'side-panel-title' }, 'Delete this folder?'),
@@ -1501,10 +2039,64 @@
     }
     if (!collapsed) {
       block.append(h('div', { class: 'folder-children' },
-        children.length ? children.map((thread) => buildTaskRow(thread)) : h('p', { class: 'folder-empty' }, 'No chats'),
+        children.length ? children.map((thread) => buildTaskRow(thread)) : h('p', { class: 'folder-empty' }, 'Drop chats here'),
       ));
     }
     return block;
+  }
+
+  function renderBulkBar(visibleCount) {
+    const selected = [...ui.selectedThreads];
+    if (!selected.length) {
+      setHidden(dom.bulkBar, true);
+      dom.bulkBar.replaceChildren();
+      return;
+    }
+    setHidden(dom.bulkBar, false);
+    const allChecked = visibleCount > 0 && selected.length >= visibleCount;
+    dom.bulkBar.replaceChildren(
+      h('div', { class: 'bulk-bar-top' },
+        h('span', { class: 'bulk-count' }, `${selected.length} selected`),
+        h('div', { class: 'bulk-links' },
+          h('button', {
+            class: 'bulk-link',
+            type: 'button',
+            onclick: () => (allChecked ? clearThreadSelection(false) : selectAllVisibleThreads()),
+          }, allChecked ? 'None' : 'All'),
+          h('button', {
+            class: 'bulk-link',
+            type: 'button',
+            onclick: () => clearThreadSelection(true),
+          }, 'Done'),
+        ),
+      ),
+      h('div', { class: 'bulk-actions' },
+        h('button', {
+          class: 'bulk-btn',
+          type: 'button',
+          onclick: (event) => {
+            event.stopPropagation();
+            toggleSidebarAction({ type: 'bulk-move', threadIds: selected });
+          },
+        }, 'Move'),
+        h('button', {
+          class: 'bulk-btn',
+          type: 'button',
+          onclick: (event) => {
+            event.stopPropagation();
+            toggleSidebarAction({ type: 'create-folder', threadIds: selected });
+          },
+        }, 'New folder'),
+        h('button', {
+          class: 'bulk-btn is-danger',
+          type: 'button',
+          onclick: (event) => {
+            event.stopPropagation();
+            toggleSidebarAction({ type: 'bulk-delete', threadIds: selected });
+          },
+        }, 'Delete'),
+      ),
+    );
   }
 
   function renderSidebar(force = false) {
@@ -1515,7 +2107,8 @@
     if (!force && sig === ui.sidebarSig) return;
     ui.sidebarSig = sig;
     const scrollTop = dom.railScroll.scrollTop;
-    const threads = arrays(s.threads);
+    const allThreads = arrays(s.threads);
+    const threads = filteredThreads(s);
     const folders = arrays(s.folders);
     const folderIds = new Set(folders.map((folder) => folder.id));
     const byFolder = new Map(folders.map((folder) => [folder.id, []]));
@@ -1543,10 +2136,24 @@
     );
     dom.homeRowHost.replaceChildren(homeRow);
 
-    dom.taskCount.textContent = String(threads.length);
+    dom.taskCount.textContent = ui.chatFilter.trim()
+      ? `${threads.length}/${allThreads.length}`
+      : String(allThreads.length);
+    setAttr(dom.selectModeButton, 'aria-pressed', ui.selectMode || ui.selectedThreads.size > 0 ? 'true' : 'false');
+    setAttr(dom.filterChatsButton, 'aria-pressed', ui.filterOpen || Boolean(ui.chatFilter.trim()) ? 'true' : 'false');
+    setHidden(dom.railFilter, !ui.filterOpen);
+    setHidden(dom.railFilterClear, !ui.chatFilter);
+    renderBulkBar(threads.length);
+
     const nodes = [];
     const action = ui.sidebarAction;
+    if (ui.drag?.active && ui.drag.kind === 'threads') {
+      nodes.push(h('div', { class: 'drop-new-folder', dataset: { dropNewFolder: 'true' } },
+        ui.drag.ids.length > 1 ? `+ Drop to group ${ui.drag.ids.length} chats in a new folder` : '+ Drop here to create a new folder',
+      ));
+    }
     if (action && action.type === 'create-folder') {
+      const targetIds = arrays(action.threadIds);
       let input;
       const form = h('form', {
         class: 'side-form',
@@ -1557,21 +2164,44 @@
             input.focus();
             return;
           }
-          submitFolderCreate(value);
+          submitFolderCreate(value, targetIds);
         },
       });
       input = h('input', { class: 'side-input', type: 'text', maxlength: '60', placeholder: 'Folder name', 'data-autofocus': 'true' });
       form.append(input, h('button', { class: 'side-btn', type: 'submit' }, 'Create'));
       nodes.push(h('div', { class: 'side-panel is-top' },
-        h('p', { class: 'side-panel-title' }, 'New folder'),
+        h('p', { class: 'side-panel-title' }, targetIds.length ? `New folder (${targetIds.length} ${targetIds.length === 1 ? 'chat' : 'chats'})` : 'New folder'),
         form,
         h('button', { class: 'side-cancel', type: 'button', onclick: closeSidebarAction }, 'Cancel'),
       ));
+    } else if (action && action.type === 'bulk-move') {
+      nodes.push(buildMovePanel(action.threadIds));
+    } else if (action && action.type === 'bulk-delete') {
+      nodes.push(buildDeleteThreadPanel(action.threadIds));
     }
-    for (const folder of folders) nodes.push(buildFolderBlock(folder, byFolder.get(folder.id) || []));
-    if (folders.length && loose.length) nodes.push(h('div', { class: 'rail-sublabel' }, 'Unsorted'));
-    for (const thread of loose) nodes.push(buildTaskRow(thread));
-    if (!nodes.length) nodes.push(h('p', { class: 'rail-empty' }, 'No tasks yet. Ask Maki for something and it will appear here in history.'));
+
+    const filterActive = Boolean(ui.chatFilter.trim());
+    for (const folder of folders) {
+      const folderThreads = byFolder.get(folder.id) || [];
+      if (filterActive && !folderThreads.length) continue;
+      nodes.push(buildFolderBlock(folder, folderThreads));
+    }
+
+    const showUnsortedDrop = Boolean(ui.drag?.active && ui.drag.kind === 'threads' && folders.length);
+    if (loose.length || showUnsortedDrop) {
+      const unsortedChildren = [];
+      if (folders.length) {
+        unsortedChildren.push(h('div', { class: 'rail-sublabel' }, showUnsortedDrop && !loose.length ? 'Drop here for Unsorted' : 'Unsorted'));
+      }
+      for (const thread of loose) unsortedChildren.push(buildTaskRow(thread));
+      nodes.push(h('div', { class: 'unsorted-zone', dataset: { dropUnsorted: 'true' } }, ...unsortedChildren));
+    }
+
+    if (!nodes.length) {
+      nodes.push(h('p', { class: 'rail-empty' }, ui.chatFilter.trim()
+        ? 'No chats match that filter.'
+        : 'No tasks yet. Ask Maki for something and it will appear here in history.'));
+    }
     // Snapshot updates can arrive while an inline rename/create input is
     // focused. Keep the typed value and caret instead of wiping the field.
     const previousInput = dom.taskList.querySelector('input.side-input');
@@ -1740,28 +2370,36 @@
     }
     setText(dom.chatCrumb, (!thread || thread.kind === 'resident') ? 'Chat' : 'Task');
     setText(dom.chatSubtitle, welcome && info.status === 'idle' ? 'Ask for anything' : (info.sub || ''));
+    if (dom.chatModelText) {
+      const activeModel = String(s.status?.model || '').trim();
+      const shortModel = activeModel.includes('/') ? activeModel.split('/').pop() : activeModel;
+      setText(dom.chatModelText, shortModel ? shortText(shortModel, 26) : 'Model');
+      if (dom.chatModelButton) {
+        const provider = s.status?.provider ? `${s.status.provider} · ` : '';
+        dom.chatModelButton.title = activeModel ? `${provider}${activeModel} — click to switch` : 'Switch model';
+      }
+    }
     setText(dom.chatStatusChip, info.chip);
     if (dom.chatStatusChip.dataset.status !== info.status) dom.chatStatusChip.dataset.status = info.status;
     updateStopButtons();
   }
 
   function buildWelcome() {
-    const suggestions = ['Find hotels in Tokyo', 'What’s on my screen?', 'Plan my afternoon'];
+    const suggestions = ['What’s on my screen?', 'Clean up my tabs', 'Look something up for me'];
     return h('div', { class: 'welcome' },
       h('div', { class: 'welcome-hero', 'aria-hidden': 'true' },
         h('span', { class: 'welcome-face orb orb--lg' }, h('i'), h('i')),
         h('span', { class: 'welcome-orbit' }, h('b', { class: 'welcome-moon' })),
       ),
-      h('p', { class: 'welcome-copy' }, 'Ask for something. Maki takes it from here, follows the workers to the end, and keeps every task in its own chat.'),
+      h('p', { class: 'welcome-copy' }, 'Say it or type it — Maki handles it live and keeps every task in its own chat.'),
       h('div', { class: 'welcome-chips' },
         ...suggestions.map((text) => h('button', {
           class: 'chip-button',
           type: 'button',
           onclick: () => {
-            dom.composerInput.value = text;
+            dom.composerInput.value = '';
             autosizeComposer();
-            updateComposerState();
-            focusComposer();
+            invokeAction('prompt', { text });
           },
         }, text)),
       ),
@@ -1991,7 +2629,7 @@
     const voiceActive = Boolean(voice.active);
     const thread = currentThread();
     const isTask = Boolean(thread && thread.kind !== 'resident');
-    const task = voiceActive ? null : activeTaskThread();
+    const task = activeTaskThread();
     const busyModel = isBusy(s);
     const busy = busyModel || voiceActive;
     const key = `${voiceActive ? 1 : 0}|${voice.starting ? 1 : 0}|${voice.finishing ? 1 : 0}|${busyModel ? 1 : 0}|${isTask ? 1 : 0}|${task ? task.status : ''}`;
@@ -2004,24 +2642,26 @@
     let placeholder;
     if (voiceActive) {
       placeholder = voice.starting
-        ? 'Opening microphone…'
+        ? 'Mic warming up…'
         : voice.finishing
-          ? 'Finishing that thought…'
-          : 'Listening…';
+          ? 'Wrapping voice…'
+          : (busyModel || task)
+            ? 'Voice live — talk anytime to steer…'
+            : 'Voice live — just talk, pause to send…';
     } else if (task) {
       placeholder = task.status === 'waiting' ? 'Reply or steer the worker…' : 'Steer the worker…';
     } else if (busyModel) {
-      placeholder = 'Add a note or stop…';
+      placeholder = 'Jump in to steer, or hit Stop…';
     } else {
-      placeholder = isTask ? 'Reply in this task…' : 'Message Maki…';
+      placeholder = isTask ? 'Reply in this task…' : 'Say whatever…';
     }
     if (dom.composerInput.placeholder !== placeholder) dom.composerInput.placeholder = placeholder;
     let hint;
-    if (voiceActive) hint = 'Speak naturally · Esc stops listening';
+    if (voiceActive) hint = (busyModel || task) ? 'Voice live · speak anytime to steer · Esc exits' : 'Voice live · pauses send automatically · Esc exits';
     else if (task) hint = 'Enter steers the worker · Stop stops it';
-    else if (busyModel) hint = 'Add a note to steer · Esc stops';
+    else if (busyModel) hint = 'Enter steers Maki live · Esc stops';
     else if (isTask) hint = 'Reply to continue this task · Enter sends';
-    else hint = 'Enter to send · Shift+Enter for a new line';
+    else hint = 'Enter sends · Shift+Enter new line';
     setText(dom.composerHint, hint);
   }
 
@@ -2149,14 +2789,22 @@
       connection: s.connection,
       connectionDetail: s.connectionDetail,
       paused: s.status?.profile?.paused,
+      autonomyMode: s.status?.profile?.autonomyMode || s.settings?.autonomyMode,
       busy: isBusy(s),
       voice: s.voice,
       settings: s.settings,
       permissions: s.permissions,
+      grants: s.grants || s.status?.grants,
+      approvalCards: s.approvalCards || s.status?.approvalCards,
       platform: s.platform,
       gateway: s.gatewayOrigin,
       version: s.version,
+      provider: s.status?.provider,
       model: s.status?.model,
+      providers: s.providers,
+      models: s.models,
+      modelsProvider: s.modelsProvider,
+      modelsError: s.modelsError,
       desktop: s.desktop,
       activePrompt: s.activePrompt,
     };
@@ -2170,7 +2818,7 @@
         events: s.events,
       });
     }
-    if (tab === 'connect') return JSON.stringify({ servers: s.mcpServers });
+    if (tab === 'connect') return JSON.stringify({ servers: s.mcpServers, catalog: s.mcpCatalog });
     if (tab === 'memory') {
       return JSON.stringify({
         memories: s.memories,
@@ -2248,12 +2896,288 @@
     );
   }
 
+  function permPill(label, tone = 'muted') {
+    return h('span', { class: `perm-pill perm-pill--${tone}` },
+      h('span', { class: 'perm-dot', 'aria-hidden': 'true' }),
+      label,
+    );
+  }
+
+  function buildPermissionsPanel(s) {
+    const platform = s.platform || 'darwin';
+    const perms = s.permissions || {};
+    const needsReset = perms.needsReset || {};
+    const mode = String(s.status?.profile?.autonomyMode || s.settings?.autonomyMode || 'auto-safe').toLowerCase();
+    const grants = arrays(s.grants || s.status?.grants);
+    const approvals = arrays(s.approvalCards || s.status?.approvalCards);
+
+    const accOk = perms.accessibility === true;
+    const screenOk = perms.screenRecording === true;
+    const micStatus = String(perms.microphone || 'notDetermined');
+    const speechStatus = String(perms.speech || 'notDetermined');
+    const micOk = micStatus === 'authorized';
+    const speechOk = speechStatus === 'authorized';
+    const micDenied = micStatus === 'denied' || micStatus === 'restricted';
+    const speechDenied = speechStatus === 'denied' || speechStatus === 'restricted';
+
+    const missingCount = (accOk ? 0 : 1) + (screenOk ? 0 : 1) + (micDenied ? 1 : 0) + (speechDenied ? 1 : 0);
+    const summaryLabel = missingCount === 0
+      ? (micOk && speechOk ? 'All granted' : 'Desktop ready')
+      : `${missingCount} needed`;
+
+    const modeNote = mode === 'full'
+      ? 'Full local access — drives apps & runs local work without prompting. External sends still confirm. Remembered across restarts.'
+      : mode === 'ask'
+        ? 'Ask first — confirms desktop input, edits outside your project, and risky actions. Remembered across restarts.'
+        : 'Auto-safe — drives local apps & routine files automatically; asks before risky or external actions. Remembered across restarts.';
+
+    const modeOptions = [
+      { id: 'ask', label: 'Ask' },
+      { id: 'auto-safe', label: 'Auto-safe' },
+      { id: 'full', label: 'Full' },
+    ];
+
+    const permRow = ({ title, note, statusLabel, tone, pane, showOpen, openLabel = 'Open', extraAction = null }) => h('div', { class: 'setting-row perm-row' },
+      h('div', { class: 'setting-text' },
+        h('p', { class: 'setting-title' }, title),
+        h('p', { class: 'setting-note' }, note),
+      ),
+      h('div', { class: 'perm-controls' },
+        permPill(statusLabel, tone),
+        extraAction,
+        showOpen ? textButton(openLabel, 'open-permissions', { pane }) : null,
+      ),
+    );
+
+    const children = [
+      h('div', { class: 'setting-row perm-mode-row' },
+        h('div', { class: 'setting-text' },
+          h('p', { class: 'setting-title' }, 'Access level'),
+          h('p', { class: 'setting-note' }, modeNote),
+        ),
+        h('div', { class: 'segmented', role: 'radiogroup', 'aria-label': 'Maki access level' },
+          ...modeOptions.map((opt) => h('button', {
+            class: 'seg-btn',
+            type: 'button',
+            role: 'radio',
+            'aria-checked': mode === opt.id ? 'true' : 'false',
+            onclick: () => invokeAction('autonomy-mode', { mode: opt.id }),
+          }, opt.label)),
+        ),
+      ),
+      h('p', { class: 'subsection-title' }, platform === 'win32' ? 'Windows permissions' : 'macOS permissions'),
+      permRow({
+        title: 'Accessibility',
+        note: accOk
+          ? 'Click, type, and drive desktop apps'
+          : needsReset.accessibility
+            ? 'macOS reset this — toggle Maki off & back on, then hit Re-check'
+            : 'Required for Maki to click, type, and drive apps',
+        statusLabel: accOk ? 'Granted' : (needsReset.accessibility ? 'Re-enable' : 'Needs access'),
+        tone: accOk ? 'good' : 'warn',
+        pane: 'accessibility',
+        showOpen: !accOk,
+      }),
+      permRow({
+        title: 'Screen Recording',
+        note: screenOk
+          ? 'Read screen content & inspect windows'
+          : 'Already toggled ON in System Settings? Toggle Maki off & back on (for updated build), then click Relaunch.',
+        statusLabel: screenOk ? 'Granted' : (needsReset.screenRecording ? 'Re-enable' : 'Needs access'),
+        tone: screenOk ? 'good' : 'warn',
+        pane: 'screen',
+        showOpen: !screenOk,
+        extraAction: !screenOk && platform === 'darwin' ? textButton('Relaunch', 'relaunch-app') : null,
+      }),
+      permRow({
+        title: 'Microphone',
+        note: micOk
+          ? 'Hands-free voice mode ready'
+          : micDenied
+            ? 'Allow Microphone for Maki Voice in System Settings'
+            : 'Click Allow to prompt once for hands-free voice mode',
+        statusLabel: micOk ? 'Granted' : (micDenied ? 'Denied' : 'Not requested'),
+        tone: micOk ? 'good' : (micDenied ? 'bad' : 'muted'),
+        pane: 'microphone',
+        openLabel: micDenied ? 'Open' : 'Allow',
+        showOpen: !micOk,
+      }),
+      permRow({
+        title: platform === 'win32' ? 'Speech engine' : 'Speech Recognition',
+        note: speechOk
+          ? 'On-device speech-to-text active'
+          : speechDenied
+            ? 'Allow Speech Recognition for Maki Voice in System Settings'
+            : speechStatus === 'unavailable'
+              ? 'Install a Windows speech language pack in Settings'
+              : 'On-device transcription; click Allow to enable once',
+        statusLabel: speechOk ? 'Granted' : (speechDenied ? 'Denied' : (speechStatus === 'unavailable' ? 'Unavailable' : 'Not requested')),
+        tone: speechOk ? 'good' : (speechDenied ? 'bad' : (speechStatus === 'unavailable' ? 'warn' : 'muted')),
+        pane: 'speech',
+        openLabel: speechDenied ? 'Open' : 'Allow',
+        showOpen: !speechOk,
+      }),
+    ];
+
+    if (approvals.length) {
+      children.push(h('p', { class: 'subsection-title' }, `Waiting for approval (${approvals.length})`));
+      for (const card of approvals.slice(0, 6)) {
+        const reqId = card.request_id || card.requestId || '';
+        const sessId = card.session_id || card.sessionId || s.status?.sessionId || '';
+        children.push(ledgerRow({
+          title: card.operation || 'Action approval',
+          note: shortText(card.target || card.display || '', 140),
+          meta: 'pending',
+          metaClass: 'working',
+          actions: reqId && sessId ? [
+            textButton('Allow', 'approval-resolve', { requestId: reqId, sessionId: sessId, verdict: 'approved' }),
+            textButton('Deny', 'approval-resolve', { requestId: reqId, sessionId: sessId, verdict: 'denied' }, 'danger'),
+          ] : [],
+        }));
+      }
+    }
+
+    children.push(h('p', { class: 'subsection-title' }, grants.length ? `Remembered grants (${grants.length})` : 'Remembered grants'));
+    if (grants.length) {
+      for (const grant of grants.slice(0, 8)) {
+        const ops = arrays(grant.scope?.operations).join(', ') || 'scoped grant';
+        const targets = arrays(grant.scope?.targets);
+        const budget = grant.maxActions != null ? `${grant.actionsUsed ?? 0}/${grant.maxActions} uses` : 'standing';
+        const expiry = grant.expiresAt ? `until ${timeLabel(grant.expiresAt)}` : 'no expiry';
+        children.push(ledgerRow({
+          title: shortText(ops, 80),
+          note: [targets.length ? targets.join(', ') : '', grant.reason || '', `${budget} · ${expiry}`].filter(Boolean).join(' · '),
+          actions: grant.id ? [textButton('Revoke', 'grant-revoke', { id: grant.id }, 'danger')] : [],
+        }));
+      }
+    } else {
+      children.push(emptyCopy('Standing access comes from your Access level above. Scoped grants appear here when created.'));
+    }
+
+    return panel('Permissions & Access', {
+      meta: summaryLabel,
+      tools: textButton('Re-check', 'recheck-permissions'),
+      children,
+    });
+  }
+
+  function buildModelPanel(s) {
+    const activeProvider = String(s.status?.provider || '').trim();
+    const activeModel = String(s.status?.model || '').trim();
+    const providers = arrays(s.providers);
+    const modelsProvider = String(s.modelsProvider || activeProvider || providers[0]?.name || '').trim();
+    const models = arrays(s.models);
+    const modelsError = String(s.modelsError || '').trim();
+
+    const providerNames = providers.map((p) => String(p.name || '')).filter(Boolean);
+    if (modelsProvider && !providerNames.includes(modelsProvider)) providerNames.unshift(modelsProvider);
+    if (activeProvider && !providerNames.includes(activeProvider)) providerNames.unshift(activeProvider);
+
+    const providerSelect = h('select', {
+      class: 'select-control',
+      'aria-label': 'Provider',
+      onchange: () => {
+        const chosen = providerSelect.value;
+        if (chosen) invokeAction('models-fetch', { provider: chosen, refresh: false });
+      },
+    }, ...providerNames.map((name) => {
+      const entry = providers.find((p) => p.name === name);
+      const label = entry?.kind === 'named' ? `${name} (custom)` : name;
+      return h('option', { value: name, selected: name === modelsProvider }, label);
+    }));
+    providerSelect.value = modelsProvider;
+
+    const modelChoices = [];
+    const seen = new Set();
+    const pushModel = (id, label) => {
+      const key = String(id || '').trim();
+      if (!key || seen.has(key)) return;
+      seen.add(key);
+      modelChoices.push({ id: key, label: label || key });
+    };
+    if (activeModel && (!modelsProvider || modelsProvider === activeProvider)) {
+      pushModel(activeModel, `${activeModel} (current)`);
+    }
+    for (const item of models) {
+      const id = typeof item === 'string' ? item : (item.id || item.name || item.model || '');
+      const name = typeof item === 'object' && item.name && item.name !== id ? `${item.name} (${id})` : id;
+      pushModel(id, name);
+    }
+
+    const modelSelect = h('select', {
+      class: 'select-control',
+      'aria-label': 'Model',
+      onchange: () => {
+        const chosenModel = modelSelect.value;
+        const chosenProvider = providerSelect.value;
+        if (chosenModel) {
+          invokeAction('model-set', {
+            provider: chosenProvider,
+            model: chosenModel,
+            saveDefault: Boolean(saveDefaultCheck.checked),
+          });
+        }
+      },
+    }, ...(modelChoices.length
+      ? modelChoices.map((m) => h('option', { value: m.id, selected: m.id === activeModel }, m.label))
+      : [h('option', { value: '' }, modelsError ? 'Enter model below…' : 'Loading models…')]));
+    if (activeModel && seen.has(activeModel)) modelSelect.value = activeModel;
+
+    const saveDefaultCheck = h('input', { type: 'checkbox' });
+    const customInput = h('input', {
+      class: 'inline-input',
+      type: 'text',
+      maxlength: '200',
+      placeholder: 'Or type any model ID (e.g. claude-sonnet-4-6, gpt-5.4)…',
+      'aria-label': 'Custom model ID',
+    });
+    const customForm = h('form', {
+      class: 'inline-form',
+      onsubmit: (event) => {
+        event.preventDefault();
+        const value = customInput.value.trim();
+        if (!value) return;
+        invokeAction('model-set', {
+          provider: providerSelect.value || activeProvider,
+          model: value,
+          saveDefault: Boolean(saveDefaultCheck.checked),
+        });
+        customInput.value = '';
+      },
+    }, customInput, h('button', { class: 'text-button', type: 'submit' }, 'Use'));
+
+    return panel('Model', {
+      meta: activeProvider ? `${activeProvider} · ${shortText(activeModel || 'default', 28)}` : (activeModel || 'default'),
+      tools: h('div', { class: 'panel-tools' },
+        textButton('Refresh', 'models-fetch', { provider: modelsProvider || activeProvider, refresh: true }),
+        textButton('Follow default', 'model-set', { inherit: true }),
+      ),
+      children: [
+        h('p', { class: 'setting-note' }, 'Applies to Maki and every worker Maki spawns. Uses Machina’s configured providers and auth.'),
+        h('div', { class: 'model-grid' },
+          h('label', { class: 'field-stack' },
+            h('span', { class: 'field-label' }, 'Provider'),
+            providerSelect,
+          ),
+          h('label', { class: 'field-stack' },
+            h('span', { class: 'field-label' }, 'Model'),
+            modelSelect,
+          ),
+        ),
+        customForm,
+        h('div', { class: 'model-actions' },
+          h('label', { class: 'check-label' }, saveDefaultCheck, 'Also save as Machina default'),
+          modelsError ? h('span', { class: 'setting-note' }, shortText(modelsError, 80)) : null,
+        ),
+      ],
+    });
+  }
+
   function buildGeneralTab(s) {
     const settings = s.settings || {};
     const voice = s.voice || {};
-    const permissions = s.permissions || {};
     const platform = s.platform || 'darwin';
-    const nodes = [buildStatusBlock(s)];
+    const nodes = [buildStatusBlock(s), buildModelPanel(s), buildPermissionsPanel(s)];
     nodes.push(panel('Settings', {
       children: [
         h('div', { class: 'setting-row' },
@@ -2261,7 +3185,7 @@
             h('p', { class: 'setting-title' }, 'Voice'),
             h('p', { class: 'setting-note' }, voice.supported === false
               ? 'Voice input is not available on this platform.'
-              : `${voice.shortcut || '⌘⇧M'} anywhere to talk. Listening stops on silence, a second press, or Esc.`),
+              : `${voice.shortcut || '⌘⇧M'} anywhere to start live voice. Pause to send, keep talking to steer, Esc to exit.`),
           ),
           voice.supported === false ? null : h('button', {
             class: 'text-button',
@@ -2289,20 +3213,6 @@
             h('p', { class: 'setting-note' }, 'Calm screen and cursor motion.'),
           ),
           toggleSwitch(Boolean(settings.reduceMotion), (value) => invokeAction('setting', { key: 'reduceMotion', value }), 'Reduce motion'),
-        ),
-        h('div', { class: 'setting-row' },
-          h('div', { class: 'setting-text' },
-            h('p', { class: 'setting-title' }, 'Desktop input'),
-            h('p', { class: 'setting-note' }, `${formatPlatform(platform)} · ${permissions.desktopReady ? (permissions.screenRecording ? 'ready to click, type, and capture' : 'click and type ready · screen capture needs permission') : 'needs system permission'}`),
-          ),
-          textButton('Open settings', 'open-permissions'),
-        ),
-        h('div', { class: 'setting-row' },
-          h('div', { class: 'setting-text' },
-            h('p', { class: 'setting-title' }, 'Access'),
-            h('p', { class: 'setting-note' }, 'Full local access. Approvals are accepted automatically; say stop or press Esc to cancel.'),
-          ),
-          h('span', { class: 'tag' }, 'On'),
         ),
         h('div', { class: 'setting-row' },
           h('div', { class: 'setting-text' },
@@ -2421,27 +3331,101 @@
 
   function buildConnectTab(s) {
     const servers = arrays(s.mcpServers);
+    const catalog = arrays(s.mcpCatalog);
+    const configuredIds = new Set(servers.map((srv) => String(srv.id || '')));
+
     const serverRows = servers.length
-      ? servers.map((server) => ledgerRow({
-        title: server.display_name || server.displayName || server.id || 'Connector',
-        note: server.endpoint || server.command || '',
-        meta: String(server.state || '').replace(/_/g, ' '),
-        metaClass: server.state === 'connected' ? 'working' : '',
-        actions: [
-          server.state === 'connected'
-            ? textButton('Disconnect', 'mcp-disconnect', { id: server.id })
-            : null,
-          textButton('Remove', 'mcp-remove', { id: server.id }, 'danger'),
-        ].filter(Boolean),
-      }))
-      : [emptyCopy('No connectors yet. Add Context7 to give Maki current library docs.')];
-    return [
-      panel('Connections', {
-        meta: servers.length ? `${servers.length}` : '',
-        tools: textButton('Add Context7', 'mcp-add-context7'),
-        children: serverRows,
+      ? servers.map((server) => {
+        const state = String(server.state || 'disconnected').toLowerCase();
+        const toolCount = Number(server.tool_count ?? server.toolCount ?? 0);
+        const isConnected = state === 'connected';
+        const needsAuth = state === 'auth_required';
+        const metaText = isConnected && toolCount > 0
+          ? `connected · ${toolCount} tools`
+          : state.replace(/_/g, ' ');
+        const actions = [];
+        if (needsAuth) {
+          actions.push(textButton('Sign in', 'mcp-oauth', { id: server.id }));
+        } else if (isConnected) {
+          actions.push(textButton('Disconnect', 'mcp-disconnect', { id: server.id }));
+        } else {
+          actions.push(textButton('Connect', 'mcp-connect', { id: server.id }));
+        }
+        actions.push(textButton('Remove', 'mcp-remove', { id: server.id }, 'danger'));
+        const detail = [
+          server.endpoint || server.command || '',
+          server.last_error ? shortText(server.last_error, 110) : '',
+        ].filter(Boolean).join(' · ');
+        return ledgerRow({
+          title: server.display_name || server.displayName || server.id || 'Connector',
+          note: detail,
+          meta: metaText,
+          metaClass: isConnected ? 'working' : '',
+          actions,
+        });
+      })
+      : [emptyCopy('No Machina MCP servers configured yet. Add one below or from the starter catalog.')];
+
+    const urlInput = h('input', {
+      class: 'inline-input',
+      type: 'url',
+      maxlength: '500',
+      placeholder: 'Paste an MCP server URL (https://…/mcp)',
+      'aria-label': 'MCP server URL',
+    });
+    const urlForm = h('form', {
+      class: 'inline-form',
+      onsubmit: (event) => {
+        event.preventDefault();
+        const endpoint = urlInput.value.trim();
+        if (!endpoint) return;
+        invokeAction('mcp-add-url', { endpoint });
+        urlInput.value = '';
+      },
+    }, urlInput, h('button', { class: 'text-button', type: 'submit' }, 'Add & connect'));
+
+    const starters = catalog.filter((entry) => {
+      if (!entry || !entry.id || configuredIds.has(String(entry.id))) return false;
+      const st = String(entry.setup?.type || entry.setup_type || entry.setupType || 'none');
+      return st === 'none' || st === 'oauth' || entry.id === 'context7';
+    });
+    const nodes = [
+      panel('Machina MCP servers', {
+        meta: servers.length ? `${servers.filter((srv) => srv.state === 'connected').length}/${servers.length} connected` : 'shared',
+        tools: textButton('Refresh', 'refresh'),
+        children: [
+          h('p', { class: 'setting-note' }, 'Shared with Machina — servers connected here or in the terminal work for both Maki and your workers.'),
+          urlForm,
+          ...serverRows,
+        ],
       }),
     ];
+
+    if (starters.length) {
+      nodes.push(panel('Starter catalog', {
+        meta: `${starters.length} one-click`,
+        children: starters.slice(0, 12).map((entry) => {
+          const st = String(entry.setup?.type || entry.setup_type || entry.setupType || 'none');
+          return ledgerRow({
+            title: entry.displayName || entry.display_name || entry.id,
+            note: entry.description || entry.config?.endpoint || '',
+            meta: st === 'oauth' ? 'OAuth sign-in' : 'ready',
+            actions: [textButton(st === 'oauth' ? 'Connect' : 'Add', 'mcp-add-catalog', { id: entry.id })],
+          });
+        }),
+      }));
+    } else if (!configuredIds.has('context7')) {
+      nodes.push(panel('Quick add', {
+        children: [
+          ledgerRow({
+            title: 'Context7',
+            note: 'Current library and framework documentation over MCP.',
+            actions: [textButton('Add Context7', 'mcp-add-context7')],
+          }),
+        ],
+      }));
+    }
+    return nodes;
   }
 
   function buildMemoryTab(s) {
@@ -2774,13 +3758,85 @@
     dom.newChatButton.addEventListener('click', () => startNewChat());
     dom.newFolderButton.addEventListener('click', (event) => {
       event.stopPropagation();
-      toggleSidebarAction({ type: 'create-folder' });
+      toggleSidebarAction({
+        type: 'create-folder',
+        threadIds: ui.selectedThreads.size ? [...ui.selectedThreads] : [],
+      });
     });
+    if (dom.selectModeButton) {
+      dom.selectModeButton.addEventListener('click', (event) => {
+        event.stopPropagation();
+        toggleSelectMode();
+      });
+    }
+    if (dom.filterChatsButton) {
+      dom.filterChatsButton.addEventListener('click', (event) => {
+        event.stopPropagation();
+        ui.filterOpen = !ui.filterOpen;
+        if (!ui.filterOpen) {
+          ui.chatFilter = '';
+          if (dom.railFilterInput) dom.railFilterInput.value = '';
+        }
+        ui.sidebarSig = '';
+        renderSidebar(true);
+        if (ui.filterOpen && dom.railFilterInput) {
+          requestAnimationFrame(() => dom.railFilterInput.focus({ preventScroll: true }));
+        }
+      });
+    }
+    if (dom.railFilterInput) {
+      dom.railFilterInput.addEventListener('input', () => {
+        ui.chatFilter = dom.railFilterInput.value;
+        ui.sidebarSig = '';
+        renderSidebar(true);
+      });
+      dom.railFilterInput.addEventListener('keydown', (event) => {
+        if (event.key === 'Escape') {
+          event.preventDefault();
+          event.stopPropagation();
+          ui.chatFilter = '';
+          ui.filterOpen = false;
+          dom.railFilterInput.value = '';
+          ui.sidebarSig = '';
+          renderSidebar(true);
+        }
+      });
+    }
+    if (dom.railFilterClear) {
+      dom.railFilterClear.addEventListener('click', () => {
+        ui.chatFilter = '';
+        if (dom.railFilterInput) {
+          dom.railFilterInput.value = '';
+          dom.railFilterInput.focus({ preventScroll: true });
+        }
+        ui.sidebarSig = '';
+        renderSidebar(true);
+      });
+    }
     document.addEventListener('pointerdown', (event) => {
       if (!ui.sidebarAction) return;
       const target = event.target;
-      if (target && typeof target.closest === 'function' && target.closest('.side-panel, .folder-rename-form, .row-tool, #newFolderButton')) return;
+      if (target && typeof target.closest === 'function' && target.closest('.side-panel, .folder-rename-form, .row-tool, .bulk-bar, #newFolderButton')) return;
       closeSidebarAction();
+    });
+    window.addEventListener('pointermove', (event) => {
+      const drag = ui.drag;
+      if (!drag) return;
+      if (!drag.active) {
+        const dist = Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY);
+        if (dist < 6) return;
+        activateDrag(drag, event.clientX, event.clientY);
+      }
+      if (drag.ghost) {
+        drag.ghost.style.transform = `translate3d(${Math.round(event.clientX + 14)}px, ${Math.round(event.clientY + 12)}px, 0)`;
+      }
+      updateDragTarget(drag, event.clientX, event.clientY);
+    });
+    window.addEventListener('pointerup', () => {
+      if (ui.drag) finishDrag(ui.drag);
+    });
+    window.addEventListener('pointercancel', () => {
+      if (ui.drag) cancelDrag();
     });
     dom.railToggle.addEventListener('click', () => collapse());
     dom.controlButton.addEventListener('click', () => {
@@ -2789,6 +3845,12 @@
     });
     dom.voiceButton.addEventListener('click', () => invokeAction('voice-toggle'));
     dom.controlBack.addEventListener('click', () => closeControl());
+    if (dom.chatModelButton) {
+      dom.chatModelButton.addEventListener('click', () => {
+        ui.controlTab = 'general';
+        openControl();
+      });
+    }
 
     // Composer
     dom.composerForm.addEventListener('submit', (event) => {
@@ -2826,10 +3888,28 @@
         startNewChat();
         return;
       }
+      if (mod && !event.shiftKey && event.key.toLowerCase() === 'a' && ui.shell === 'panel' && (ui.selectMode || ui.selectedThreads.size > 0)) {
+        const tag = document.activeElement?.tagName;
+        if (tag !== 'INPUT' && tag !== 'TEXTAREA') {
+          event.preventDefault();
+          selectAllVisibleThreads();
+          return;
+        }
+      }
       if (event.key !== 'Escape') return;
+      if (ui.drag) {
+        event.preventDefault();
+        cancelDrag();
+        return;
+      }
       if (ui.sidebarAction) {
         event.preventDefault();
         closeSidebarAction();
+        return;
+      }
+      if (ui.selectedThreads.size > 0 || ui.selectMode) {
+        event.preventDefault();
+        clearThreadSelection(true);
         return;
       }
       if (ui.snapshot?.voice?.active) {
@@ -2972,7 +4052,7 @@
 
     const sample = {
       platform: 'darwin',
-      version: '2.10.28',
+      version: '2.10.29',
       gatewayOrigin: 'http://127.0.0.1:8000',
       connection: 'live',
       connectionDetail: '',
@@ -2981,8 +4061,21 @@
       turnRunning: false,
       activePrompt: '',
       desktop: { delivering: false, label: '', step: 0, total: 0 },
-      permissions: { desktopReady: true, accessibility: true, screenRecording: true },
-      settings: { notifications: true, launchAtLogin: false, reduceMotion: false },
+      permissions: {
+        desktopReady: true,
+        accessibility: true,
+        screenRecording: true,
+        microphone: 'authorized',
+        speech: 'authorized',
+        microphoneReady: true,
+        speechReady: true,
+        allReady: true,
+        remembered: { accessibility: true, screenRecording: true, microphone: true, speech: true },
+        needsReset: { accessibility: false, screenRecording: false, microphone: false, speech: false },
+      },
+      settings: { notifications: true, launchAtLogin: false, reduceMotion: false, autonomyMode: 'auto-safe' },
+      grants: [],
+      approvalCards: [],
       voice: {
         supported: true,
         shortcut: '⌘⇧M',
@@ -3050,9 +4143,26 @@
         { key: 'uses macOS', value: 'Works on macOS with a Paint-shaped hole in his heart.', category: 'fact', pinned: false, updated_at: iso(172800000) },
       ],
       mcpServers: [
-        { id: 'context7', display_name: 'Context7', transport: 'streamable_http', endpoint: 'https://mcp.context7.com/mcp', state: 'connected' },
-        { id: 'linear', display_name: 'Linear', transport: 'streamable_http', endpoint: 'https://mcp.linear.app/mcp', state: 'auth_required' },
+        { id: 'context7', display_name: 'Context7', transport: 'streamable_http', endpoint: 'https://mcp.context7.com/mcp', state: 'connected', tool_count: 2 },
+        { id: 'linear', display_name: 'Linear', transport: 'streamable_http', endpoint: 'https://mcp.linear.app/mcp', state: 'auth_required', tool_count: 0 },
       ],
+      mcpCatalog: [
+        { id: 'deepwiki', displayName: 'DeepWiki', description: 'Search and read public repository documentation', setup: { type: 'none' } },
+        { id: 'notion', displayName: 'Notion', description: 'Pages, databases, and workspace search', setup: { type: 'oauth' } },
+      ],
+      providers: [
+        { name: 'opencode-go', kind: 'builtin', selected: true },
+        { name: 'anthropic', kind: 'builtin', selected: false },
+        { name: 'openai', kind: 'builtin', selected: false },
+        { name: 'openrouter', kind: 'builtin', selected: false },
+      ],
+      models: [
+        { id: 'deepseek-v4.1-flash', name: 'DeepSeek v4.1 Flash' },
+        { id: 'claude-sonnet-4-6', name: 'Claude Sonnet 4.6' },
+        { id: 'gpt-5.4', name: 'GPT-5.4' },
+      ],
+      modelsProvider: 'opencode-go',
+      modelsError: '',
       questions: [],
       notice: null,
       threads: threads.map((t) => ({ ...t })),
@@ -3103,12 +4213,14 @@
               state: shellState,
               platform: 'darwin',
               metrics: {
-                hasNotch: nw < 250,
-                notchWidth: nw,
-                notchHeight: nh,
-                notchRadius: nw < 250 ? 13 : 16,
+                hasNotch: true,
+                hardwareNotchWidth: 196,
+                earWidth: 36,
+                notchWidth: 268,
+                notchHeight: 37,
+                notchRadius: 13,
                 notchTopGap: 0,
-                surfaceTop: nh + 4,
+                surfaceTop: 0,
                 panelWidth: 780,
                 glanceWidth: 460,
               },
@@ -3160,26 +4272,41 @@
               publish();
             }
           } else if (p.type === 'thread-delete') {
-            const id = String(p.threadId || '');
-            sample.threads = sample.threads.filter((t) => t.id !== id);
-            delete messagesByThread[id];
-            if (selectedThreadId === id) selectedThreadId = null;
+            const ids = new Set(Array.isArray(p.threadIds) ? p.threadIds.map(String) : (p.threadId ? [String(p.threadId)] : []));
+            sample.threads = sample.threads.filter((t) => !ids.has(t.id));
+            for (const id of ids) delete messagesByThread[id];
+            if (selectedThreadId && ids.has(selectedThreadId)) selectedThreadId = null;
             publish();
           } else if (p.type === 'thread-move') {
-            const id = String(p.threadId || '');
+            const ids = new Set(Array.isArray(p.threadIds) ? p.threadIds.map(String) : (p.threadId ? [String(p.threadId)] : []));
             const folderId = p.folderId && sample.folders.some((f) => f.id === p.folderId) ? String(p.folderId) : '';
-            const row = sample.threads.find((t) => t.id === id);
-            if (row) row.folderId = folderId;
-            if (messagesByThread[id]) messagesByThread[id].folderId = folderId;
+            for (const row of sample.threads) {
+              if (ids.has(row.id)) row.folderId = folderId;
+            }
+            for (const id of ids) {
+              if (messagesByThread[id]) messagesByThread[id].folderId = folderId;
+            }
             publish();
           } else if (p.type === 'folder-create') {
             const name = String(p.name || '').trim() || 'New folder';
             const folder = { id: `folder-${Date.now()}`, name, position: sample.folders.length, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() };
             sample.folders.push(folder);
-            if (p.threadId) {
-              const row = sample.threads.find((t) => t.id === p.threadId);
-              if (row) row.folderId = folder.id;
+            const ids = new Set(Array.isArray(p.threadIds) ? p.threadIds.map(String) : (p.threadId ? [String(p.threadId)] : []));
+            for (const row of sample.threads) {
+              if (ids.has(row.id)) row.folderId = folder.id;
             }
+            for (const id of ids) {
+              if (messagesByThread[id]) messagesByThread[id].folderId = folder.id;
+            }
+            publish();
+          } else if (p.type === 'folder-reorder') {
+            const ids = Array.isArray(p.folderIds) ? p.folderIds.map(String) : [];
+            const byId = new Map(sample.folders.map((f) => [f.id, f]));
+            const ordered = [];
+            for (const id of ids) if (byId.has(id)) ordered.push(byId.get(id));
+            for (const f of sample.folders) if (!ordered.includes(f)) ordered.push(f);
+            ordered.forEach((f, idx) => { f.position = idx; });
+            sample.folders = ordered;
             publish();
           } else if (p.type === 'folder-rename') {
             const folder = sample.folders.find((f) => f.id === p.folderId);
@@ -3209,6 +4336,38 @@
             }
           } else if (p.type === 'setting') {
             if (p.key in sample.settings) sample.settings[p.key] = Boolean(p.value);
+            publish();
+          } else if (p.type === 'autonomy-mode') {
+            const next = String(p.mode || '');
+            if (['ask', 'auto-safe', 'full'].includes(next)) {
+              sample.settings.autonomyMode = next;
+              sample.status.profile.autonomyMode = next;
+              sample.status.executionMode = next === 'full' ? 'full' : next === 'auto-safe' ? 'workspace' : 'ask';
+              publish();
+            }
+          } else if (p.type === 'recheck-permissions') {
+            sample.notice = { id: `perm-${Date.now()}`, text: 'Permissions verified and remembered.', at: Date.now() };
+            publish();
+          } else if (p.type === 'grant-revoke') {
+            sample.grants = sample.grants.filter((g) => g.id !== p.id);
+            publish();
+          } else if (p.type === 'model-set') {
+            if (p.provider) sample.status.provider = String(p.provider);
+            if (p.model) sample.status.model = String(p.model);
+            publish();
+          } else if (p.type === 'models-fetch') {
+            if (p.provider) sample.modelsProvider = String(p.provider);
+            publish();
+          } else if (p.type === 'mcp-connect') {
+            const srv = sample.mcpServers.find((s) => s.id === p.id);
+            if (srv) srv.state = 'connected';
+            publish();
+          } else if (p.type === 'mcp-disconnect') {
+            const srv = sample.mcpServers.find((s) => s.id === p.id);
+            if (srv) srv.state = 'disconnected';
+            publish();
+          } else if (p.type === 'mcp-remove') {
+            sample.mcpServers = sample.mcpServers.filter((s) => s.id !== p.id);
             publish();
           } else if (p.type === 'goal-status') {
             const goal = sample.goals.find((g) => g.id === p.id);

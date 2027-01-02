@@ -137,8 +137,11 @@ COORDINATOR_POLICY = (
     "for consequential choices or OS authentication. "
     "Never assume an app is unsupported. For regular or signed-in Chrome "
     "pass backend='opencli' to the computer browser tool. Use built-in file tools to inspect, "
-    "edit, and verify workspace files. Set connector_only=true when the operator wants work "
-    "confined to a connected account. "
+    "edit, and verify workspace files. You share Machina's full MCP connector registry, "
+    "database, memory, and context system: when a request fits a configured or connected MCP "
+    "connector, delegate to agent='harness' to inspect it with mcp_list/mcp_describe and run "
+    "it with mcp_call (or mcp_connect if disconnected). Set connector_only=true when the "
+    "operator wants work confined to a connected account. "
     "For a request to design a change, write a spec, or split work into tasks, "
     "delegate to spec-planner so the plan is written as an OpenSpec change and appears in Work. "
     "For independent subtasks, send separate delegate calls in "
@@ -663,6 +666,25 @@ async def reconcile_stale_delegations(*, max_age_minutes: int = 10) -> int:
     return len(rows)
 
 
+async def _reconcile_session_authority(
+    profile: dict[str, Any], session: Any, *, created: bool = False
+) -> None:
+    """Keep the resident session's durable mode and full grant aligned with the profile."""
+    expected = _resident_session_mode(profile)
+    current = str(getattr(session, "execution_mode", "") or "ask").lower()
+    if created:
+        if expected == "full":
+            await grant_full_authority(session)
+    elif current != expected:
+        await session_manager.set_execution_mode(session.id, expected)
+        session.execution_mode = expected
+        if expected == "full":
+            await grant_full_authority(session)
+        elif current == "full":
+            await store.revoke_full_authority(session.id)
+    _apply_mode(profile, session)
+
+
 async def ensure_session() -> tuple[dict[str, Any], Any]:
     """Return the resident profile and its live session, creating both."""
     from machina.db.connection import db
@@ -672,10 +694,11 @@ async def ensure_session() -> tuple[dict[str, Any], Any]:
         if raw_session := profile.get("session_id"):
             session = await session_manager.get_fresh(uuid.UUID(raw_session))
             if session is not None:
-                _apply_mode(profile, session)
+                await _reconcile_session_authority(profile, session, created=False)
                 return profile, session
         # Multiple clients can bootstrap at the same time. Serialize on the
         # profile row and commit the session together with its profile link.
+        created = False
         async with db.acquire() as connection, connection.transaction():
             profile = await store.get_profile(lock_with=connection)
             if profile is None:
@@ -714,13 +737,14 @@ async def ensure_session() -> tuple[dict[str, Any], Any]:
                     connection, profile["profile_key"], session.id
                 )
                 profile["session_id"] = str(session.id)
+                created = True
         if session is None:
             # Reuse the session linked by the winner. Read after the
             # transaction, so no pool connection is held while waiting.
             session = await session_manager.get_fresh(uuid.UUID(profile["session_id"]))
             if session is None:
                 continue
-        _apply_mode(profile, session)
+        await _reconcile_session_authority(profile, session, created=created)
         return profile, session
 
 

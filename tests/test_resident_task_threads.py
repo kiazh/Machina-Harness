@@ -84,9 +84,7 @@ async def test_follow_up_prompt_stays_in_the_open_chat(resident) -> None:
     await threads.record_assistant_reply(resident, "turn-1", "Here are two options.")
     chat_id = first["threadId"]
 
-    await threads.record_prompt(
-        resident, "turn-2", "Make it the cheaper one", thread_id=chat_id
-    )
+    await threads.record_prompt(resident, "turn-2", "Make it the cheaper one", thread_id=chat_id)
     await threads.record_assistant_reply(resident, "turn-2", "I picked the cheaper one.")
 
     listed = await threads.list_threads(resident)
@@ -106,9 +104,7 @@ async def test_follow_up_prompt_stays_in_the_open_chat(resident) -> None:
 async def test_delegated_worker_is_tracked_end_to_end(resident, monkeypatch) -> None:
     created = await threads.record_prompt(resident, "turn-work", "Look for hotels in Tokyo")
     chat_id = uuid.UUID(created["threadId"])
-    monkeypatch.setattr(
-        "machina.resident.worker_updates.WORKER_REPORT_COALESCE_SECONDS", 0
-    )
+    monkeypatch.setattr("machina.resident.worker_updates.WORKER_REPORT_COALESCE_SECONDS", 0)
     claim = await TurnLifecycle.acquire_claim(resident, turn_id="turn-work")
     assert claim
     runner = Orchestrator()
@@ -312,9 +308,7 @@ async def test_thread_rpcs_are_local_and_shape_history(resident, monkeypatch) ->
 
     listed = await feature.resident_threads_list(_Gateway(), {})
     assert listed["threads"][0]["id"] == created["threadId"]
-    fetched = await feature.resident_threads_get(
-        _Gateway(), {"threadId": created["threadId"]}
-    )
+    fetched = await feature.resident_threads_get(_Gateway(), {"threadId": created["threadId"]})
     assert fetched["thread"]["messages"][-1]["content"] == "Here is a plan."
     read = await feature.resident_threads_read(_Gateway(), {"threadId": created["threadId"]})
     assert read == {"threadId": created["threadId"], "read": True}
@@ -426,7 +420,9 @@ async def test_folders_and_thread_delete_keep_resident_chat(resident) -> None:
     message_id = await runner._record_start(
         resident, "harness", "researcher", "Check pass prices", child_session_id=uuid.uuid4()
     )
-    await threads.db.execute("UPDATE agent_messages SET thread_id=$2 WHERE id=$1", message_id, first_id)
+    await threads.db.execute(
+        "UPDATE agent_messages SET thread_id=$2 WHERE id=$1", message_id, first_id
+    )
     assert await threads.delete_thread(resident, first_id) is True
     assert await threads.delete_thread(resident, first_id) is False
     # Maki's resident chat can never be deleted through this path.
@@ -435,9 +431,7 @@ async def test_folders_and_thread_delete_keep_resident_chat(resident) -> None:
         "SELECT thread_id FROM agent_messages WHERE id=$1", message_id
     )
     assert detached is None
-    gone = await threads.db.fetchval(
-        "SELECT 1 FROM resident_chat_threads WHERE id=$1", first_id
-    )
+    gone = await threads.db.fetchval("SELECT 1 FROM resident_chat_threads WHERE id=$1", first_id)
     assert gone is None
     assert await threads.delete_thread(resident, first_id) is False
 
@@ -481,6 +475,31 @@ async def test_folder_and_delete_rpcs_are_local_and_scoped(resident, monkeypatch
         _Gateway(), {"folderId": folder_id, "name": "Move plan"}
     )
     assert renamed["folder"]["name"] == "Move plan"
+    second = await threads.record_prompt(resident, "turn-rpc-fold-2", "Book a moving van")
+    third = await threads.record_prompt(resident, "turn-rpc-fold-3", "Forward mail")
+    batch_folder = await feature.resident_folders_create(
+        _Gateway(),
+        {"name": "Urgent", "threadIds": [second["threadId"], third["threadId"]]},
+    )
+    batch_folder_id = batch_folder["folder"]["id"]
+    reordered = await feature.resident_folders_reorder(
+        _Gateway(), {"folderIds": [batch_folder_id, folder_id]}
+    )
+    assert [f["id"] for f in reordered["folders"]] == [batch_folder_id, folder_id]
+    batch_moved = await feature.resident_threads_move(
+        _Gateway(),
+        {"threadIds": [second["threadId"], third["threadId"]], "folderId": folder_id},
+    )
+    assert batch_moved["moved"] == 2
+    assert batch_moved["folderId"] == folder_id
+    batch_deleted = await feature.resident_threads_delete(
+        _Gateway(), {"threadIds": [second["threadId"], third["threadId"]]}
+    )
+    assert batch_deleted["deletedCount"] == 2 and batch_deleted["deleted"] is True
+    assert await feature.resident_folders_delete(_Gateway(), {"folderId": batch_folder_id}) == {
+        "folderId": batch_folder_id,
+        "deleted": True,
+    }
     moved = await feature.resident_threads_move(
         _Gateway(), {"threadId": created["threadId"], "folderId": None}
     )
@@ -496,6 +515,7 @@ async def test_folder_and_delete_rpcs_are_local_and_scoped(resident, monkeypatch
     assert features.METHODS["resident.threads.delete"] is feature.resident_threads_delete
     assert features.METHODS["resident.threads.move"] is feature.resident_threads_move
     assert features.METHODS["resident.folders.create"] is feature.resident_folders_create
+    assert features.METHODS["resident.folders.reorder"] is feature.resident_folders_reorder
     assert features.METHODS["resident.folders.rename"] is feature.resident_folders_rename
     assert features.METHODS["resident.folders.delete"] is feature.resident_folders_delete
 

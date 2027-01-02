@@ -345,24 +345,46 @@ async def resident_threads_read(gw: Gateway, params: dict[str, Any]) -> dict[str
     return {"threadId": str(thread_id), "read": bool(changed)}
 
 
+def _uuid_list(params: dict[str, Any], key: str, *, max_items: int = 100) -> list[uuid.UUID]:
+    raw = params.get(key)
+    if not isinstance(raw, list) or not raw:
+        raise RpcError(INVALID_PARAMS, f"{key} must be a non-empty list of UUIDs")
+    if len(raw) > max_items:
+        raise RpcError(INVALID_PARAMS, f"{key} may contain at most {max_items} items")
+    parsed: list[uuid.UUID] = []
+    for item in raw:
+        try:
+            parsed.append(uuid.UUID(str(item).strip()))
+        except (TypeError, ValueError):
+            raise RpcError(INVALID_PARAMS, f"{key} entries must be UUIDs") from None
+    return list(dict.fromkeys(parsed))
+
+
 async def resident_threads_delete(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
-    """Delete one task chat and its messages; Maki's resident chat stays."""
+    """Delete one or more task chats and their messages; Maki's resident chat stays."""
     _require_local_transport(gw, "resident.threads.delete")
     gw.require_db()
     session = await _session_or_error(params)
-    thread_id = _uuid(params, "threadId")
     from machina.resident import threads as resident_threads
 
+    if "threadIds" in params and params["threadIds"] is not None:
+        thread_ids = _uuid_list(params, "threadIds")
+        count = await resident_threads.delete_threads(session.id, thread_ids)
+        return {
+            "threadIds": [str(tid) for tid in thread_ids],
+            "deletedCount": count,
+            "deleted": count > 0,
+        }
+    thread_id = _uuid(params, "threadId")
     deleted = await resident_threads.delete_thread(session.id, thread_id)
     return {"threadId": str(thread_id), "deleted": bool(deleted)}
 
 
 async def resident_threads_move(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
-    """Move one task chat into a folder, or ungroup it when folderId is null."""
+    """Move one or more task chats into a folder, or ungroup when folderId is null."""
     _require_local_transport(gw, "resident.threads.move")
     gw.require_db()
     session = await _session_or_error(params)
-    thread_id = _uuid(params, "threadId")
     raw_folder = params.get("folderId")
     folder_id: uuid.UUID | None = None
     if raw_folder not in (None, ""):
@@ -372,6 +394,13 @@ async def resident_threads_move(gw: Gateway, params: dict[str, Any]) -> dict[str
             raise RpcError(INVALID_PARAMS, "folderId must be a UUID") from None
     from machina.resident import threads as resident_threads
 
+    if "threadIds" in params and params["threadIds"] is not None:
+        thread_ids = _uuid_list(params, "threadIds")
+        moved = await resident_threads.move_threads(session.id, thread_ids, folder_id)
+        if moved is None:
+            raise RpcError(NOT_FOUND, "That folder is no longer available.")
+        return moved
+    thread_id = _uuid(params, "threadId")
     moved = await resident_threads.move_thread(session.id, thread_id, folder_id)
     if moved is None:
         raise RpcError(NOT_FOUND, "That chat or folder is no longer available.")
@@ -437,7 +466,7 @@ async def resident_threads_steer(gw: Gateway, params: dict[str, Any]) -> dict[st
 
 
 async def resident_folders_create(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
-    """Create a folder for task chats; optionally move one chat into it."""
+    """Create a folder for task chats; optionally move one or more chats into it."""
     _require_local_transport(gw, "resident.folders.create")
     gw.require_db()
     session = await _session_or_error(params)
@@ -449,12 +478,29 @@ async def resident_folders_create(gw: Gateway, params: dict[str, Any]) -> dict[s
             thread_id = uuid.UUID(str(raw_thread).strip())
         except (TypeError, ValueError):
             raise RpcError(INVALID_PARAMS, "threadId must be a UUID") from None
+    thread_ids: list[uuid.UUID] | None = None
+    if "threadIds" in params and params["threadIds"] is not None:
+        thread_ids = _uuid_list(params, "threadIds")
     from machina.resident import threads as resident_threads
 
-    folder = await resident_threads.create_folder(session.id, name, thread_id=thread_id)
+    folder = await resident_threads.create_folder(
+        session.id, name, thread_id=thread_id, thread_ids=thread_ids
+    )
     if folder is None:
         raise RpcError(INVALID_PARAMS, "Could not create that folder.")
     return {"folder": folder}
+
+
+async def resident_folders_reorder(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
+    """Persist sidebar folder display order."""
+    _require_local_transport(gw, "resident.folders.reorder")
+    gw.require_db()
+    session = await _session_or_error(params)
+    folder_ids = _uuid_list(params, "folderIds", max_items=40)
+    from machina.resident import threads as resident_threads
+
+    folders = await resident_threads.reorder_folders(session.id, folder_ids)
+    return {"folders": folders}
 
 
 async def resident_folders_rename(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
@@ -773,6 +819,128 @@ async def resident_profile_set(gw: Gateway, params: dict[str, Any]) -> dict[str,
 
         log_event("resident.heartbeat.pause_changed", paused=paused)
     return result
+
+
+async def resident_models_list(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
+    """Return Machina's providers and model catalog for Maki's model selector."""
+    _require_local_transport(gw, "resident.models.list")
+    gw.require_db()
+    from machina.core.agent_factory import resolve_provider_model
+    from machina.gateway.features.providers_feature import models_list, providers_list
+
+    _, session = await resident_runtime.ensure_session()
+    active_provider, active_model = resolve_provider_model(
+        provider_override=session.provider,
+        model_override=session.model,
+        default_provider=getattr(gw, "provider", None),
+        default_model=getattr(gw, "model", None),
+    )
+    requested_provider = _str(params, "provider", required=False, max_len=64) or active_provider
+    providers_payload = await providers_list(gw, {})
+    try:
+        models_payload = await models_list(
+            gw,
+            {
+                "provider": requested_provider,
+                "sessionId": str(session.id),
+                "fast": not _bool(params, "refresh"),
+                "refresh": _bool(params, "refresh"),
+            },
+        )
+    except RpcError as error:
+        models_payload = {
+            "provider": requested_provider,
+            "models": [],
+            "source": "error",
+            "fetchError": error.message,
+        }
+    return {
+        "sessionId": str(session.id),
+        "provider": active_provider,
+        "model": active_model,
+        "pinnedProvider": session.provider,
+        "pinnedModel": session.model,
+        "defaultProvider": getattr(gw, "provider", None),
+        "defaultModel": getattr(gw, "model", None),
+        "providers": providers_payload.get("providers") or [],
+        "modelsProvider": models_payload.get("provider") or requested_provider,
+        "models": models_payload.get("models") or [],
+        "source": models_payload.get("source"),
+        "fetchError": models_payload.get("fetchError"),
+    }
+
+
+async def resident_model_set(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
+    """Switch Maki's resident session (and its delegated workers) to a chosen model."""
+    _require_local_transport(gw, "resident.model.set")
+    gw.require_db()
+    from machina.core.agent_factory import resolve_provider_model
+    from machina.core.config import config as _cfg
+    from machina.core.provider.aliases import canonical_provider
+    from machina.core.provider.specs import PROVIDERS
+    from machina.core.session import session_manager
+    from machina.core.turns import mutation_scope
+    from machina.gateway.errors import TURN_IN_PROGRESS
+    from machina.security.env_file import sync_env_shadow
+    from machina.security.providers import is_named_provider
+
+    _, session = await resident_runtime.ensure_session()
+    inherit = _bool(params, "inherit")
+    save_default = _bool(params, "saveDefault")
+    raw_provider = params.get("provider")
+    raw_model = params.get("model")
+    if inherit and (raw_provider is not None or raw_model is not None):
+        raise RpcError(INVALID_PARAMS, "inherit cannot be combined with provider or model")
+    provider = canonical_provider(raw_provider) if raw_provider is not None else None
+    model = str(raw_model).strip() if raw_model is not None else None
+    if provider is not None:
+        if (
+            not provider
+            or len(provider) > 64
+            or (provider not in PROVIDERS and not is_named_provider(provider))
+        ):
+            raise RpcError(INVALID_PARAMS, f"unknown provider: {raw_provider}")
+    if model is not None and (not model or len(model) > 200):
+        raise RpcError(INVALID_PARAMS, "model is invalid")
+    if not inherit and provider is None and model is None:
+        raise RpcError(INVALID_PARAMS, "provider or model is required")
+
+    async with mutation_scope(session.id) as token:
+        if token is None:
+            raise RpcError(TURN_IN_PROGRESS, "Stop Maki's current reply before switching models.")
+        if inherit:
+            await session_manager.clear_model(session.id)
+        else:
+            await session_manager.set_model(session.id, model=model, provider=provider)
+        updated = await session_manager.get_fresh(session.id) or session
+    if save_default and not inherit:
+        if provider is not None:
+            _cfg.set("provider", provider, persist=True)
+            gw.provider = provider
+            try:
+                sync_env_shadow("MACHINA_PROVIDER", provider, persist=True)
+            except (OSError, ValueError):
+                pass
+        if model is not None:
+            _cfg.set("model", model, persist=True)
+            gw.model = model
+            try:
+                sync_env_shadow("MACHINA_MODEL", model, persist=True)
+            except (OSError, ValueError):
+                pass
+    eff_provider, eff_model = resolve_provider_model(
+        provider_override=updated.provider,
+        model_override=updated.model,
+        default_provider=getattr(gw, "provider", None),
+        default_model=getattr(gw, "model", None),
+    )
+    return {
+        "sessionId": str(session.id),
+        "provider": eff_provider,
+        "model": eff_model,
+        "pinnedProvider": updated.provider,
+        "pinnedModel": updated.model,
+    }
 
 
 async def resident_self_set(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:

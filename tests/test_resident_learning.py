@@ -59,18 +59,22 @@ class FakeWeb:
             ],
             "confidence": 0.86,
         }
-        self.search_results = search_results if search_results is not None else [
-            (
-                "How to play Fortnite on a Mac in 2026",
-                "https://fixture.example/fortnite-mac",
-                "",
-            ),
-            (
-                "Fortnite on MacBook guide",
-                "https://fixture.example/fortnite-guide",
-                "Cloud play works in a browser.",
-            ),
-        ]
+        self.search_results = (
+            search_results
+            if search_results is not None
+            else [
+                (
+                    "How to play Fortnite on a Mac in 2026",
+                    "https://fixture.example/fortnite-mac",
+                    "",
+                ),
+                (
+                    "Fortnite on MacBook guide",
+                    "https://fixture.example/fortnite-guide",
+                    "Cloud play works in a browser.",
+                ),
+            ]
+        )
 
     async def search(self, query: str, limit: int = 5):
         self.searches.append((query, limit))
@@ -105,7 +109,10 @@ async def test_learn_searches_reads_summarizes_saves_and_reuses(resident_learnin
     assert entry["question"] == "How can I play Fortnite on a MacBook?"
     assert entry["steps"][0].startswith("Open Safari")
     assert entry["sources"] == [
-        {"title": "How to play Fortnite on a Mac in 2026", "url": "https://fixture.example/fortnite-mac"},
+        {
+            "title": "How to play Fortnite on a Mac in 2026",
+            "url": "https://fixture.example/fortnite-mac",
+        },
         {"title": "Fortnite on MacBook guide", "url": "https://fixture.example/fortnite-guide"},
     ]
     assert entry["confidence"] == 0.86
@@ -247,9 +254,7 @@ async def test_stale_or_forced_refresh_updates_same_note(resident_learning) -> N
     assert refreshed["entry"]["summary"].startswith("Updated:")
     assert refreshed["entry"]["fresh"] is True
     assert len(web.searches) == 4  # two per learning pass
-    assert (
-        await learning.db.fetchval("SELECT count(*) FROM resident_learnings") == 1
-    )
+    assert await learning.db.fetchval("SELECT count(*) FROM resident_learnings") == 1
 
     # A fresh note is refreshed only when explicitly asked.
     refreshed_again = await learning.learn(
@@ -260,9 +265,7 @@ async def test_stale_or_forced_refresh_updates_same_note(resident_learning) -> N
         extract_fn=web.extract,
     )
     assert refreshed_again["status"] == "refreshed"
-    assert (
-        await learning.db.fetchval("SELECT count(*) FROM resident_learnings") == 1
-    )
+    assert await learning.db.fetchval("SELECT count(*) FROM resident_learnings") == 1
 
 
 @pytest.mark.asyncio
@@ -288,9 +291,11 @@ async def test_search_ranks_relevant_results_over_garbage_first_query() -> None:
     """A bad conversational search response must not hide good keyword results."""
     queries = []
 
+    expected_year = str(learning._current_year())
+
     async def search(query: str, limit: int = 5):
         queries.append(query)
-        if "2026" in query:
+        if expected_year in query:
             return [
                 (
                     "Organize your Mac desktop with Stage Manager - Apple Support",
@@ -317,11 +322,9 @@ async def test_search_ranks_relevant_results_over_garbage_first_query() -> None:
     question = "What is the shortest way to enable Stage Manager on macOS?"
     assert learning._search_queries(question) == [
         "What is the shortest way to enable Stage Manager on macOS",
-        "enable Stage Manager macOS 2026",
+        f"enable Stage Manager macOS {expected_year}",
     ]
-    evidence = await learning.gather_web_evidence(
-        question, search_fn=search, extract_fn=extract
-    )
+    evidence = await learning.gather_web_evidence(question, search_fn=search, extract_fn=extract)
     assert len(queries) == 2
     relevant = {
         "https://support.apple.com/guide/mac-help/use-stage-manager-mchl534ba392/mac",

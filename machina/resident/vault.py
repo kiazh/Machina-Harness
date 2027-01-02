@@ -460,7 +460,9 @@ class Vault:
             raise VaultCorrupt("Vault envelope is bound to a different item")
         key_id = envelope.get("keyId")
         keys = keyring.get("keys") if isinstance(keyring, dict) else None
-        encoded_key = keys.get(key_id) if isinstance(keys, dict) and isinstance(key_id, str) else None
+        encoded_key = (
+            keys.get(key_id) if isinstance(keys, dict) and isinstance(key_id, str) else None
+        )
         if not isinstance(encoded_key, str):
             raise VaultLocked("Vault key for this item is missing")
         try:

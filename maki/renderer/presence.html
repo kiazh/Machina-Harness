@@ -10,16 +10,17 @@
   <div id="stage-root">
     <div class="notch-layer">
       <button class="notch-shell" id="notchShell" type="button" aria-label="Open Maki" aria-haspopup="dialog">
+        <svg class="notch-ear notch-ear-left" viewBox="0 0 12 12" aria-hidden="true"><path d="M12 0H0C6.627 0 12 5.373 12 12V0Z" fill="#000"/></svg>
+        <svg class="notch-ear notch-ear-right" viewBox="0 0 12 12" aria-hidden="true"><path d="M0 0H12C5.373 0 0 5.373 0 12V0Z" fill="#000"/></svg>
         <canvas id="eyeCanvas" aria-hidden="true"></canvas>
         <span class="notch-signal" id="notchSignal" aria-hidden="true"></span>
       </button>
     </div>
 
     <div class="surface-wrap" id="surfaceWrap" hidden>
-      <div class="notch-shoulders" aria-hidden="true">
-        <i class="neck"></i>
-        <i class="shoulder shoulder-left"></i>
-        <i class="shoulder shoulder-right"></i>
+      <div class="notch-ears" aria-hidden="true">
+        <svg class="ear ear-left" viewBox="0 0 14 14"><path d="M14 0H0C7.732 0 14 6.268 14 14V0Z" fill="#000"/></svg>
+        <svg class="ear ear-right" viewBox="0 0 14 14"><path d="M0 0H14C6.268 0 0 6.268 0 14V0Z" fill="#000"/></svg>
       </div>
       <!-- Hover peek: one quick line, then open the workspace. -->
       <section class="glance-card" id="glanceView" aria-label="Ask Maki" hidden>
@@ -84,11 +85,22 @@
               <span>Tasks</span>
               <span class="rail-head-tools">
                 <span class="rail-count" id="taskCount">0</span>
+                <button class="rail-add" id="filterChatsButton" type="button" aria-label="Filter chats" title="Filter chats" aria-pressed="false">
+                  <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.2" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M10.2 10.2 13.4 13.4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+                </button>
+                <button class="rail-add" id="selectModeButton" type="button" aria-label="Select multiple chats" title="Select chats (or ⌘/Shift-click)" aria-pressed="false">
+                  <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2.4" y="2.4" width="11.2" height="11.2" rx="2.6" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M5.2 8.1 7.1 10l3.7-4" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                </button>
                 <button class="rail-add" id="newFolderButton" type="button" aria-label="New folder" title="New folder">
                   <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3.5v9M3.5 8h9" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
                 </button>
               </span>
             </div>
+            <div class="rail-filter" id="railFilter" hidden>
+              <input class="side-input rail-filter-input" id="railFilterInput" type="text" maxlength="80" placeholder="Filter chats…" aria-label="Filter chats" />
+              <button class="rail-filter-clear" id="railFilterClear" type="button" aria-label="Clear filter" title="Clear filter" hidden>×</button>
+            </div>
+            <div class="bulk-bar" id="bulkBar" hidden></div>
             <div class="task-list" id="taskList"></div>
           </div>
 
@@ -119,6 +131,10 @@
               </span>
               <span class="crumb-label" id="chatCrumb">Maki</span>
               <div class="head-actions">
+                <button class="model-pill" id="chatModelButton" type="button" title="Switch model">
+                  <span id="chatModelText">Model</span>
+                  <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M3 4.5 6 7.5 9 4.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                </button>
                 <span class="status-chip" id="chatStatusChip" data-status="idle">Ready</span>
                 <button class="stop-pill" id="stopButton" type="button" hidden>
                   <span class="stop-square" aria-hidden="true"></span>Stop

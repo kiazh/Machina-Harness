@@ -15,19 +15,23 @@ from collections.abc import Awaitable, Callable, Iterator
 from contextlib import nullcontext
 from typing import Any
 
+from machina.control_plane.hooks import emit_tool_hook
 from machina.core.agent_support import tool_outcome as _tool_outcome
 from machina.core.background_tasks import TURN_JOIN_TIMEOUT_SECONDS, await_joined
 from machina.core.exceptions import DelegationAccountingError
 from machina.core.metrics import metrics
 from machina.core.models import StreamEvent
 from machina.core.tool_events import approval_pause_events
+from machina.core.tool_outcomes import mask_turn_contact, note_skill_read
 from machina.observability.diagnostics import record_failure
 
 logger = logging.getLogger(__name__)
 
 __all__ = [
+    "await_bounded_execution",
     "completion_events",
     "ensure_typed_result",
+    "finalize_tool_item",
     "join_finish_batch",
     "normalize_completion_failure",
     "run_one_guarded",
@@ -178,3 +182,54 @@ def save_tool_result(run: Any, completed: Any) -> None:
     if isinstance(completed, DelegationToolResult):
         run.item["_needs_approvals"] = completed.needs_approval
         run.item["_delegated_tokens"] = completed.tokens_used
+
+
+def _consume_late_task(task: asyncio.Task[Any]) -> None:
+    try:
+        task.exception()
+    except BaseException:
+        pass
+
+
+async def await_bounded_execution(
+    execution: asyncio.Task[Any],
+    *,
+    timeout: float,
+    cancel_join_timeout: float,
+    tool_name: str,
+) -> Any:
+    """Await a tool execution with bounded cancellation join on timeout."""
+    done, _pending = await asyncio.wait({execution}, timeout=timeout)
+    if execution not in done:
+        execution.cancel()
+        await asyncio.wait({execution}, timeout=cancel_join_timeout)
+        if not execution.done():
+            execution.add_done_callback(_consume_late_task)
+        raise TimeoutError(f"tool '{tool_name}' timed out after {timeout:g}s")
+    return execution.result()
+
+
+def finalize_tool_item(
+    item: dict[str, Any],
+    *,
+    session_id: Any,
+    tool_name: str,
+    tool_args: dict[str, Any],
+    result: Any,
+    start: float,
+) -> None:
+    """Record completion flags, timing, masking, and tool.after hook."""
+    item["_failed"] = bool(getattr(result, "is_error", False)) or str(result).startswith("Error:")
+    if isinstance(_exit_code := getattr(result, "returncode", None), int):
+        item["_exit_code"] = _exit_code
+    note_skill_read(tool_name, result, tool_args, failed=item["_failed"])
+    item["result"] = str(result)
+    mask_turn_contact(item, tool_name)
+    item["elapsed_ms"] = (time.monotonic() - start) * 1000
+    emit_tool_hook(
+        "tool.after",
+        session_id,
+        tool_name,
+        result=item["result"],
+        elapsed_ms=int(item["elapsed_ms"]),
+    )

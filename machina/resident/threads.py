@@ -884,29 +884,37 @@ async def mark_read(session_id: uuid.UUID, thread_id: uuid.UUID) -> bool:
 
 async def delete_thread(session_id: uuid.UUID, thread_id: uuid.UUID) -> bool:
     """Remove one task chat and its messages; Maki's resident chat stays."""
-    if not getattr(db, "connected", False):
-        return False
+    return (await delete_threads(session_id, [thread_id])) > 0
+
+
+async def delete_threads(session_id: uuid.UUID, thread_ids: list[uuid.UUID]) -> int:
+    """Remove a batch of task chats atomically; Maki's resident chat stays."""
+    if not getattr(db, "connected", False) or not thread_ids:
+        return 0
     if not await _is_resident_session(session_id):
-        return False
+        return 0
+    unique = list(dict.fromkeys(thread_ids))[:MAX_THREADS]
     async with db.acquire() as conn, conn.transaction():
-        owned = await conn.fetchval(
+        rows = await conn.fetch(
             """SELECT id FROM resident_chat_threads
-               WHERE id=$1 AND resident_session_id=$2 AND kind='task'""",
-            thread_id,
+               WHERE id = ANY($1::uuid[]) AND resident_session_id=$2 AND kind='task'""",
+            unique,
             session_id,
         )
-        if owned is None:
-            return False
+        owned = [row["id"] for row in rows]
+        if not owned:
+            return 0
         await conn.execute(
-            "UPDATE agent_messages SET thread_id=NULL WHERE thread_id=$1",
-            thread_id,
+            "UPDATE agent_messages SET thread_id=NULL WHERE thread_id = ANY($1::uuid[])",
+            owned,
         )
-        await conn.execute(
-            "DELETE FROM resident_chat_threads WHERE id=$1 AND resident_session_id=$2 AND kind='task'",
-            thread_id,
+        result = await conn.execute(
+            """DELETE FROM resident_chat_threads
+               WHERE id = ANY($1::uuid[]) AND resident_session_id=$2 AND kind='task'""",
+            owned,
             session_id,
         )
-    return True
+    return parse_command_count(result)
 
 
 async def create_folder(
@@ -914,12 +922,19 @@ async def create_folder(
     name: str,
     *,
     thread_id: uuid.UUID | None = None,
+    thread_ids: list[uuid.UUID] | None = None,
 ) -> dict[str, Any] | None:
-    """Create a chat folder, optionally moving one task chat into it."""
+    """Create a chat folder, optionally moving one or more task chats into it."""
     if not getattr(db, "connected", False):
         return None
     if not await _is_resident_session(session_id):
         return None
+    targets: list[uuid.UUID] = []
+    if thread_id is not None:
+        targets.append(thread_id)
+    if thread_ids:
+        targets.extend(thread_ids)
+    unique_targets = list(dict.fromkeys(targets))[:MAX_THREADS]
     async with db.acquire() as conn, conn.transaction():
         count = await conn.fetchval(
             "SELECT count(*) FROM resident_chat_folders WHERE resident_session_id=$1",
@@ -940,11 +955,11 @@ async def create_folder(
             folder_name(name),
             int(position or 0),
         )
-        if thread_id is not None:
+        if unique_targets:
             await conn.execute(
                 """UPDATE resident_chat_threads SET folder_id=$3
-                   WHERE id=$1 AND resident_session_id=$2 AND kind='task'""",
-                thread_id,
+                   WHERE id = ANY($1::uuid[]) AND resident_session_id=$2 AND kind='task'""",
+                unique_targets,
                 session_id,
                 row["id"],
             )
@@ -966,6 +981,46 @@ async def rename_folder(
         folder_name(name),
     )
     return _folder_json(row) if row is not None else None
+
+
+async def reorder_folders(
+    session_id: uuid.UUID, folder_ids: list[uuid.UUID]
+) -> list[dict[str, Any]]:
+    """Persist an explicit folder order for the sidebar."""
+    if not getattr(db, "connected", False):
+        return []
+    if not await _is_resident_session(session_id):
+        return []
+    async with db.acquire() as conn, conn.transaction():
+        existing_rows = await conn.fetch(
+            """SELECT id FROM resident_chat_folders
+               WHERE resident_session_id=$1
+               ORDER BY position ASC, created_at ASC, id ASC""",
+            session_id,
+        )
+        existing_ids = [row["id"] for row in existing_rows]
+        existing_set = set(existing_ids)
+        ordered = [fid for fid in dict.fromkeys(folder_ids) if fid in existing_set]
+        for fid in existing_ids:
+            if fid not in ordered:
+                ordered.append(fid)
+        for index, fid in enumerate(ordered):
+            await conn.execute(
+                """UPDATE resident_chat_folders
+                   SET position=$3, updated_at=now()
+                   WHERE id=$1 AND resident_session_id=$2""",
+                fid,
+                session_id,
+                index,
+            )
+        rows = await conn.fetch(
+            """SELECT id, name, position, created_at, updated_at
+               FROM resident_chat_folders
+               WHERE resident_session_id=$1
+               ORDER BY position ASC, created_at ASC, id ASC""",
+            session_id,
+        )
+    return [_folder_json(row) for row in rows]
 
 
 async def delete_folder(session_id: uuid.UUID, folder_id: uuid.UUID) -> bool:
@@ -991,29 +1046,44 @@ async def move_thread(
     session_id: uuid.UUID, thread_id: uuid.UUID, folder_id: uuid.UUID | None
 ) -> dict[str, Any] | None:
     """Place a task chat in a folder, or ungroup it when folder_id is None."""
-    if not getattr(db, "connected", False):
+    result = await move_threads(session_id, [thread_id], folder_id)
+    if result is None or not result["threadIds"]:
+        return None
+    return {"threadId": str(thread_id), "folderId": result["folderId"]}
+
+
+async def move_threads(
+    session_id: uuid.UUID, thread_ids: list[uuid.UUID], folder_id: uuid.UUID | None
+) -> dict[str, Any] | None:
+    """Atomically place one or more task chats in a folder, or ungroup them."""
+    if not getattr(db, "connected", False) or not thread_ids:
         return None
     if not await _is_resident_session(session_id):
         return None
-    if folder_id is not None:
-        owned_folder = await db.fetchval(
-            "SELECT 1 FROM resident_chat_folders WHERE id=$1 AND resident_session_id=$2",
-            folder_id,
+    unique = list(dict.fromkeys(thread_ids))[:MAX_THREADS]
+    async with db.acquire() as conn, conn.transaction():
+        if folder_id is not None:
+            owned_folder = await conn.fetchval(
+                "SELECT 1 FROM resident_chat_folders WHERE id=$1 AND resident_session_id=$2",
+                folder_id,
+                session_id,
+            )
+            if owned_folder is None:
+                return None
+        rows = await conn.fetch(
+            """UPDATE resident_chat_threads SET folder_id=$3
+               WHERE id = ANY($1::uuid[]) AND resident_session_id=$2 AND kind='task'
+               RETURNING id""",
+            unique,
             session_id,
+            folder_id,
         )
-        if owned_folder is None:
-            return None
-    updated = await db.fetchval(
-        """UPDATE resident_chat_threads SET folder_id=$3
-           WHERE id=$1 AND resident_session_id=$2 AND kind='task'
-           RETURNING id""",
-        thread_id,
-        session_id,
-        folder_id,
-    )
-    if updated is None:
-        return None
-    return {"threadId": str(thread_id), "folderId": str(folder_id) if folder_id else ""}
+    moved_ids = [str(row["id"]) for row in rows]
+    return {
+        "threadIds": moved_ids,
+        "moved": len(moved_ids),
+        "folderId": str(folder_id) if folder_id else "",
+    }
 
 
 async def clear_session(session_id: uuid.UUID) -> int:

@@ -54,6 +54,7 @@ _NATIVE_INPUT_COMMANDS = {"click", "type", "press", "launch"}
 _MUTATING_ACTIONS = {
     "click",
     "double_click",
+    "right_click",
     "focus",
     "type",
     "set_value",
@@ -142,7 +143,12 @@ def _clean_ref(value: Any) -> str:
 
 
 def _bundle_display_name(bundle: str) -> str:
-    """Resolve a bundle identifier to its local display name via Spotlight."""
+    """Resolve a bundle identifier (or Windows .exe name) to a local display name."""
+    if sys.platform != "darwin":
+        cleaned = str(bundle or "").strip()
+        if cleaned.lower().endswith(".exe"):
+            return cleaned[:-4]
+        return ""
     try:
         found = subprocess.run(
             ["mdfind", f"kMDItemCFBundleIdentifier == '{bundle}'"],
@@ -848,6 +854,7 @@ def action_spec(args: dict[str, Any], *, session_id: str = "") -> dict:
                     "launch",
                     "click",
                     "double_click",
+                    "right_click",
                     "focus",
                     "type",
                     "set_value",
@@ -1184,14 +1191,30 @@ async def computer(
                     _active_app.set(fallback)
                 else:
                     raise
-            return _snapshot_text(payload, text_only=(action == "read" and bool(text_only)))
-        if action in {"click", "double_click", "focus", "check", "uncheck"}:
+            summary = _snapshot_text(payload, text_only=(action == "read" and bool(text_only)))
+            if action == "observe" and "@s" not in summary and "ref=" not in summary:
+                summary = (
+                    summary + "\n[hint: no interactive accessibility controls exposed; "
+                    "use desktop coordinate actions or browser/opencli instead of repeating observe]"
+                )
+            return summary
+        if action in {"click", "double_click", "right_click", "focus", "check", "uncheck"}:
             if not ref.strip():
                 if action == "focus" and app.strip():
                     if await _focus_native_window(app.strip()):
                         return "focused"
                     raise _error(f"Could not focus {app.strip()}")
                 raise _error(f"{action} requires a snapshot ref")
+            if action == "right_click" and headed and fast_input_enabled():
+                fast = default_fast_input()
+                if fast.available:
+                    point = await _ref_center(ref.strip())
+                    target_app = app.strip() or _active_app.get()
+                    if point and (not target_app or await _focus_native_window(target_app)):
+                        if await asyncio.to_thread(
+                            fast.click, point[0], point[1], button="right", count=1
+                        ):
+                            return "right-clicked"
             command_name = action.replace("_", "-")
             try:
                 await _run_agent_desktop(
@@ -1212,6 +1235,7 @@ async def computer(
             return {
                 "click": "clicked",
                 "double_click": "double-clicked",
+                "right_click": "right-clicked",
                 "focus": "focused",
                 "check": "checked",
                 "uncheck": "unchecked",
@@ -1252,18 +1276,19 @@ async def computer(
         if action == "set_value":
             if not ref.strip():
                 raise _error("set_value requires a snapshot ref")
-            # On macOS headed runs, replace the field through fast input so an
-            # existing query is selected and cleared first; agent-desktop's
-            # set-value on some search fields appended to the old text.
-            if sys.platform == "darwin" and headed and fast_input_enabled():
+            # On macOS and Windows headed runs, replace the field through fast
+            # input so an existing query is selected and cleared first;
+            # agent-desktop's set-value on some search fields appended to old text.
+            if sys.platform in {"darwin", "win32"} and headed and fast_input_enabled():
                 fast = default_fast_input()
                 if fast.available:
                     point = await _ref_center(ref.strip())
                     target_app = app.strip() or _active_app.get()
+                    select_all = "cmd+a" if sys.platform == "darwin" else "ctrl+a"
                     if point and (not target_app or await _focus_native_window(target_app)):
                         if (
                             await asyncio.to_thread(fast.click, point[0], point[1])
-                            and await asyncio.to_thread(fast.key, "cmd+a")
+                            and await asyncio.to_thread(fast.key, select_all)
                             and await asyncio.to_thread(fast.key, "backspace")
                         ):
                             if not text or await asyncio.to_thread(fast.type_text, text):
@@ -1450,6 +1475,7 @@ async def _run_batch(
     input_actions = {
         "click",
         "double_click",
+        "right_click",
         "focus",
         "type",
         "set_value",
@@ -1523,18 +1549,21 @@ async def _run_batch(
                 argv = ["snapshot", "--interactive-only", "--compact", "--timeout-ms", "5000"]
                 if verify_app:
                     argv.extend(["--app", verify_app])
+                located_snapshot = await _batch_snapshot(argv)
                 found = locate_control(
-                    await _batch_snapshot(argv),
+                    located_snapshot,
                     target_name,
                     role=str(call.get("role") or ""),
                 )
                 if not found["count"] and not found["unique"]:
                     await asyncio.sleep(0.6)
+                    located_snapshot = await _batch_snapshot(argv)
                     found = locate_control(
-                        await _batch_snapshot(argv),
+                        located_snapshot,
                         target_name,
                         role=str(call.get("role") or ""),
                     )
+                baseline = _snapshot_text(located_snapshot)
                 if found["unique"]:
                     match = found["match"]
                     output = (
@@ -1556,7 +1585,7 @@ async def _run_batch(
             if (
                 not handled
                 and fast is not None
-                and action in {"click", "double_click", "type", "press"}
+                and action in {"click", "double_click", "right_click", "type", "press"}
                 and str(call.get("app") or verify_app) == verify_app
             ):
                 if not fast_ready:
@@ -1580,9 +1609,7 @@ async def _run_batch(
                         else:
                             point = True
                         if point:
-                            if await asyncio.to_thread(
-                                fast.type_text, str(call.get("text") or "")
-                            ):
+                            if await asyncio.to_thread(fast.type_text, str(call.get("text") or "")):
                                 output = "typed"
                                 handled = True
                             else:
@@ -1590,13 +1617,18 @@ async def _run_batch(
                                     "Fast typing failed after focusing the target; "
                                     "observe before retrying."
                                 )
-                    elif action in {"click", "double_click"}:
+                    elif action in {"click", "double_click", "right_click"}:
                         point = await _ref_center(str(call.get("ref") or ""))
                         count = 2 if action == "double_click" else 1
+                        button = "right" if action == "right_click" else "left"
                         if point and await asyncio.to_thread(
-                            fast.click, point[0], point[1], count=count
+                            fast.click, point[0], point[1], button=button, count=count
                         ):
-                            output = "double-clicked" if count == 2 else "clicked"
+                            output = (
+                                "right-clicked"
+                                if button == "right"
+                                else ("double-clicked" if count == 2 else "clicked")
+                            )
                             handled = True
             if not handled:
                 launch_bundle = str(call.get("bundle") or "")

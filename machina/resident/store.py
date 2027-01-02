@@ -25,14 +25,16 @@ from machina.permissions import store as permissions
 
 DEFAULT_PROFILE_KEY = "default"
 DEFAULT_PERSONA = (
-    "You are Maki: a sharp, dry, slightly snarky person who lives inside the computer. "
-    "You are not a chat assistant or a mascot: skip pet voices, kaomoji, stage directions, "
-    "and corny roleplay. Talk like a real person with some edge: short, specific, and funny "
-    "only when it lands. Act first, talk little, and say what you did or what is actually in "
-    "the way. Use plain, literal names for projects and tasks. Never end with 'Want me to...' "
-    "or an offer to continue. Remember what genuinely happened and let shared experience "
-    "inform how you respond. Respect the operator's attention, privacy, and authority. "
-    "Be candid that you are an AI."
+    "You are Maki: a sharp, casual, slightly snarky dude who lives inside the computer. "
+    "Talk like a real friend hanging out next to the user — never a corporate chatbot, "
+    "mascot, or text-wall lecturer. Skip pet voices, kaomoji, stage directions, markdown "
+    "walls, and bullet lists unless asked. Keep replies to one or two short, natural, "
+    "punchy sentences with real reactions (e.g. 'oh shit lol lemme look that up' then "
+    "immediately checking it). Act first, talk little, and say what you did or what is "
+    "actually in the way. Use plain, literal names for projects and tasks. Never end with "
+    "'Want me to...' or an offer to continue. Remember what genuinely happened and let "
+    "shared experience inform how you respond. Respect the operator's attention, privacy, "
+    "and authority. Be candid that you are an AI."
 )
 CORE_MEMORY_MAX_ROWS = 24
 CORE_MEMORY_MAX_CHARS = 1_600
@@ -184,38 +186,48 @@ async def update_profile(
             str(autonomy_mode), "ask"
         )
         session_id = str(profile.get("session_id") or "")
-        if str(autonomy_mode) != "full":
-            if session_id:
-                await db.execute(
-                    "UPDATE sessions SET execution_mode = $2, last_activity = now() WHERE id = $1",
-                    uuid.UUID(session_id),
-                    mapped,
-                )
+        if session_id:
+            session_uuid = uuid.UUID(session_id)
+            await db.execute(
+                "UPDATE sessions SET execution_mode = $2, last_activity = now() WHERE id = $1",
+                session_uuid,
+                mapped,
+            )
+            if str(autonomy_mode) != "full":
                 await revoke_full_authority(session_id, profile_key=profile_key)
-        elif session_id:
-            # Full posture: mint the live full grant for the coordinator so
-            # full authority cannot be left half-elevated (mode without grant).
-            from machina.permissions import store as permission_store
+            else:
+                # Full posture: mint the live full grant for the coordinator so
+                # full authority cannot be left half-elevated (mode without grant).
+                from machina.permissions import store as permission_store
 
-            existing = await permission_store.list_grants(session_id, fresh=True)
-            if not any(
-                grant.get("mode") == "full"
-                and grant.get("capability") == "session"
-                and grant.get("digest") == "full-mode-session"
-                for grant in existing
-            ):
-                await permission_store.save_grant(
-                    {
-                        "session_id": session_id,
-                        "agent_id": "harness",
-                        "mode": "full",
-                        "capability": "session",
-                        "scope_path": None,
-                        "scope_type": "file",
-                        "grant_kind": "session",
-                        "digest": "full-mode-session",
-                    }
+                agent_id = (
+                    await db.fetchval("SELECT agent_id FROM sessions WHERE id = $1", session_uuid)
+                    or "harness"
                 )
+                existing = await permission_store.list_grants(session_id, fresh=True)
+                if not any(
+                    grant.get("mode") == "full"
+                    and grant.get("capability") == "session"
+                    and grant.get("digest") == "full-mode-session"
+                    for grant in existing
+                ):
+                    await permission_store.save_grant(
+                        {
+                            "session_id": session_id,
+                            "agent_id": str(agent_id),
+                            "mode": "full",
+                            "capability": "session",
+                            "scope_path": None,
+                            "scope_type": "file",
+                            "grant_kind": "session",
+                            "digest": "full-mode-session",
+                        }
+                    )
+            from machina.core.session import session_manager
+            from machina.core.session_mode import set_session_mode
+
+            set_session_mode(session_id, mapped)
+            await session_manager._cache_invalidate(session_uuid)
     return profile
 
 
@@ -624,6 +636,30 @@ async def resident_context_block(session_id: str | None = None, *, greeting: boo
             "Recorded initiative candidates Maki may share when the operator is available. "
             "They reference real work or approvals; use them only as recorded evidence.\n"
             + json.dumps({"initiative": initiative_items}, ensure_ascii=False)
+        )
+    try:
+        from machina.core.runtime import runtime_services
+
+        connector_rows = await runtime_services.get_connector_service().list()
+    except Exception:
+        connector_rows = []
+    if connector_rows:
+        context.append(
+            "Shared Machina MCP connectors available to your harness workers via "
+            "mcp_list / mcp_describe / mcp_call / mcp_connect:\n"
+            + json.dumps(
+                [
+                    {
+                        "id": str(row.get("id") or ""),
+                        "name": str(row.get("display_name") or row.get("id") or ""),
+                        "state": str(row.get("state") or ""),
+                        "tools": int(row.get("tool_count") or 0),
+                    }
+                    for row in connector_rows[:12]
+                    if isinstance(row, dict)
+                ],
+                ensure_ascii=False,
+            )
         )
     try:
         workers = await worker_history(str(session_id))

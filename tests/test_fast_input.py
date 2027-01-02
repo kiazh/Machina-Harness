@@ -90,6 +90,12 @@ else:
 
 
 def _write_executable(path: Path, source: str) -> Path:
+    if sys.platform == "win32":
+        py_path = path.with_suffix(".py")
+        py_path.write_text(source.replace("__PYTHON__", sys.executable), encoding="utf-8")
+        cmd_path = path.with_suffix(".cmd")
+        cmd_path.write_text(f'@echo off\r\n"{sys.executable}" "{py_path}" %*\r\n', encoding="utf-8")
+        return cmd_path
     path.write_text(source.replace("__PYTHON__", sys.executable), encoding="utf-8")
     path.chmod(0o755)
     return path
@@ -206,3 +212,82 @@ def test_live_apps_uses_fast_bounds_actions_and_skips_slow_driver_calls(tmp_path
     assert {"action": "global_key", "chord": "return"} in fast_rows
     fast_actions = [action for action in report["action_log"] if action.get("fast")]
     assert [action["command"] for action in fast_actions] == ["click", "type", "press"]
+
+
+def test_fast_input_windows_ps1_discovery_and_argv(tmp_path, monkeypatch):
+    import machina.tools.fast_input as fi
+
+    monkeypatch.delenv("MACHINA_MAKI_INPUT", raising=False)
+    monkeypatch.setenv("MACHINA_FAST_INPUT", "1")
+    monkeypatch.setenv("MACHINA_HOME", str(tmp_path / "home"))
+    monkeypatch.setattr(fi.sys, "platform", "win32")
+
+    assert fi.fast_input_enabled() is True
+    discovered = fi._helper_path()
+    assert discovered is not None
+    assert discovered.name == "MakiInput.ps1"
+    assert discovered.is_file()
+
+    monkeypatch.setattr(
+        fi.shutil,
+        "which",
+        lambda name: (
+            r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"
+            if name == "powershell.exe"
+            else None
+        ),
+    )
+    argv = fi._helper_argv(discovered)
+    assert argv[-3:] == ["-File", str(discovered), "-Server"]
+    assert "-NoProfile" in argv
+    assert "-NonInteractive" in argv
+
+    # Non-executable .ps1 file must still be recognized as usable on Windows.
+    ps1 = tmp_path / "MakiInput.ps1"
+    ps1.write_text("# stub\n", encoding="utf-8")
+    ps1.chmod(0o644)
+    client = fi.FastInput(ps1)
+    assert client.available is True
+
+
+def test_fast_input_timeout_recovers_cleanly_without_select(tmp_path, monkeypatch):
+    hanging = _write_executable(
+        tmp_path / "HangingInput",
+        "#!__PYTHON__\nimport sys, time\nfor _ in sys.stdin:\n    time.sleep(5)\n",
+    )
+    monkeypatch.setenv("MACHINA_MAKI_INPUT", str(hanging))
+    monkeypatch.setenv("MACHINA_FAST_INPUT", "1")
+    client = FastInput(hanging, timeout=0.15)
+    try:
+        assert client.click(1.0, 2.0) is False
+        assert client._proc is None  # timed-out helper was killed and cleared
+    finally:
+        client.close()
+
+
+def test_windows_maki_input_ps1_supports_full_maki_action_contract():
+    ps1 = (ROOT / "maki" / "native" / "windows" / "MakiInput.ps1").read_text(encoding="utf-8")
+    for required_action in (
+        '"open"',
+        '"navigate"',
+        '"key"',
+        '"type"',
+        '"move"',
+        '"click"',
+        '"scroll"',
+        '"read"',
+        '"frontmost"',
+        '"global_move"',
+        '"global_click"',
+        '"global_type"',
+        '"global_key"',
+        '"global_scroll"',
+        '"capture_bmp"',
+        '"capture_jpeg"',
+        '"paint_batch"',
+    ):
+        assert required_action in ps1, f"MakiInput.ps1 missing {required_action}"
+    assert "RIGHTDOWN" in ps1 and "RIGHTUP" in ps1 and "HWHEEL" in ps1
+    assert "SetProcessDpiAwarenessContext" in ps1 and "SetProcessDPIAware" in ps1
+    assert "$request.actions" in ps1 and "elapsedMs" in ps1 and "count = $done" in ps1
+    assert ps1.count("{") == ps1.count("}"), "unbalanced braces in MakiInput.ps1"

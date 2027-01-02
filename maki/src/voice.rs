@@ -2,7 +2,7 @@ use crate::state::{now_ms, AppState, VoiceSession};
 use crate::windows::{collapse_panel, emit_snapshot, set_notice, show_glance};
 use serde_json::Value;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::Command;
 use std::sync::Arc;
 use std::thread;
@@ -33,19 +33,9 @@ fn plist() -> &'static str {
 "#
 }
 
-fn mtime_secs(path: &Path) -> u64 {
-    fs::metadata(path)
-        .and_then(|m| m.modified())
-        .ok()
-        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
-}
-
-static VOICE_BUILD_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
 pub fn ensure_voice_ready(state: &AppState) -> Result<PathBuf, String> {
-    let _build_guard = VOICE_BUILD_LOCK
+    #[cfg(target_os = "macos")]
+    let _build_guard = crate::native::SWIFT_BUILD_LOCK
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     if state.platform == "win32" {
@@ -63,25 +53,39 @@ pub fn ensure_voice_ready(state: &AppState) -> Result<PathBuf, String> {
     let binary = contents.join("MacOS").join("MakiVoice");
     let plist_path = contents.join("Info.plist");
     let signature = contents.join("_CodeSignature").join("CodeResources");
+    let stamp = contents.join(".maki-source.sha256");
     fs::create_dir_all(binary.parent().unwrap()).map_err(|e| e.to_string())?;
     let wanted_plist = plist();
     let current_plist = fs::read_to_string(&plist_path).unwrap_or_default();
-    if current_plist != wanted_plist {
-        fs::write(&plist_path, wanted_plist).map_err(|e| e.to_string())?;
-    }
     let source = state.source_root().join("native").join("macos").join("MakiVoice.swift");
-    let mut rebuild = current_plist != wanted_plist || !signature.exists() || !binary.exists();
-    if !rebuild {
-        if mtime_secs(&binary) < mtime_secs(&source) || fs::metadata(&binary).map(|m| m.len() < 10_000).unwrap_or(true) {
-            rebuild = true;
-        }
-    }
+    let source_bytes = fs::read(&source).map_err(|_| "MakiVoice.swift is missing".to_string())?;
+    let mut hash_input = Vec::with_capacity(source_bytes.len() + wanted_plist.len() + 24);
+    hash_input.extend_from_slice(b"maki-voice-v2\0");
+    hash_input.extend_from_slice(wanted_plist.as_bytes());
+    hash_input.push(0);
+    hash_input.extend_from_slice(&source_bytes);
+    let expected_hash = crate::native::sha256_hex(&hash_input);
+    let rebuild = current_plist != wanted_plist
+        || crate::native::helper_needs_rebuild(
+            &binary,
+            &stamp,
+            &expected_hash,
+            10_000,
+            Some(&signature),
+        );
     if rebuild {
+        if current_plist != wanted_plist {
+            fs::write(&plist_path, wanted_plist).map_err(|e| e.to_string())?;
+        }
+        let mod_cache = state.home.join("cache").join("swift-module-cache");
+        let _ = fs::create_dir_all(&mod_cache);
         let output = Command::new("/usr/bin/swiftc")
             .args([
                 "-O",
                 "-swift-version",
                 "5",
+                "-module-cache-path",
+                mod_cache.to_string_lossy().as_ref(),
                 "-framework",
                 "Speech",
                 "-framework",
@@ -100,11 +104,106 @@ pub fn ensure_voice_ready(state: &AppState) -> Result<PathBuf, String> {
                 String::from_utf8_lossy(&output.stderr).chars().rev().take(300).collect::<String>().chars().rev().collect::<String>()
             ));
         }
+        // Stable identifier-based designated requirement keeps macOS TCC
+        // Microphone & Speech Recognition grants intact across upgrades.
         let _ = Command::new("/usr/bin/codesign")
-            .args(["--force", "--sign", "-", app_dir.to_string_lossy().as_ref()])
+            .args([
+                "--force",
+                "--deep",
+                "--sign",
+                "-",
+                "--identifier",
+                "com.machina.maki.voice",
+                "--requirements",
+                "=designated => identifier \"com.machina.maki.voice\"",
+                app_dir.to_string_lossy().as_ref(),
+            ])
             .output();
+        crate::native::write_stamp(&stamp, &expected_hash);
     }
     Ok(app_dir)
+}
+
+/// Read-only probe of Microphone and Speech Recognition authorization without
+/// showing any system permission prompt.
+pub fn probe_voice_permissions(state: &AppState, build_if_missing: bool) -> Option<(String, String)> {
+    run_voice_permission_flag(state, "--check-permissions", build_if_missing)
+}
+
+/// Request native macOS Microphone + Speech Recognition authorization dialogs
+/// when status is `notDetermined`, returning the updated statuses immediately.
+pub fn request_voice_permissions(state: &AppState) -> Option<(String, String)> {
+    if state.platform == "darwin" {
+        run_voice_permission_flag(state, "--request-permissions", true)
+    } else {
+        probe_voice_permissions(state, false)
+    }
+}
+
+fn run_voice_permission_flag(
+    state: &AppState,
+    mac_flag: &str,
+    build_if_missing: bool,
+) -> Option<(String, String)> {
+    let output = if state.platform == "darwin" {
+        let binary = state
+            .home
+            .join("maki-bin")
+            .join("MakiVoice.app")
+            .join("Contents")
+            .join("MacOS")
+            .join("MakiVoice");
+        if build_if_missing {
+            if ensure_voice_ready(state).is_err() || !binary.is_file() {
+                return None;
+            }
+        } else if !binary.is_file() {
+            return None;
+        }
+        Command::new(&binary)
+            .arg(mac_flag)
+            .output()
+            .ok()?
+    } else if state.platform == "win32" {
+        let script = state.source_root().join("native").join("windows").join("MakiVoice.ps1");
+        if !script.is_file() {
+            return None;
+        }
+        let mut cmd = Command::new("powershell.exe");
+        cmd.args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-File",
+            script.to_string_lossy().as_ref(),
+            "-CheckPermissions",
+        ]);
+        #[cfg(target_os = "windows")]
+        {
+            use std::os::windows::process::CommandExt;
+            cmd.creation_flags(0x08000000);
+        }
+        cmd.output().ok()?
+    } else {
+        return None;
+    };
+    if !output.status.success() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&output.stdout);
+    for line in text.lines().rev() {
+        let trimmed = line.trim();
+        if !trimmed.starts_with('{') {
+            continue;
+        }
+        if let Ok(parsed) = serde_json::from_str::<Value>(trimmed) {
+            let mic = parsed.get("microphone").and_then(|v| v.as_str()).unwrap_or("unknown");
+            let speech = parsed.get("speech").and_then(|v| v.as_str()).unwrap_or("unknown");
+            return Some((mic.to_string(), speech.to_string()));
+        }
+    }
+    None
 }
 
 fn cleanup_session(session: &VoiceSession) {
@@ -133,13 +232,17 @@ fn kill_helper(session: &VoiceSession, platform: &str) {
         if pid.is_empty() || pid.len() > 10 || !pid.chars().all(|ch| ch.is_ascii_digit()) {
             return;
         }
-        if let Ok(mut child) = Command::new("taskkill")
-            .args(["/PID", pid, "/T", "/F"])
+        let mut cmd = Command::new("taskkill");
+        cmd.args(["/PID", pid, "/T", "/F"])
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .spawn()
+            .stderr(std::process::Stdio::null());
+        #[cfg(target_os = "windows")]
         {
+            use std::os::windows::process::CommandExt;
+            cmd.creation_flags(0x08000000);
+        }
+        if let Ok(mut child) = cmd.spawn() {
             std::thread::spawn(move || {
                 let _ = child.wait();
             });
@@ -180,10 +283,58 @@ fn unregister_escape(app: &AppHandle, state: &Arc<AppState>) {
 
 fn reset_voice(core: &mut crate::state::Core) {
     core.voice.active = false;
+    core.voice.continuous = false;
     core.voice.starting = false;
     core.voice.finishing = false;
     core.voice.transcript.clear();
+    core.voice.last_utterance_seq = 0;
     core.voice.permission.clear();
+}
+
+fn is_voice_exit_phrase(text: &str) -> bool {
+    let cleaned: String = text
+        .trim()
+        .to_lowercase()
+        .chars()
+        .map(|c| if c.is_alphanumeric() || c.is_whitespace() { c } else { ' ' })
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    matches!(
+        cleaned.as_str(),
+        "exit voice"
+            | "exit voice mode"
+            | "end voice"
+            | "end voice mode"
+            | "leave voice"
+            | "leave voice mode"
+            | "stop listening"
+            | "turn off voice"
+            | "turn off mic"
+            | "close mic"
+            | "mute mic"
+            | "hang up"
+            | "bye maki"
+            | "goodbye maki"
+    )
+}
+
+fn extract_committed_utterance(payload: &Value, last_seq: u64) -> Option<(u64, String)> {
+    let seq = payload.get("utteranceSeq").and_then(|v| v.as_u64()).unwrap_or(0);
+    if seq <= last_seq {
+        return None;
+    }
+    let text = payload
+        .get("utterance")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    if text.is_empty() {
+        return None;
+    }
+    Some((seq, text))
 }
 
 pub fn voice_start(app: &AppHandle, state: &Arc<AppState>) {
@@ -201,7 +352,11 @@ pub fn voice_start(app: &AppHandle, state: &Arc<AppState>) {
         let generation = core.voice.generation.wrapping_add(1).max(1);
         core.voice.generation = generation;
         core.voice.active = true;
+        core.voice.continuous = true;
         core.voice.starting = true;
+        core.voice.last_utterance_seq = 0;
+        core.voice.last_sent_text.clear();
+        core.voice.last_sent_at = 0;
         core.voice.error.clear();
         core.voice.cancel_start = false;
         core.voice.session = None;
@@ -259,28 +414,38 @@ pub fn voice_start(app: &AppHandle, state: &Arc<AppState>) {
                     "--max-seconds",
                     "30",
                     "--silence",
-                    "1.5",
+                    "1.1",
+                    "--continuous",
                 ])
                 .spawn()
         } else {
-            Command::new("powershell.exe")
-                .args([
-                    "-NoProfile",
-                    "-NonInteractive",
-                    "-ExecutionPolicy",
-                    "Bypass",
-                    "-File",
-                    helper.to_string_lossy().as_ref(),
-                    "-Out",
-                    out_path.to_string_lossy().as_ref(),
-                    "-Stop",
-                    stop_path.to_string_lossy().as_ref(),
-                    "-MaxSeconds",
-                    "30",
-                    "-SilenceSeconds",
-                    "1.5",
-                ])
-                .spawn()
+            let mut cmd = Command::new("powershell.exe");
+            cmd.args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-File",
+                helper.to_string_lossy().as_ref(),
+                "-Out",
+                out_path.to_string_lossy().as_ref(),
+                "-Stop",
+                stop_path.to_string_lossy().as_ref(),
+                "-MaxSeconds",
+                "30",
+                "-SilenceSeconds",
+                "1.1",
+                "-Continuous",
+            ])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+            #[cfg(target_os = "windows")]
+            {
+                use std::os::windows::process::CommandExt;
+                cmd.creation_flags(0x08000000);
+            }
+            cmd.spawn()
         };
         match spawned {
             Ok(mut child) => {
@@ -366,9 +531,16 @@ pub fn voice_cancel(app: &AppHandle, state: &Arc<AppState>) {
 }
 
 pub fn toggle_voice(app: &AppHandle, state: &Arc<AppState>) {
-    let active = state.core.lock().unwrap().voice.active;
+    let (active, has_pending_speech) = {
+        let core = state.core.lock().unwrap();
+        (core.voice.active, !core.voice.transcript.trim().is_empty())
+    };
     if active {
-        voice_stop(app, state);
+        if has_pending_speech {
+            voice_stop(app, state);
+        } else {
+            voice_cancel(app, state);
+        }
     } else {
         voice_start(app, state);
     }
@@ -459,7 +631,7 @@ fn truncate(text: &str, max: usize) -> String {
 
 pub fn voice_tick(app: &AppHandle, state: &Arc<AppState>) {
     let now = now_ms();
-    let (session, phase) = {
+    let (session, phase, continuous, last_seq) = {
         let core = state.core.lock().unwrap();
         let Some(session) = core.voice.session.clone() else { return };
         (
@@ -470,6 +642,8 @@ pub fn voice_tick(app: &AppHandle, state: &Arc<AppState>) {
                 core.voice.transcript.clone(),
                 core.voice.session.as_ref().and_then(|s| s.stop_requested_ms),
             ),
+            core.voice.continuous,
+            core.voice.last_utterance_seq,
         )
     };
     let payload = fs::read_to_string(&session.out_path)
@@ -496,7 +670,9 @@ pub fn voice_tick(app: &AppHandle, state: &Arc<AppState>) {
     };
     let state_name = payload.get("state").and_then(|v| v.as_str()).unwrap_or("");
     let text = payload.get("transcript").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
-    if now.saturating_sub(session.started_ms) > 55_000 {
+    let is_continuous = continuous
+        || payload.get("continuous").and_then(|v| v.as_bool()).unwrap_or(false);
+    if !is_continuous && now.saturating_sub(session.started_ms) > 55_000 {
         kill_helper(&session, &state.platform);
         let transcript = if text.is_empty() { phase.2.clone() } else { text };
         if transcript.is_empty() {
@@ -518,20 +694,64 @@ pub fn voice_tick(app: &AppHandle, state: &Arc<AppState>) {
             return;
         }
     }
+    // In continuous conversational voice mode, committed utterances arrive via
+    // utteranceSeq without closing the mic; dispatch immediately (or steer a
+    // live turn/worker) and stay listening for the next sentence.
+    if let Some((seq, utterance)) = extract_committed_utterance(&payload, last_seq) {
+        if is_voice_exit_phrase(&utterance) {
+            voice_cancel(app, state);
+            set_notice(app, state, "Voice off.", 2200);
+            return;
+        }
+        {
+            let mut core = state.core.lock().unwrap();
+            core.voice.last_utterance_seq = seq;
+            core.voice.transcript = text.clone();
+            core.voice.last_sent_text = utterance.clone();
+            core.voice.last_sent_at = now;
+            core.notice = None;
+            core.mark_hot(now, 25_000);
+        }
+        emit_snapshot(app, state);
+        crate::turns::submit_prompt(app, state, utterance);
+        return;
+    }
     match state_name {
         "done" => {
+            if is_continuous && text.is_empty() {
+                // Clean exit after user stopped live voice mode with nothing pending.
+                voice_cancel(app, state);
+                return;
+            }
             let final_text = if text.is_empty() { phase.2 } else { text };
             finish_voice(app, state, Ok(final_text));
         }
         "error" => {
             let error = payload.get("error").and_then(|v| v.as_str()).unwrap_or("Voice input failed.").to_string();
             let permission = payload.get("permission").and_then(|v| v.as_str()).unwrap_or("").to_string();
+            if permission == "microphone" || permission == "speech" {
+                let mut core = state.core.lock().unwrap();
+                let changed = if permission == "microphone" {
+                    core.perms.record_voice_status(Some("denied"), None)
+                } else {
+                    core.perms.record_voice_status(None, Some("denied"))
+                };
+                if changed {
+                    core.perms.save(&state.home);
+                }
+            }
             finish_voice(app, state, Err((error, permission)));
         }
         "starting" | "listening" | "finishing" => {
             let mut changed = false;
             {
                 let mut core = state.core.lock().unwrap();
+                if state_name == "listening" {
+                    if core.perms.record_voice_status(Some("authorized"), Some("authorized")) {
+                        core.perms.save(&state.home);
+                        changed = true;
+                    }
+                }
                 let starting = state_name == "starting";
                 let finishing = state_name == "finishing";
                 if core.voice.starting != starting {
@@ -542,7 +762,7 @@ pub fn voice_tick(app: &AppHandle, state: &Arc<AppState>) {
                     core.voice.finishing = finishing;
                     changed = true;
                 }
-                if !text.is_empty() && core.voice.transcript != text {
+                if core.voice.transcript != text {
                     core.voice.transcript = text;
                     changed = true;
                 }
@@ -552,5 +772,41 @@ pub fn voice_tick(app: &AppHandle, state: &Arc<AppState>) {
             }
         }
         _ => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn voice_exit_phrases_match_explicit_commands_only() {
+        assert!(is_voice_exit_phrase("exit voice mode"));
+        assert!(is_voice_exit_phrase("Stop listening."));
+        assert!(is_voice_exit_phrase("hang up!"));
+        assert!(is_voice_exit_phrase("bye maki"));
+        assert!(!is_voice_exit_phrase("play marvel rivals for me"));
+        assert!(!is_voice_exit_phrase("oh lol idk if this is against tos"));
+        assert!(!is_voice_exit_phrase("stop the worker"));
+    }
+
+    #[test]
+    fn continuous_utterance_extraction_advances_monotonically() {
+        let p1 = json!({"state": "listening", "continuous": true, "utteranceSeq": 1, "utterance": "play marvel rivals"});
+        assert_eq!(extract_committed_utterance(&p1, 0), Some((1, "play marvel rivals".into())));
+        // Polling the same seq again must not double-send.
+        assert_eq!(extract_committed_utterance(&p1, 1), None);
+
+        // Next conversational steer advances seq cleanly.
+        let p2 = json!({"state": "listening", "continuous": true, "utteranceSeq": 2, "utterance": "oh lol idk if this is against tos"});
+        assert_eq!(
+            extract_committed_utterance(&p2, 1),
+            Some((2, "oh lol idk if this is against tos".into()))
+        );
+
+        // Blank utterances are ignored.
+        let blank = json!({"state": "listening", "continuous": true, "utteranceSeq": 3, "utterance": "   "});
+        assert_eq!(extract_committed_utterance(&blank, 2), None);
     }
 }

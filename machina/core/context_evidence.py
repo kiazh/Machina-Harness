@@ -362,9 +362,7 @@ async def collect_archive_evidence(
         # whole-message archive lookup, but still apply the same bounded merge
         # and in-window de-duplication as focused hits.
         archive_hits = await asyncio.wait_for(
-            context_manager.search_archive_text(
-                session_id, user_message, boundary_id=boundary_id
-            ),
+            context_manager.search_archive_text(session_id, user_message, boundary_id=boundary_id),
             timeout=5,
         )
         return merge_archive_hits(

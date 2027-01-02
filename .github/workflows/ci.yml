@@ -384,22 +384,24 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
-      - name: Check Windows installer syntax
+      - name: Check Windows PowerShell syntax
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          $errors = $null
-          $tokens = $null
-          [void][System.Management.Automation.Language.Parser]::ParseFile(
-            (Join-Path $PWD 'install.ps1'),
-            [ref]$tokens,
-            [ref]$errors
-          )
-          if ($errors.Count -gt 0) {
-            $errors | Format-List * | Out-String | Write-Host
-            throw "install.ps1 has PowerShell parse errors"
+          foreach ($rel in @('install.ps1', 'maki/native/windows/MakiInput.ps1', 'maki/native/windows/MakiVoice.ps1')) {
+            $errors = $null
+            $tokens = $null
+            [void][System.Management.Automation.Language.Parser]::ParseFile(
+              (Join-Path $PWD $rel),
+              [ref]$tokens,
+              [ref]$errors
+            )
+            if ($errors.Count -gt 0) {
+              $errors | Format-List * | Out-String | Write-Host
+              throw "$rel has PowerShell parse errors"
+            }
+            Write-Host "$rel parsed cleanly"
           }
-          Write-Host "install.ps1 parsed cleanly"
       - name: Set up Python 3.11
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
@@ -434,7 +436,27 @@ jobs:
           tests/test_resident_channel_transports.py
           tests/test_resident_token.py
           tests/test_life_workspace_policy.py
+          tests/test_fast_input.py
           -q -p no:cacheprovider
+
+  maki-desktop:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        os: [windows-latest, macos-latest]
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: maki
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+      - name: Check and test Maki desktop
+        run: cargo test --all-targets
 
   native-notch:
     runs-on: macos-latest

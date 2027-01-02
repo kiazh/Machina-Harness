@@ -113,7 +113,8 @@ fn unquote(text: &str) -> Option<String> {
     let trimmed = text.trim();
     let pairs = [('"', '"'), ('\'', '\''), ('“', '”')];
     for (open, close) in pairs {
-        if trimmed.starts_with(open) && trimmed.ends_with(close) && trimmed.len() >= 2 {
+        let min_len = open.len_utf8() + close.len_utf8();
+        if trimmed.len() >= min_len && trimmed.starts_with(open) && trimmed.ends_with(close) {
             return Some(trimmed[open.len_utf8()..trimmed.len() - close.len_utf8()].to_string());
         }
     }

@@ -65,11 +65,11 @@ fn request_id() -> String {
 
 fn friendly_error(error: &GatewayError) -> &'static str {
     if error.is_busy() {
-        "Give me a second. I’m in the middle of something."
+        "Hold up, mid-task."
     } else if error.kind == "network" || error.kind == "auth" {
-        "Can’t reach the brain from here. Try again."
+        "Can’t reach the backend right now. Try again."
     } else {
-        "That didn’t work. I have notes."
+        "That blew up — check the log."
     }
 }
 
@@ -162,8 +162,9 @@ fn should_settle(
     hover_inside: bool,
     local_busy: bool,
     queue_empty: bool,
+    voice_active: bool,
 ) -> bool {
-    if presence_view != "bar" || local_busy || !queue_empty {
+    if presence_view != "bar" || local_busy || !queue_empty || voice_active {
         return false;
     }
     match shell {
@@ -186,6 +187,7 @@ fn schedule_settle(app: AppHandle, state: Arc<AppState>, delay_ms: u64) {
                 core.hover_inside,
                 core.local_turn.is_some(),
                 core.prompt_queue.is_empty(),
+                core.voice.active,
             )
         };
         if should {
@@ -288,22 +290,32 @@ fn run_turn(app: AppHandle, state: Arc<AppState>, text: String, started_ms: u64,
         );
         return;
     };
-    // Remember which assistant entries already existed so a reply poll can
-    // never mistake an older answer for this turn's response. If history is
-    // unavailable we mark the known set as unknown (None) and disable the
-    // identity-based fallbacks below.
-    let known_assistant_ids: Option<std::collections::HashSet<String>> = match state
-        .gateway
-        .call("session.history", json!({"sessionId": session_id, "limit": 40}))
-    {
-        Ok(before) => before.get("entries").and_then(|v| v.as_array()).map(|entries| {
-            entries
-                .iter()
-                .filter(|entry| entry_role(entry) == "assistant")
-                .filter_map(entry_id)
-                .collect()
-        }),
-        Err(_) => None,
+    let lookup_by_turn = {
+        let core = state.core.lock().unwrap();
+        core.status
+            .as_ref()
+            .and_then(|status| status.get("replyByTurn").and_then(|v| v.as_bool()))
+            .unwrap_or(true)
+    };
+    // Only pre-fetch session.history when talking to a legacy gateway without
+    // turn-keyed `resident.reply`. Skipping this on modern gateways removes an
+    // entire blocking HTTP + Postgres round-trip before every user prompt.
+    let known_assistant_ids: Option<std::collections::HashSet<String>> = if lookup_by_turn {
+        None
+    } else {
+        match state
+            .gateway
+            .call("session.history", json!({"sessionId": session_id, "limit": 40}))
+        {
+            Ok(before) => before.get("entries").and_then(|v| v.as_array()).map(|entries| {
+                entries
+                    .iter()
+                    .filter(|entry| entry_role(entry) == "assistant")
+                    .filter_map(entry_id)
+                    .collect()
+            }),
+            Err(_) => None,
+        }
     };
     if !turn_is_current(&state.core.lock().unwrap(), generation) {
         return;
@@ -389,16 +401,16 @@ fn run_turn(app: AppHandle, state: Arc<AppState>, text: String, started_ms: u64,
         });
         return;
     }
-    let lookup_by_turn = {
-        let core = state.core.lock().unwrap();
-        core.status
-            .as_ref()
-            .and_then(|status| status.get("replyByTurn").and_then(|v| v.as_bool()))
-            .unwrap_or(true)
-    };
     let mut reply_entry: Option<Value> = None;
-    for attempt in 0..1400 {
-        thread::sleep(Duration::from_millis(if attempt == 0 { 70 } else { 110 }));
+    for attempt in 0..1600 {
+        let wait_ms = if attempt < 40 {
+            35
+        } else if attempt < 160 {
+            55
+        } else {
+            90
+        };
+        thread::sleep(Duration::from_millis(wait_ms));
         {
             let core = state.core.lock().unwrap();
             if !turn_is_current(&core, generation) {
@@ -790,7 +802,7 @@ pub fn submit_prompt(app: &AppHandle, state: &Arc<AppState>, raw: String) {
                 .and_then(|value| value.get("steered").and_then(|v| v.as_u64()))
                 .unwrap_or(0);
             if steered > 0 {
-                crate::windows::set_notice(&app, &state, "Sent to the worker.", 2600);
+                crate::windows::set_notice(&app, &state, "Steering the worker…", 2200);
                 crate::threads::nudge();
                 crate::poller::nudge();
             } else {
@@ -818,8 +830,8 @@ pub fn submit_prompt(app: &AppHandle, state: &Arc<AppState>, raw: String) {
                 crate::windows::set_notice(
                     &app,
                     &state,
-                    "Sent. Maki will pick it up on the next step.",
-                    2600,
+                    "Got it — steering Maki.",
+                    2200,
                 );
             } else {
                 start_turn(&app, &state, steer_text);
@@ -958,12 +970,15 @@ mod tests {
 
     #[test]
     fn glance_settle_waits_while_pointer_is_inside() {
-        assert!(!should_settle("glance", "bar", true, false, true));
-        assert!(should_settle("glance", "bar", false, false, true));
-        assert!(should_settle("panel", "bar", true, false, true));
-        assert!(!should_settle("glance", "bar", false, true, true));
-        assert!(!should_settle("glance", "bar", false, false, false));
-        assert!(!should_settle("compact", "bar", false, false, true));
+        assert!(!should_settle("glance", "bar", true, false, true, false));
+        assert!(should_settle("glance", "bar", false, false, true, false));
+        assert!(should_settle("panel", "bar", true, false, true, false));
+        assert!(!should_settle("glance", "bar", false, true, true, false));
+        assert!(!should_settle("glance", "bar", false, false, false, false));
+        assert!(!should_settle("compact", "bar", false, false, true, false));
+        // Live voice mode must never collapse the surface mid-conversation.
+        assert!(!should_settle("glance", "bar", false, false, true, true));
+        assert!(!should_settle("panel", "bar", false, false, true, true));
     }
 
     #[test]

@@ -594,6 +594,30 @@ async def _stop_hook_guard(agent: BaseReActAgent, state: TurnState) -> bool:
     return True
 
 
+async def _maybe_nudge_unbacked_claim(
+    agent: BaseReActAgent,
+    state: TurnState,
+    content: str,
+    user_message: str,
+) -> bool:
+    """Nudge once when a final reply claims unbacked delegation or inaction."""
+    if state.repair_nudges >= 1:
+        return False
+    unbacked_claim = _claims_unbacked_delegation(content, state.tool_calls_made)
+    unbacked_coordinator = _coordinator_acknowledges_without_action(
+        agent, content, user_message, state.tool_calls_made
+    )
+    if not (unbacked_claim or unbacked_coordinator):
+        return False
+    if unbacked_claim:
+        await _nudge_unbacked_delegation(agent, state, content)
+    else:
+        await _nudge_coordinator_action(agent, state, content)
+    state.note_repair_nudge()
+    state.advance_iteration()
+    return True
+
+
 async def finish_answer(
     agent: BaseReActAgent,
     state: TurnState,
@@ -618,7 +642,9 @@ async def finish_answer(
         # the next prepare_model_request (final_answer_taken is set) instead of
         # delivering what the model wrote.
         if not state.task_run.final_answer_taken:
-            if await _deliverable_answer_guard(agent, state) or await _stop_hook_guard(agent, state):
+            if await _deliverable_answer_guard(agent, state) or await _stop_hook_guard(
+                agent, state
+            ):
                 result.replanned = True
                 return
             if repair_guard is not None and await repair_guard(
@@ -646,17 +672,7 @@ async def finish_answer(
                 state.advance_iteration()
                 result.replanned = True
                 return
-            unbacked_claim = _claims_unbacked_delegation(content, state.tool_calls_made)
-            unbacked_coordinator = _coordinator_acknowledges_without_action(
-                agent, content, user_message, state.tool_calls_made
-            )
-            if (unbacked_claim or unbacked_coordinator) and state.repair_nudges < 1:
-                if unbacked_claim:
-                    await _nudge_unbacked_delegation(agent, state, content)
-                else:
-                    await _nudge_coordinator_action(agent, state, content)
-                state.note_repair_nudge()
-                state.advance_iteration()
+            if await _maybe_nudge_unbacked_claim(agent, state, content, user_message):
                 result.replanned = True
                 return
         outcome = "completed"

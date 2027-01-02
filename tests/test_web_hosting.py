@@ -192,7 +192,9 @@ def test_web_command_pairs_browser_and_phone_when_server_already_running(
         assert "sandbox" in scopes
         return "LOCAL-CODE" if label == "This browser" else "PHONE-CODE"
 
-    monkeypatch.setattr(web_cli, "probe_health", lambda *_a, **_k: {"status": "ok", "service": "machina"})
+    monkeypatch.setattr(
+        web_cli, "probe_health", lambda *_a, **_k: {"status": "ok", "service": "machina"}
+    )
     monkeypatch.setattr(web_cli, "mint_pairing_code_http", fake_mint)
     monkeypatch.setattr(web_cli, "_configured_api_key", lambda: "operator-secret")
     monkeypatch.setattr(web_cli, "_open_later", lambda *_a, **_k: None)
@@ -234,7 +236,9 @@ def test_web_command_pairs_browser_and_phone_when_server_already_running(
 def test_web_command_reports_missing_operator_key_when_pairing_existing_server(
     tmp_path, monkeypatch
 ) -> None:
-    monkeypatch.setattr(web_cli, "probe_health", lambda *_a, **_k: {"status": "ok", "service": "machina"})
+    monkeypatch.setattr(
+        web_cli, "probe_health", lambda *_a, **_k: {"status": "ok", "service": "machina"}
+    )
     monkeypatch.setattr(web_cli, "_configured_api_key", lambda: "")
     monkeypatch.setattr(web_cli, "fetch_running_meta", lambda *_a, **_k: None)
     monkeypatch.setattr(

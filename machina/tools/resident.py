@@ -655,7 +655,7 @@ async def _run_desktop_action(
     return {
         "pressed": "macOS accepted one press of the requested control. Verify any resulting change separately.",
         "changed": "The focused control changed before the press. No action was attempted.",
-        "permission": "Approve Accessibility for Machina Notch in macOS System Settings, then try again.",
+        "permission": "Approve Accessibility for Maki in macOS System Settings, then try again.",
         "unknown": "The app did not confirm the press. Check what happened before asking again.",
         "cancelled": "The request expired without a press. Keep the requested control focused after approval and try again.",
     }[result]

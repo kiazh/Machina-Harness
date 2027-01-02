@@ -2,21 +2,47 @@ use crate::state::{now_ms, AppState};
 use crate::windows::{self, emit_snapshot, send_overlay_command};
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager};
 
 static POLL_NUDGE: AtomicBool = AtomicBool::new(false);
 static KNOWLEDGE_NUDGE: AtomicBool = AtomicBool::new(false);
+static KNOWLEDGE_IN_FLIGHT: AtomicBool = AtomicBool::new(false);
 static SERVICE_RETRY_AT: AtomicU64 = AtomicU64::new(0);
+static IO_WAKE: OnceLock<(Mutex<bool>, Condvar)> = OnceLock::new();
+
+fn wake_io() {
+    let (lock, cvar) = IO_WAKE.get_or_init(|| (Mutex::new(false), Condvar::new()));
+    if let Ok(mut pending) = lock.lock() {
+        *pending = true;
+        cvar.notify_one();
+    }
+}
+
+fn wait_io(max_wait: Duration) {
+    let (lock, cvar) = IO_WAKE.get_or_init(|| (Mutex::new(false), Condvar::new()));
+    if let Ok(mut pending) = lock.lock() {
+        if !*pending {
+            let result = cvar.wait_timeout(pending, max_wait);
+            if let Ok((mut guard, _)) = result {
+                *guard = false;
+            }
+        } else {
+            *pending = false;
+        }
+    }
+}
 
 pub fn nudge() {
     POLL_NUDGE.store(true, Ordering::Relaxed);
+    wake_io();
 }
 
 pub fn nudge_knowledge() {
     KNOWLEDGE_NUDGE.store(true, Ordering::Relaxed);
+    wake_io();
 }
 
 fn event_id(event: &Value) -> Option<String> {
@@ -181,28 +207,73 @@ fn refresh_knowledge(app: &AppHandle, state: &Arc<AppState>) {
         if core.last_knowledge_at > 0 && now.saturating_sub(core.last_knowledge_at) < 700 {
             return;
         }
+        if KNOWLEDGE_IN_FLIGHT
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .is_err()
+        {
+            return;
+        }
         core.last_knowledge_at = now;
     }
-    let goals = call_safe(state, "resident.goal.list", json!({}));
-    let memories = call_safe(state, "resident.memory.get", json!({"limit": 24}));
-    let servers = call_safe(state, "mcp.list", json!({}));
-    let batches = call_safe(state, "resident.batch.list", json!({"limit": 8}));
-    {
-        let mut core = state.core.lock().unwrap();
-        if let Some(goals) = goals.and_then(|g| g.get("goals").and_then(|v| v.as_array()).cloned()) {
-            core.goals = goals;
+    let app = app.clone();
+    let state = state.clone();
+    // Run all 6 independent knowledge RPCs in parallel on a worker thread so
+    // latency drops from sum(t_i) to max(t_i) and the main IO poller never
+    // blocks status/event/prompt ticks while models or MCP connectors load.
+    thread::spawn(move || {
+        let (goals, memories, servers, catalog, model_info, batches) = thread::scope(|s| {
+            let h_goals = s.spawn(|| call_safe(&state, "resident.goal.list", json!({})));
+            let h_memories = s.spawn(|| call_safe(&state, "resident.memory.get", json!({"limit": 24})));
+            let h_servers = s.spawn(|| call_safe(&state, "mcp.list", json!({})));
+            let h_catalog = s.spawn(|| call_safe(&state, "mcp.catalog", json!({})));
+            let h_models = s.spawn(|| call_safe(&state, "resident.models.list", json!({})));
+            let h_batches = s.spawn(|| call_safe(&state, "resident.batch.list", json!({"limit": 8})));
+            (
+                h_goals.join().ok().flatten(),
+                h_memories.join().ok().flatten(),
+                h_servers.join().ok().flatten(),
+                h_catalog.join().ok().flatten(),
+                h_models.join().ok().flatten(),
+                h_batches.join().ok().flatten(),
+            )
+        });
+        {
+            let mut core = state.core.lock().unwrap();
+            if let Some(goals) = goals.and_then(|g| g.get("goals").and_then(|v| v.as_array()).cloned()) {
+                core.goals = goals;
+            }
+            if let Some(memories) = memories.and_then(|m| m.get("memory").and_then(|v| v.as_array()).cloned()) {
+                core.memories = memories;
+            }
+            if let Some(servers) = servers.and_then(|m| m.get("servers").and_then(|v| v.as_array()).cloned()) {
+                core.mcp_servers = servers;
+            }
+            if let Some(entries) = catalog.and_then(|c| c.get("entries").and_then(|v| v.as_array()).cloned()) {
+                core.mcp_catalog = entries;
+            }
+            if let Some(info) = model_info {
+                if let Some(providers) = info.get("providers").and_then(|v| v.as_array()).cloned() {
+                    core.providers = providers;
+                }
+                if let Some(models) = info.get("models").and_then(|v| v.as_array()).cloned() {
+                    core.models = models;
+                }
+                if let Some(mp) = info.get("modelsProvider").and_then(|v| v.as_str()) {
+                    core.models_provider = mp.to_string();
+                }
+                core.models_error = info
+                    .get("fetchError")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string();
+            }
+            if let Some(batches) = batches.and_then(|b| b.get("batches").and_then(|v| v.as_array()).cloned()) {
+                core.batches = batches;
+            }
         }
-        if let Some(memories) = memories.and_then(|m| m.get("memory").and_then(|v| v.as_array()).cloned()) {
-            core.memories = memories;
-        }
-        if let Some(servers) = servers.and_then(|m| m.get("servers").and_then(|v| v.as_array()).cloned()) {
-            core.mcp_servers = servers;
-        }
-        if let Some(batches) = batches.and_then(|b| b.get("batches").and_then(|v| v.as_array()).cloned()) {
-            core.batches = batches;
-        }
-    }
-    emit_snapshot(app, state);
+        KNOWLEDGE_IN_FLIGHT.store(false, Ordering::Release);
+        emit_snapshot(&app, &state);
+    });
 }
 
 fn poll_status(app: &AppHandle, state: &Arc<AppState>) {
@@ -218,6 +289,20 @@ fn poll_status(app: &AppHandle, state: &Arc<AppState>) {
                     || core.local_turn.is_some();
                 let status_changed = core.status.as_ref() != Some(&status);
                 core.status = Some(status.clone());
+                if let Some(mode) = status
+                    .pointer("/profile/autonomyMode")
+                    .and_then(|v| v.as_str())
+                    .and_then(crate::state::normalize_autonomy_mode)
+                {
+                    if core.settings.autonomy_mode.as_deref() != Some(mode.as_str()) {
+                        core.settings.autonomy_mode = Some(mode);
+                        core.settings.save(&state.home);
+                    }
+                }
+                let (acc, scr) = crate::native::os_permissions();
+                if core.perms.record_os_probe(acc, scr) {
+                    core.perms.save(&state.home);
+                }
                 let workers_active = core.active_workers() > 0;
                 if active || workers_active {
                     core.mark_hot(now, 25_000);
@@ -370,6 +455,7 @@ pub fn spawn(app: AppHandle, state: Arc<AppState>) {
             let mut next_status: u64 = 0;
             let mut next_events: u64 = 0;
             let mut next_knowledge: u64 = 0;
+            let mut next_control_perms: u64 = 0;
             let started_at = now_ms();
             let mut warmed = false;
             loop {
@@ -381,6 +467,8 @@ pub fn spawn(app: AppHandle, state: Arc<AppState>) {
                     if state.core.lock().unwrap().screen_grid.is_none() {
                         crate::placement::prefetch(&state);
                     }
+                    // Silently probe OS + voice permissions without prompting.
+                    crate::actions::refresh_permissions_async(app.clone(), state.clone(), false, false);
                 }
                 if POLL_NUDGE.swap(false, Ordering::Relaxed) {
                     next_status = 0;
@@ -390,15 +478,29 @@ pub fn spawn(app: AppHandle, state: Arc<AppState>) {
                     state.core.lock().unwrap().last_knowledge_at = 0;
                     next_knowledge = 0;
                 }
+                // While Control settings is visible, auto-refresh permissions
+                // every 2.5s so toggling macOS TCC updates badges live.
+                if now >= next_control_perms {
+                    let in_control = {
+                        let core = state.core.lock().unwrap();
+                        core.shell == "panel" && core.presence_view == "control"
+                    };
+                    if in_control {
+                        crate::actions::refresh_permissions_async(app.clone(), state.clone(), false, false);
+                        next_control_perms = now + 2500;
+                    } else {
+                        next_control_perms = now + 1000;
+                    }
+                }
                 if now >= next_status {
                     poll_status(&app, &state);
                     let now2 = now_ms();
                     let delay = if !live(&state) {
                         2500
                     } else if hot(&state) {
-                        650
+                        450
                     } else if shell_name(&state) == "panel" {
-                        3200
+                        2600
                     } else {
                         6000
                     };
@@ -410,9 +512,9 @@ pub fn spawn(app: AppHandle, state: Arc<AppState>) {
                     let delay = if !live(&state) {
                         3000
                     } else if hot(&state) {
-                        300
+                        220
                     } else if shell_name(&state) == "panel" {
-                        2800
+                        2200
                     } else {
                         7000
                     };
@@ -433,33 +535,29 @@ pub fn spawn(app: AppHandle, state: Arc<AppState>) {
                         crate::desktop::poll_pending(&app, &state, now);
                     }
                 }
-                thread::sleep(Duration::from_millis(20));
+                wait_io(Duration::from_millis(25));
             }
         });
     }
 
-    // Lightweight UI tick: pointer, hover, Maki cursor overlay, and voice.
+    // 120 Hz ProMotion UI tick: pointer gaze, hover hit-test, Maki cursor, voice.
     thread::spawn(move || {
-        let mut next_pointer: u64 = 0;
         let mut next_voice: u64 = 0;
         let mut last_pointer = (f64::MIN, f64::MIN);
+        let frame_step = Duration::from_millis(8);
+        let mut next_frame = Instant::now();
         loop {
             let now = now_ms();
             if now >= next_voice {
-                next_voice = now + 80;
+                next_voice = now + 64;
                 crate::voice::voice_tick(&app, &state);
             }
-            if now >= next_pointer {
-                next_pointer = now + 16;
-                if let Some((x, y)) = windows::presence_local_pointer(&app, &state) {
-                    if (x - last_pointer.0).abs() >= 0.4 || (y - last_pointer.1).abs() >= 0.4 {
-                        last_pointer = (x, y);
-                        let _ = app.emit_to("presence", "maki:pointer", json!({"x": x, "y": y}));
-                    }
-                    windows::poll_pointer_hover(&app, &state, x, y);
+            if let Some((x, y, driving)) = windows::tick_pointer_and_hover(&app, &state) {
+                if (x - last_pointer.0).abs() >= 0.4 || (y - last_pointer.1).abs() >= 0.4 {
+                    last_pointer = (x, y);
+                    let _ = app.emit_to("presence", "maki:pointer", json!({"x": x, "y": y}));
                 }
                 // Maki's own cursor follows the real pointer while Maki drives it.
-                let driving = state.core.lock().unwrap().cursor_active;
                 if driving {
                     let (first, hide_now) = {
                         let mut core = state.core.lock().unwrap();
@@ -500,7 +598,13 @@ pub fn spawn(app: AppHandle, state: Arc<AppState>) {
                     }
                 }
             }
-            thread::sleep(Duration::from_millis(8));
+            next_frame += frame_step;
+            let now_inst = Instant::now();
+            if next_frame > now_inst {
+                thread::sleep(next_frame - now_inst);
+            } else {
+                next_frame = now_inst;
+            }
         }
     });
 }

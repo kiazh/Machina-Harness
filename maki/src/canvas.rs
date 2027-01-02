@@ -112,7 +112,22 @@ fn webview_origin(window: &tauri::WebviewWindow) -> Result<(f64, f64), String> {
     Ok((x, y))
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "windows")]
+fn webview_origin(window: &tauri::WebviewWindow) -> Result<(f64, f64), String> {
+    // Win32 SetCursorPos takes physical screen pixels, and Tauri's
+    // inner_position() returns the exact physical client-area top-left.
+    if let Ok(inner) = window.inner_position() {
+        return Ok((inner.x as f64, inner.y as f64));
+    }
+    let outer_position = window.outer_position().map_err(|error| error.to_string())?;
+    let outer_size = window.outer_size().map_err(|error| error.to_string())?;
+    let inner_size = window.inner_size().map_err(|error| error.to_string())?;
+    let x = outer_position.x as f64 + (outer_size.width as f64 - inner_size.width as f64) / 2.0;
+    let y = outer_position.y as f64 + (outer_size.height as f64 - inner_size.height as f64);
+    Ok((x, y))
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 fn webview_origin(window: &tauri::WebviewWindow) -> Result<(f64, f64), String> {
     let scale = window.scale_factor().map_err(|error| error.to_string())?;
     let outer_position = window.outer_position().map_err(|error| error.to_string())?;
@@ -151,6 +166,7 @@ fn evaluate_plan(app: &AppHandle, variant: &str) -> Result<Vec<Value>, String> {
     // the webview's actual inner origin, not window.screenX (which WebKit
     // reports inconsistently for secondary windows).
     let scale = window.scale_factor().map_err(|error| error.to_string())?;
+    let coord_scale = if cfg!(target_os = "windows") { scale } else { 1.0 };
     let (origin_x, origin_y) = webview_origin(&window)?;
     for action in &mut actions {
         let kind = action.get("kind").and_then(|v| v.as_str()).unwrap_or("click");
@@ -161,8 +177,8 @@ fn evaluate_plan(app: &AppHandle, variant: &str) -> Result<Vec<Value>, String> {
                         if pair.len() >= 2 {
                             let x = pair[0].as_f64().unwrap_or(0.0);
                             let y = pair[1].as_f64().unwrap_or(0.0);
-                            pair[0] = json!(origin_x + x);
-                            pair[1] = json!(origin_y + y);
+                            pair[0] = json!(origin_x + x * coord_scale);
+                            pair[1] = json!(origin_y + y * coord_scale);
                         }
                     }
                 }
@@ -170,8 +186,8 @@ fn evaluate_plan(app: &AppHandle, variant: &str) -> Result<Vec<Value>, String> {
         } else if let Some(object) = action.as_object_mut() {
             let x = object.get("x").and_then(|v| v.as_f64()).unwrap_or(0.0);
             let y = object.get("y").and_then(|v| v.as_f64()).unwrap_or(0.0);
-            object.insert("x".into(), json!(origin_x + x));
-            object.insert("y".into(), json!(origin_y + y));
+            object.insert("x".into(), json!(origin_x + x * coord_scale));
+            object.insert("y".into(), json!(origin_y + y * coord_scale));
         }
     }
     if trace_enabled() {

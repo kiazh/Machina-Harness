@@ -102,6 +102,8 @@ export interface ModeResult {
 	mode: string;
 	backend: string;
 	scope?: string;
+	default?: string;
+	session_mode?: string | null;
 }
 
 export interface ApprovalInfo {

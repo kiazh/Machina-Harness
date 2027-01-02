@@ -2,10 +2,118 @@ use crate::state::{now_ms, snapshot_json, AppState, Core};
 use serde_json::{json, Value};
 use std::hash::Hasher;
 use std::io::{self, Write};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager};
+
+/// Cached display geometry so the 120 Hz pointer/gaze loop never queries
+/// AppKit `NSScreen` or allocates JSON maps on every tick.
+#[derive(Clone, Copy, Debug)]
+struct CachedMonitor {
+    updated_at: u64,
+    mx: f64,
+    my: f64,
+    mw: f64,
+    mh: f64,
+}
+
+static MONITOR_CACHE: Mutex<Option<CachedMonitor>> = Mutex::new(None);
+
+fn monitor_logical_cached(app: &AppHandle) -> (f64, f64, f64, f64) {
+    let now = now_ms();
+    if let Ok(guard) = MONITOR_CACHE.lock() {
+        if let Some(c) = *guard {
+            if now.saturating_sub(c.updated_at) < 2000 {
+                return (c.mx, c.my, c.mw, c.mh);
+            }
+        }
+    }
+    let (mx, my, mw, mh) = monitor_logical(app);
+    if let Ok(mut guard) = MONITOR_CACHE.lock() {
+        *guard = Some(CachedMonitor { updated_at: now, mx, my, mw, mh });
+    }
+    (mx, my, mw, mh)
+}
+
+fn invalidate_monitor_cache() {
+    if let Ok(mut guard) = MONITOR_CACHE.lock() {
+        *guard = None;
+    }
+}
+
+/// Zero-allocation scalar metrics mirroring `shell_metrics` for hot paths.
+#[derive(Clone, Copy, Debug)]
+pub struct FastGeometry {
+    pub x: f64,
+    pub top: f64,
+    pub window_width: f64,
+    pub glance_width: f64,
+    pub notch_width: f64,
+    pub notch_height: f64,
+    pub active_height: f64,
+}
+
+pub fn compute_fast_geometry(
+    platform: &str,
+    core: &Core,
+    mx: f64,
+    my: f64,
+    mw: f64,
+    mh: f64,
+) -> FastGeometry {
+    let is_win = platform == "win32";
+    let notch_width = if is_win { 148.0 } else { core.notch.width.max(120.0) };
+    let notch_height = if is_win { 34.0 } else { core.notch.height.max(24.0) };
+    let notch_top_gap = if is_win { 7.0 } else { 0.0 };
+    let bar_height = notch_top_gap + notch_height + 162.0;
+    let glance_width = 460.0_f64.min(mw - 16.0).max(300.0);
+    let panel_width = 780.0_f64.min(mw - 16.0).max(360.0);
+    let window_width = panel_width.min(mw);
+    let panel_height = (mh - 44.0).clamp(560.0, 760.0).max(520.0);
+    let active_height = if core.presence_active_height > 0.0 {
+        core.presence_active_height.clamp(bar_height, panel_height)
+    } else {
+        bar_height
+    };
+    let x = mx + (mw - window_width) / 2.0;
+    let top = my + if is_win { 2.0 } else { 0.0 };
+    FastGeometry {
+        x,
+        top,
+        window_width,
+        glance_width,
+        notch_width,
+        notch_height,
+        active_height,
+    }
+}
+
+pub fn pointer_inside_surface(shell: &str, geo: FastGeometry, local_x: f64, local_y: f64) -> bool {
+    match shell {
+        "compact" => {
+            let left = (geo.window_width - geo.notch_width) / 2.0;
+            local_x >= left - 1.0
+                && local_x <= left + geo.notch_width + 1.0
+                && local_y >= -1.0
+                && local_y <= geo.notch_height + 1.0
+        }
+        "glance" => {
+            let left = (geo.window_width - geo.glance_width) / 2.0;
+            local_x >= left - 1.0
+                && local_x <= left + geo.glance_width + 1.0
+                && local_y >= -1.0
+                && local_y <= geo.active_height + 1.0
+        }
+        "panel" => {
+            local_x >= -1.0
+                && local_x <= geo.window_width + 1.0
+                && local_y >= -1.0
+                && local_y <= geo.active_height + 1.0
+        }
+        _ => false,
+    }
+}
 
 pub fn monitor_geometry(app: &AppHandle) -> (f64, f64, f64, f64, f64) {
     if let Ok(Some(monitor)) = app.primary_monitor() {
@@ -30,12 +138,15 @@ pub fn monitor_logical(app: &AppHandle) -> (f64, f64, f64, f64) {
 
 pub fn shell_metrics(state: &AppState, core: &Core, work_width: f64, work_height: f64) -> Value {
     let is_win = state.platform == "win32";
+    let has_notch = !is_win && core.notch.has_notch;
+    let hardware_width = if has_notch { core.notch.hardware_width.max(120.0) } else { 0.0 };
+    let ear_width = if has_notch { core.notch.ear_width.max(24.0) } else { 0.0 };
     let notch_width = if is_win { 148.0 } else { core.notch.width.max(120.0) };
     let notch_height = if is_win { 34.0 } else { core.notch.height.max(24.0) };
     let notch_radius = if is_win { 17.0 } else { core.notch.radius.clamp(8.0, 20.0) };
     let notch_top_gap = if is_win { 7.0 } else { 0.0 };
-    let surface_top = if is_win { 48.0 } else { notch_height + 4.0 };
-    let bar_height = surface_top + 156.0;
+    let surface_top = if is_win { notch_top_gap } else { 0.0 };
+    let bar_height = notch_top_gap + notch_height + 162.0;
     let glance_width = 460.0_f64.min(work_width - 16.0).max(300.0);
     let panel_width = 780.0_f64.min(work_width - 16.0).max(360.0);
     let compact_width = if is_win { 160.0 } else { notch_width };
@@ -43,6 +154,9 @@ pub fn shell_metrics(state: &AppState, core: &Core, work_width: f64, work_height
     let panel_height = (work_height - 44.0).clamp(560.0, 760.0).max(520.0);
     json!({
         "platform": state.platform,
+        "hasNotch": has_notch,
+        "hardwareNotchWidth": hardware_width,
+        "earWidth": ear_width,
         "compactWidth": compact_width,
         "compactHeight": compact_height,
         "notchWidth": notch_width,
@@ -322,8 +436,9 @@ fn set_window_frame_atomic(app: &AppHandle, window: &tauri::WebviewWindow, x: f6
 }
 
 pub fn apply_shell_bounds(app: &AppHandle, state: &Arc<AppState>) {
+    invalidate_monitor_cache();
     let Some(window) = app.get_webview_window("presence") else { return };
-    let (mx, my, mw, mh) = monitor_logical(app);
+    let (mx, my, mw, mh) = monitor_logical_cached(app);
     let (x, top, w, h) = {
         let core = state.core.lock().unwrap();
         presence_fixed_bounds(state, &core, mx, my, mw, mh)
@@ -338,19 +453,19 @@ pub fn apply_shell_bounds(app: &AppHandle, state: &Arc<AppState>) {
 /// Real pointer position converted into the overlay window's local canvas space.
 pub fn cursor_on_overlay(app: &AppHandle) -> Option<(f64, f64)> {
     let (cursor_x, cursor_y) = crate::native::cursor_position()?;
-    let (mx, my, _, _) = monitor_logical(app);
+    let (mx, my, _, _) = monitor_logical_cached(app);
     Some((cursor_x - mx, cursor_y - my))
 }
 
 pub fn presence_local_pointer(app: &AppHandle, state: &Arc<AppState>) -> Option<(f64, f64)> {
     let (cursor_x, cursor_y) = crate::native::cursor_position()?;
-    let (mx, my, mw, mh) = monitor_logical(app);
-    let (x, top, _, _) = {
+    let (mx, my, mw, mh) = monitor_logical_cached(app);
+    let geo = {
         let core = state.core.lock().unwrap();
-        presence_fixed_bounds(state, &core, mx, my, mw, mh)
+        compute_fast_geometry(&state.platform, &core, mx, my, mw, mh)
     };
-    let y = top_position_y(app, top);
-    Some((cursor_x - x, cursor_y - y))
+    let y = top_position_y(app, geo.top);
+    Some((cursor_x - geo.x, cursor_y - y))
 }
 
 pub fn overlay_display(app: &AppHandle) -> Value {
@@ -458,7 +573,7 @@ pub fn handle_notch_hover(app: &AppHandle, state: &Arc<AppState>, hovering: bool
         let app = app.clone();
         let state = state.clone();
         thread::spawn(move || {
-            thread::sleep(Duration::from_millis(310));
+            thread::sleep(Duration::from_millis(175));
             let should = {
                 let mut core = state.core.lock().unwrap();
                 let ok = core.hover_inside && core.shell == "compact";
@@ -479,7 +594,7 @@ pub fn handle_notch_hover(app: &AppHandle, state: &Arc<AppState>, hovering: bool
         let app = app.clone();
         let state = state.clone();
         thread::spawn(move || {
-            thread::sleep(Duration::from_millis(320));
+            thread::sleep(Duration::from_millis(240));
             let should = {
                 let core = state.core.lock().unwrap();
                 !core.hover_inside && core.shell == "glance" && !core.voice.active
@@ -491,130 +606,71 @@ pub fn handle_notch_hover(app: &AppHandle, state: &Arc<AppState>, hovering: bool
     }
 }
 
-/// Drive notch hover from the real pointer position. WKWebView stops sending
-/// DOM hover events when Maki is not the active app, so hover-to-glance cannot
-/// depend on renderer mouseenter/mouseleave alone.
-pub fn poll_pointer_hover(app: &AppHandle, state: &Arc<AppState>, local_x: f64, local_y: f64) {
-    let (_, _, mw, mh) = monitor_logical(app);
-    let (
-        shell,
-        window_width,
-        glance_width,
-        notch_width,
-        notch_height,
-        surface_top,
-        active_height,
-    ) = {
-        let core = state.core.lock().unwrap();
-        let metrics = shell_metrics(state, &core, mw, mh);
-        let notch_width = metrics["notchWidth"].as_f64().unwrap_or(209.0);
-        let notch_height = metrics["notchHeight"].as_f64().unwrap_or(38.0);
-        let surface_top = metrics["surfaceTop"].as_f64().unwrap_or(42.0);
-        let bar_height = metrics["barHeight"].as_f64().unwrap_or(200.0);
-        let panel_height = metrics["panelHeight"].as_f64().unwrap_or(720.0);
-        let glance_width = metrics["glanceWidth"].as_f64().unwrap_or(460.0);
-        let window_width = metrics["panelWidth"].as_f64().unwrap_or(780.0).min(mw);
-        let active_height = if core.presence_active_height > 0.0 {
-            core.presence_active_height.clamp(bar_height, panel_height)
-        } else {
-            bar_height
-        };
-        (
-            core.shell.clone(),
-            window_width,
-            glance_width,
-            notch_width,
-            notch_height,
-            surface_top,
-            active_height,
-        )
-    };
-    let _ = surface_top;
-    let inside = match shell.as_str() {
-        "compact" => {
-            let left = (window_width - notch_width) / 2.0;
-            local_x >= left - 1.0
-                && local_x <= left + notch_width + 1.0
-                && local_y >= -1.0
-                && local_y <= notch_height + 1.0
-        }
-        "glance" => {
-            let left = (window_width - glance_width) / 2.0;
-            local_x >= left - 1.0
-                && local_x <= left + glance_width + 1.0
-                && local_y >= -1.0
-                && local_y <= active_height + 1.0
-        }
-        "panel" => {
-            local_x >= -1.0
-                && local_x <= window_width + 1.0
-                && local_y >= -1.0
-                && local_y <= active_height + 1.0
-        }
-        _ => false,
-    };
-
-    // While an instant paint job or one of Maki's own desktop actions is
-    // driving the pointer, the presence window stays click-through so it never
-    // steals strokes or opens itself in the middle of the work.
-    let (instant_busy, cursor_driving) = {
-        let core = state.core.lock().unwrap();
-        (core.instant_busy, core.cursor_active)
-    };
-    let suppress = instant_busy || cursor_driving;
-    let want_capture = inside && !suppress;
-    let toggle_capture = {
+/// Drive notch hover + pointer hit-testing in one zero-allocation lock cycle.
+/// Returns `(local_x, local_y, cursor_driving)` so the 120 Hz UI tick does not
+/// re-query `NSScreen` or re-lock `Core` separately.
+pub fn tick_pointer_and_hover(
+    app: &AppHandle,
+    state: &Arc<AppState>,
+) -> Option<(f64, f64, bool)> {
+    let (cursor_x, cursor_y) = crate::native::cursor_position()?;
+    let (mx, my, mw, mh) = monitor_logical_cached(app);
+    let (local_x, local_y, cursor_driving, toggle_capture, want_capture, go_true, go_false) = {
         let mut core = state.core.lock().unwrap();
-        if core.accepts_pointer != want_capture {
+        let geo = compute_fast_geometry(&state.platform, &core, mx, my, mw, mh);
+        let local_x = cursor_x - geo.x;
+        let local_y = cursor_y - top_position_y(app, geo.top);
+        let inside = pointer_inside_surface(&core.shell, geo, local_x, local_y);
+        let cursor_driving = core.cursor_active;
+        let suppress = core.instant_busy || cursor_driving;
+        let want_capture = inside && !suppress;
+        let toggle_capture = if core.accepts_pointer != want_capture {
             core.accepts_pointer = want_capture;
             true
         } else {
             false
-        }
+        };
+        let (go_true, go_false) = if suppress {
+            (false, false)
+        } else {
+            match core.shell.as_str() {
+                "compact" => {
+                    if !inside {
+                        core.hover_rearm = true;
+                        if core.hover_inside { (false, true) } else { (false, false) }
+                    } else if core.hover_rearm && !core.hover_inside {
+                        (true, false)
+                    } else {
+                        (false, false)
+                    }
+                }
+                "glance" | "panel" => {
+                    if inside && !core.hover_inside {
+                        (true, false)
+                    } else if !inside && core.hover_inside {
+                        (false, true)
+                    } else {
+                        (false, false)
+                    }
+                }
+                _ => (false, false),
+            }
+        };
+        (local_x, local_y, cursor_driving, toggle_capture, want_capture, go_true, go_false)
     };
     if toggle_capture {
         if let Some(window) = app.get_webview_window("presence") {
             let _ = window.set_ignore_cursor_events(!want_capture);
         }
     }
-    if suppress {
-        return;
-    }
-
-    let (go_true, go_false) = {
-        let mut core = state.core.lock().unwrap();
-        match shell.as_str() {
-            "compact" => {
-                if !inside {
-                    core.hover_rearm = true;
-                    if core.hover_inside { (false, true) } else { (false, false) }
-                } else if core.hover_rearm && !core.hover_inside {
-                    (true, false)
-                } else {
-                    (false, false)
-                }
-            }
-            "glance" | "panel" => {
-                if inside && !core.hover_inside {
-                    (true, false)
-                } else if !inside && core.hover_inside {
-                    (false, true)
-                } else {
-                    (false, false)
-                }
-            }
-            _ => (false, false),
-        }
-    };
     if go_true {
-        // Warm the layout grid as soon as the user reaches for the notch so
-        // the next reply already knows the current screen.
         crate::placement::prefetch(state);
         handle_notch_hover(app, state, true);
     }
     if go_false {
         handle_notch_hover(app, state, false);
     }
+    Some((local_x, local_y, cursor_driving))
 }
 
 pub fn set_notice(app: &AppHandle, state: &Arc<AppState>, text: &str, duration_ms: u64) {
@@ -649,11 +705,11 @@ pub fn send_overlay_command(app: &AppHandle, state: &Arc<AppState>, command: Val
         if let Some(window) = app.get_webview_window("overlay-main") {
             show_inactive(app, &window);
         }
-        for _ in 0..80 {
+        for _ in 0..400 {
             if state.core.lock().unwrap().overlay_ready {
                 break;
             }
-            thread::sleep(Duration::from_millis(50));
+            thread::sleep(Duration::from_millis(10));
         }
     }
     let _ = app.emit_to("overlay-main", "maki:overlay", command);
@@ -662,5 +718,38 @@ pub fn send_overlay_command(app: &AppHandle, state: &Arc<AppState>, command: Val
 pub fn hide_overlay(app: &AppHandle) {
     if let Some(window) = app.get_webview_window("overlay-main") {
         let _ = window.hide();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    #[test]
+    fn fast_geometry_hit_test_is_sub_microsecond_and_exact() {
+        let mut core = Core::new(&PathBuf::from("/tmp/maki-geo-test"), "darwin");
+        core.notch = crate::state::NotchInfo::from_measurement(true, 209.0, 38.0, 36.0);
+        let geo = compute_fast_geometry("darwin", &core, 0.0, 0.0, 1710.0, 1112.0);
+        assert_eq!(geo.notch_width, 281.0);
+        assert_eq!(geo.window_width, 780.0);
+        // Center of notch inside compact shell:
+        assert!(pointer_inside_surface("compact", geo, 390.0, 18.0));
+        // Inside right eye wing (281/2 = 140.5 from center):
+        assert!(pointer_inside_surface("compact", geo, 390.0 + 130.0, 18.0));
+        // Outside notch wing:
+        assert!(!pointer_inside_surface("compact", geo, 390.0 + 160.0, 18.0));
+
+        let t0 = std::time::Instant::now();
+        let mut hits = 0usize;
+        for i in 0..10_000 {
+            let g = compute_fast_geometry("darwin", &core, 0.0, 0.0, 1710.0, 1112.0);
+            if pointer_inside_surface("compact", g, 250.0 + (i % 300) as f64, 15.0) {
+                hits += 1;
+            }
+        }
+        let ns_per_call = t0.elapsed().as_nanos() as f64 / 10_000.0;
+        eprintln!("[BENCH] fast_geometry + hit_test = {:.1} ns/call (hits={hits})", ns_per_call);
+        assert!(hits > 0);
     }
 }

@@ -305,7 +305,9 @@ class OpenAIEmbedder(Embedder):
             if "index" not in item:
                 raise ValueError("Embedding API response missing 'index' field")
         items.sort(key=lambda x: x["index"])
-        embeddings = [_zero_pad_rows([list(item["embedding"])], self.dimensions)[0] for item in items]
+        embeddings = [
+            _zero_pad_rows([list(item["embedding"])], self.dimensions)[0] for item in items
+        ]
 
         _core_symbol("machina.core.provider", "audit_log")(
             "rag_embed_complete",

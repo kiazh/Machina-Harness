@@ -205,14 +205,19 @@ async def mode_set(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
             )
     if scope == "global":
         # Explicit future-session default: global mutation is the point.
-        # Existing sessions keep their explicit session overrides.
+        # Existing sessions keep their explicit session overrides unless
+        # applyToSession=True is explicitly requested alongside sessionId.
         persist = _bool(params, "persist")
         config.set("execution_mode", mode, persist=persist)
         # F1: mirror the CLI's env/.env shadow, or a pre-existing
         # MACHINA_EXECUTION_MODE silently wins in Config.get and the
         # downgrade is ignored (grant_full_default keeps granting).
         sync_execution_mode_env(mode, persist=persist)
-        return {"mode": mode, "scope": scope, "backend": _backend()}
+        if not (
+            _bool(params, "applyToSession")
+            and (params.get("sessionId") or params.get("session_id"))
+        ):
+            return {"mode": mode, "scope": scope, "backend": _backend()}
 
     # Session-local activation: never touch the global default.
     from machina.permissions import store as _store

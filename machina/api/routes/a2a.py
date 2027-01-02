@@ -394,9 +394,7 @@ async def _send(
     return task
 
 
-async def _get(
-    params: dict[str, Any], auth: AuthContext | None = None
-) -> dict[str, Any]:
+async def _get(params: dict[str, Any], auth: AuthContext | None = None) -> dict[str, Any]:
     task_ref = params.get("id") or params.get("taskId")
     try:
         session_id = uuid.UUID(str(task_ref))
@@ -471,11 +469,19 @@ async def a2a_dispatch(
     params = body.get("params") if isinstance(body.get("params"), dict) else {}
     try:
         if method == "message/send":
-            return {"jsonrpc": "2.0", "id": request_id, "result": await _send(request, params, auth)}
+            return {
+                "jsonrpc": "2.0",
+                "id": request_id,
+                "result": await _send(request, params, auth),
+            }
         if method == "tasks/get":
             return {"jsonrpc": "2.0", "id": request_id, "result": await _get(params, auth)}
         if method == "tasks/cancel":
-            return {"jsonrpc": "2.0", "id": request_id, "result": await _cancel(request, params, auth)}
+            return {
+                "jsonrpc": "2.0",
+                "id": request_id,
+                "result": await _cancel(request, params, auth),
+            }
         return _error(request_id, -32601, "Method not found")
     except ValueError as error:
         return _error(request_id, -32602, str(error))

@@ -64,6 +64,11 @@ def _bundle_complete(app: Path) -> bool:
     return native.is_file() and voice.is_file() and (app / RESOURCES / "assets").is_dir()
 
 
+def _bundle_fresh(app: Path, maki_dir: Path) -> bool:
+    binary = app / EXECUTABLE
+    return binary.is_file() and binary.stat().st_mtime >= _source_stamp(maki_dir)
+
+
 def _app_executables() -> list[str]:
     processes = _command("/bin/ps", "-axo", "comm=")
     if processes.returncode:
@@ -227,6 +232,7 @@ def _compose_bundle(maki_dir: Path, binary: Path, app: Path) -> None:
     target_bin = app / EXECUTABLE
     shutil.copy2(binary, target_bin)
     target_bin.chmod(0o755)
+    os.utime(target_bin, None)
     shutil.copytree(maki_dir / "native", app / RESOURCES / "native")
     for asset in ("assets",):
         folder = maki_dir / asset
@@ -243,6 +249,9 @@ def _compose_bundle(maki_dir: Path, binary: Path, app: Path) -> None:
         "LSMinimumSystemVersion": "14.0",
         "LSUIElement": True,
         "NSHighResolutionCapable": True,
+        "NSMicrophoneUsageDescription": "Maki listens only while you use voice mode.",
+        "NSSpeechRecognitionUsageDescription": "Maki turns your speech into text on this Mac.",
+        "NSAppleEventsUsageDescription": "Maki automates apps you ask it to drive on this Mac.",
     }
     (app / PLIST).write_bytes(plistlib.dumps(info))
     # Ad-hoc signing normally binds TCC permissions to the binary cdhash, so
@@ -268,14 +277,26 @@ def _compose_bundle(maki_dir: Path, binary: Path, app: Path) -> None:
 
 def _install_candidate(maki_dir: Path, app: Path, *, allow_consent: bool) -> None:
     binary = _maki_binary(maki_dir, allow_consent)
-    # Stop any running Maki before replacing its bundle.
+    # Stop any running Maki and wait for exit before replacing its bundle.
     if shutil.which("pkill"):
+        pattern = f"/{APP_NAME}/{EXECUTABLE}"
         subprocess.run(
-            ["/usr/bin/pkill", "-f", f"/{APP_NAME}/{EXECUTABLE}"],
+            ["/usr/bin/pkill", "-f", pattern],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             check=False,
         )
+        deadline = time.monotonic() + 3.0
+        while time.monotonic() < deadline and _running(app):
+            time.sleep(0.1)
+        if _running(app):
+            subprocess.run(
+                ["/usr/bin/pkill", "-9", "-f", pattern],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                check=False,
+            )
+            time.sleep(0.2)
     app.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=app.parent, prefix=".machina-maki-") as staging:
         stage = Path(staging)
@@ -318,7 +339,7 @@ def setup_desktop(
         _retire_legacy()
         info = _bundle_info(app)
         same_version = info.get("CFBundleShortVersionString") == __version__
-        if same_version and _bundle_complete(app):
+        if same_version and _bundle_complete(app) and _bundle_fresh(app, maki_dir):
             _open(app)
         else:
             _install_candidate(maki_dir, app, allow_consent=allow_consent)
