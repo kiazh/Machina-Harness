@@ -15,9 +15,9 @@ import uuid
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from machina.core.session import session_manager
-from machina.core.turns import mutation_scope, turn_active
-from machina.db.connection import db
+from machina.core import session as core_session
+from machina.core import turns as core_turns
+from machina.db import connection as db_conn
 from machina.gateway.errors import INVALID_PARAMS, NOT_FOUND, TURN_IN_PROGRESS, RpcError
 from machina.gateway.features._common import (
     _bool,
@@ -98,7 +98,7 @@ async def resident_status(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]
 
         payload["questions"] = question_broker.pending_for(payload["sessionId"])
 
-    if db.connected:
+    if db_conn.db.connected:
         payload["idempotentPrompts"] = True
         payload["replyByTurn"] = True
         from machina.core.agent_factory import resolve_provider_model
@@ -113,7 +113,7 @@ async def resident_status(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]
         if callable(getattr(gw, "_write", None)) and callable(getattr(gw, "event_payload", None)):
             try:
                 await initiative.deliver_ready(
-                    database=db,
+                    database=db_conn.db,
                     deliver=_initiative_delivery(gw, payload["sessionId"]),
                 )
             except Exception as error:
@@ -123,7 +123,7 @@ async def resident_status(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]
         life_payload, desktop_actions, turn_running, workers, handoffs = await asyncio.gather(
             life.status(),
             desktop.pending() if notch_local() else _no_desktop_actions(),
-            turn_active(uuid.UUID(payload["sessionId"])),
+            core_turns.turn_active(uuid.UUID(payload["sessionId"])),
             resident_store.worker_history(payload["sessionId"], visible_only=True),
             project_handoffs.recent(uuid.UUID(payload["sessionId"])),
         )
@@ -131,7 +131,7 @@ async def resident_status(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]
         payload["presence"] = life_payload.get("presence")
         payload["initiative"] = life_payload.get("initiative")
         if not isinstance(payload["initiative"], dict):
-            payload["initiative"] = await initiative.status(database=db)
+            payload["initiative"] = await initiative.status(database=db_conn.db)
         payload["self"] = life_payload.get("self")
         if desktop_actions is not None:
             payload["desktopActions"] = desktop_actions
@@ -297,7 +297,7 @@ async def resident_chat_clear(gw: Gateway, params: dict[str, Any]) -> dict[str, 
         if requested != session.id:
             raise RpcError(INVALID_PARAMS, "Maki's session changed. Reopen its conversation.")
 
-    if await turn_active(session.id):
+    if await core_turns.turn_active(session.id):
         raise RpcError(INVALID_PARAMS, "Stop the current reply before clearing the conversation.")
     cleared = await resident_store.clear_chat(session.id)
     try:
@@ -686,13 +686,13 @@ async def resident_initiative_resolve(gw: Gateway, params: dict[str, Any]) -> di
         )
     try:
         resolved = await initiative.resolve(
-            event_id, status, defer_minutes=defer_minutes, database=db
+            event_id, status, defer_minutes=defer_minutes, database=db_conn.db
         )
     except ValueError as error:
         raise RpcError(INVALID_PARAMS, str(error)) from None
     if not resolved:
         raise RpcError(INVALID_PARAMS, "unknown or already resolved initiative item")
-    return {"resolved": True, "initiative": await initiative.status(database=db)}
+    return {"resolved": True, "initiative": await initiative.status(database=db_conn.db)}
 
 
 async def resident_profile_setup(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
@@ -784,7 +784,7 @@ async def resident_profile_set(gw: Gateway, params: dict[str, Any]) -> dict[str,
         # _apply_mode updates the in-process registry; workers read the durable
         # session row. Persist the mapped mode so a later delegation cannot
         # fall back to a stale ask/workspace value.
-        await session_manager.set_execution_mode(
+        await core_session.session_manager.set_execution_mode(
             session.id, resident_runtime._SESSION_MODES.get(mode, "ask")
         )
         if mode == "full":
@@ -888,14 +888,14 @@ async def resident_model_set(gw: Gateway, params: dict[str, Any]) -> dict[str, A
     if not inherit and provider is None and model is None:
         raise RpcError(INVALID_PARAMS, "provider or model is required")
 
-    async with mutation_scope(session.id) as token:
+    async with core_turns.mutation_scope(session.id) as token:
         if token is None:
             raise RpcError(TURN_IN_PROGRESS, "Stop Maki's current reply before switching models.")
         if inherit:
-            await session_manager.clear_model(session.id)
+            await core_session.session_manager.clear_model(session.id)
         else:
-            await session_manager.set_model(session.id, model=model, provider=provider)
-        updated = await session_manager.get_fresh(session.id) or session
+            await core_session.session_manager.set_model(session.id, model=model, provider=provider)
+        updated = await core_session.session_manager.get_fresh(session.id) or session
     if save_default and not inherit:
         if provider is not None:
             _cfg.set("provider", provider, persist=True)
@@ -1369,7 +1369,7 @@ async def resident_kill(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
     if session_id := profile.get("session_id"):
         workers = await resident_store.fence_resident_workers(uuid.UUID(session_id))
         cancel_live_delegations(workers)
-        session = await session_manager.get_fresh(uuid.UUID(session_id))
+        session = await core_session.session_manager.get_fresh(uuid.UUID(session_id))
         if session is not None:
             await activate_durable_mode(session_id, session.agent_id, "ask")
         await gw._prompt_cancel({"sessionId": session_id})

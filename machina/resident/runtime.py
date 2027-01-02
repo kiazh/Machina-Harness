@@ -10,10 +10,10 @@ from contextvars import ContextVar, Token
 from dataclasses import dataclass
 from typing import Any
 
+from machina.core import session_mode as core_session_mode
 from machina.core.config import config
 from machina.core.session import session_manager
-from machina.core.session_mode import set_session_mode
-from machina.db.connection import db
+from machina.db import connection as db_conn
 from machina.observability.diagnostics import record_failure
 from machina.permissions import store as permission_store
 from machina.resident import store
@@ -298,7 +298,7 @@ async def prompt_receipt(
 ) -> dict[str, str | bool] | None:
 
     if turn_id is not None:
-        row = await db.fetchrow(
+        row = await db_conn.db.fetchrow(
             """WITH locked AS MATERIALIZED (
                    SELECT id,claim_expires_at FROM sessions
                    WHERE id=$1 AND claim_owner=$5 AND claim_kind='turn' FOR SHARE
@@ -321,7 +321,7 @@ async def prompt_receipt(
     else:
         row = None
     if row is None:
-        row = await db.fetchrow(
+        row = await db_conn.db.fetchrow(
             """SELECT digest,turn_id,accepted_at FROM resident_prompt_receipts
                WHERE session_id=$1 AND client_request_id=$2""",
             session_id,
@@ -362,7 +362,7 @@ def screen_text_evidence(session_id: uuid.UUID | str) -> str:
 
 async def is_coordinator(session_id: uuid.UUID | str | None) -> bool:
 
-    if session_id is None or not db.connected:
+    if session_id is None or not db_conn.db.connected:
         return False
     try:
         profile = await store.get_profile()
@@ -409,14 +409,14 @@ async def record_turn_reply(
     from machina.core.context import context_manager
 
     receipt = reply_receipt(session_id)
-    if not owner or not db.connected or (receipt and receipt.persisted):
+    if not owner or not db_conn.db.connected or (receipt and receipt.persisted):
         return
     payload: dict[str, str | bool] = {"content": message}
     if receipt:
         payload.update(receipt.metadata(failed=failed))
     elif failed:
         payload["resident_turn_failed"] = True
-    async with db.acquire() as conn, conn.transaction():
+    async with db_conn.db.acquire() as conn, conn.transaction():
         agent_id = await conn.fetchval(
             """WITH locked AS MATERIALIZED (
                    SELECT s.agent_id,s.claim_expires_at
@@ -483,10 +483,10 @@ async def worker_runtime(
     """Resolve the resident coordinator and its live Harness route for a worker."""
     from machina.core.agent_factory import resolve_provider_model
 
-    if parent_id is None or not db.connected:
+    if parent_id is None or not db_conn.db.connected:
         return None
     try:
-        root = await db.fetchrow(
+        root = await db_conn.db.fetchrow(
             """SELECT root.id,root.provider,root.model FROM sessions parent
                JOIN resident_profile p ON p.profile_key=$2 AND p.session_id=COALESCE(
                    parent.ancestor_session_ids[array_upper(parent.ancestor_session_ids,1)],parent.id)
@@ -514,7 +514,7 @@ async def worker_runtime(
 def _apply_mode(profile: dict[str, Any], session: Any) -> None:
 
     mode = str(profile.get("autonomy_mode") or "auto-safe")
-    set_session_mode(str(session.id), _SESSION_MODES.get(mode, "ask"))
+    core_session_mode.set_session_mode(str(session.id), _SESSION_MODES.get(mode, "ask"))
 
 
 async def revoke_full_authority(session_id: uuid.UUID | str) -> bool:
@@ -538,7 +538,7 @@ async def revoke_full_authority(session_id: uuid.UUID | str) -> bool:
     try:
         session = await session_manager.get_fresh(uuid.UUID(str(session_id)))
         if session is not None:
-            set_session_mode(str(session.id), mapped)
+            core_session_mode.set_session_mode(str(session.id), mapped)
             await session_manager.set_execution_mode(uuid.UUID(str(session.id)), mapped)
     except Exception:
         # Revocation is the authority change; a session readback failure must
@@ -635,7 +635,7 @@ async def reconcile_stale_delegations(*, max_age_minutes: int = 10) -> int:
     interrupted; the child session and its transcript are kept for inspection.
     """
 
-    rows = await db.fetch(
+    rows = await db_conn.db.fetch(
         """
         UPDATE agent_messages AS m
         SET status = 'interrupted',
@@ -688,7 +688,7 @@ async def ensure_session() -> tuple[dict[str, Any], Any]:
         # Multiple clients can bootstrap at the same time. Serialize on the
         # profile row and commit the session together with its profile link.
         created = False
-        async with db.acquire() as connection, connection.transaction():
+        async with db_conn.db.acquire() as connection, connection.transaction():
             profile = await store.get_profile(lock_with=connection)
             if profile is None:
                 raise store.ResidentError("resident profile disappeared")
