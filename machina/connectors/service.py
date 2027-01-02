@@ -179,11 +179,18 @@ class ConnectorService:
                 merged[key] = value
             fields = merged
         config = self.store.validate_input(fields)
+        existing_cfg = self.registry.get(config.id)
+        # Verify expected_revision before retiring the live connection so a
+        # revision conflict leaves the running worker untouched; otherwise
+        # retire the live connection before mutating the durable store so a
+        # failed disconnect never writes a replacement or drops tracking.
+        revision_matches = expected_revision is None or (
+            existing_cfg is not None and existing_cfg.revision == expected_revision
+        )
+        if existing_cfg is not None and revision_matches:
+            await self.manager.disconnect(config.id)
         from machina.core.background_tasks import CompletedOnCancellation
 
-        # Commit the CAS first. Only a written config may retire the live
-        # connector: a revision conflict must leave the running worker and its
-        # credentials untouched (refresh_locked disconnects on generation move).
         written = None
         try:
             written = await self.store.configure_async(fields, expected_revision=expected_revision)
@@ -215,10 +222,20 @@ class ConnectorService:
     ) -> bool:
         """Remove under the caller-held configuration lock (see _configure_locked)."""
         await self._refresh_locked()
+        existing_cfg = self.registry.get(connector_id)
+        revision_matches = expected_revision is None or (
+            existing_cfg is not None and existing_cfg.revision == expected_revision
+        )
+        if existing_cfg is not None and revision_matches:
+            await self.manager.disconnect(connector_id)
+            if self.oauth is not None:
+                try:
+                    await self.oauth.invalidate_connector(connector_id)
+                except Exception as _boundary_error:
+                    # Optional fallback preserves the primary outcome; report no payload.
+                    record_failure("connector_service.invalidate_oauth", _boundary_error)
         from machina.core.background_tasks import CompletedOnCancellation
 
-        # CAS removal first; refresh_locked retires the live connection and
-        # cached authorization only after the durable delete succeeded.
         removed = None
         try:
             removed = await self.store.remove_async(

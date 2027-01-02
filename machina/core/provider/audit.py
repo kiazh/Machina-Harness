@@ -136,11 +136,8 @@ _CREDENTIAL_PARAM_EXACT = frozenset(
     {
         "authorization",
         "auth",
-        # Google API keys use ``?key=AIza...``.
-        "key",
-        # Azure SAS signature (exact — a ``sig`` *suffix* would wrongly catch
-        # benign ``resig``/``insig``).
-        "sig",
+        "key",  # Google API keys (?key=AIza...)
+        "sig",  # Azure SAS signature (exact; suffix would catch benign resig/insig)
     }
 )
 

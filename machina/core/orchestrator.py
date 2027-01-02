@@ -1010,10 +1010,6 @@ class Orchestrator:
                 raise ValueError("delegated child session is already running")
             ownership = TurnOwnership(child.id, uuid.uuid4().hex, claim_token)
             running_task = asyncio.current_task()
-            ownership.start_renewal(
-                interval_s=5.0 if resident_route is not None else 60.0,
-                on_lost=running_task.cancel if running_task else None,
-            )
             if not created_child and resident_route is not None and resident_route[1] is not None:
                 provider, model = resident_route
                 if (child.provider, child.model) != resident_route:
@@ -1071,6 +1067,10 @@ class Orchestrator:
                 )
             message_id = await self._record_start(
                 parent_session_id, from_agent, agent_name, task, child_session_id=child.id
+            )
+            ownership.start_renewal(
+                interval_s=5.0 if resident_route is not None else 60.0,
+                on_lost=running_task.cancel if running_task else None,
             )
             # Durable worker-team mesh (additive context; never changes authority):
             # record the parent directive and this worker's start on the team board.
@@ -1489,11 +1489,11 @@ class Orchestrator:
                 worktree=worktree_info,
             )
         except asyncio.CancelledError:
+            lost = ownership is not None and ownership.ownership_lost.is_set()
             if message_id is not None:
                 from machina.core.runtime import runtime_services
 
                 shutdown = runtime_services._shutting_down
-                lost = ownership is not None and ownership.ownership_lost.is_set()
                 status = "interrupted" if shutdown or lost else "cancelled"
                 detail = (
                     "Runtime shutdown or lost ownership interrupted the worker. Review its child session and "
@@ -1532,6 +1532,16 @@ class Orchestrator:
                     )
                 # Interrupted/failed workers stay resumable until cleanup.
                 delete_child = False
+            elif lost:
+                return DelegationResult(
+                    agent_name,
+                    task,
+                    "Lost ownership interrupted the worker before execution started.",
+                    child.id,
+                    0,
+                    0,
+                    "interrupted",
+                )
             raise
         except Exception as e:
             if message_id is None or run_completed:

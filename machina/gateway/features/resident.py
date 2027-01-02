@@ -15,18 +15,36 @@ import uuid
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from machina.gateway.errors import INVALID_PARAMS, NOT_FOUND, RpcError
+from machina.core.session import session_manager
+from machina.core.turns import mutation_scope, turn_active
+from machina.db.connection import db
+from machina.gateway.errors import INVALID_PARAMS, NOT_FOUND, TURN_IN_PROGRESS, RpcError
 from machina.gateway.features._common import (
     _bool,
     _int,
     _require_local_transport,
     _str,
     _uuid,
+    notify_approval_resolved,
 )
 from machina.gateway.local_transport import notch_local
 from machina.observability.diagnostics import record_failure
+from machina.observability.instrumentation import log_event
+from machina.resident import (
+    batches,
+    desktop,
+    initiative,
+    life,
+    project_handoffs,
+    receipts,
+    review,
+    rsi,
+    self_model,
+)
 from machina.resident import runtime as resident_runtime
 from machina.resident import store as resident_store
+from machina.resident import threads as resident_threads
+from machina.resident import vault as resident_vault
 
 if TYPE_CHECKING:
     from machina.gateway.server import Gateway
@@ -79,14 +97,11 @@ async def resident_status(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]
         from machina.core.questions import question_broker
 
         payload["questions"] = question_broker.pending_for(payload["sessionId"])
-    from machina.db.connection import db
-    from machina.resident import desktop, initiative, life, project_handoffs
 
     if db.connected:
         payload["idempotentPrompts"] = True
         payload["replyByTurn"] = True
         from machina.core.agent_factory import resolve_provider_model
-        from machina.core.turns import turn_active
 
         provider, model = resolve_provider_model(
             provider_override=payload.get("provider"),
@@ -281,14 +296,11 @@ async def resident_chat_clear(gw: Gateway, params: dict[str, Any]) -> dict[str, 
             raise RpcError(INVALID_PARAMS, "sessionId must be a UUID") from None
         if requested != session.id:
             raise RpcError(INVALID_PARAMS, "Maki's session changed. Reopen its conversation.")
-    from machina.core.turns import turn_active
 
     if await turn_active(session.id):
         raise RpcError(INVALID_PARAMS, "Stop the current reply before clearing the conversation.")
     cleared = await resident_store.clear_chat(session.id)
     try:
-        from machina.resident import threads as resident_threads
-
         await resident_threads.clear_session(session.id)
     except Exception as error:
         record_failure("resident.threads.clear", error)
@@ -313,7 +325,6 @@ async def resident_threads_list(gw: Gateway, params: dict[str, Any]) -> dict[str
     gw.require_db()
     session = await _session_or_error(params)
     limit = _int(params, "limit", 60, 1, 100)
-    from machina.resident import threads as resident_threads
 
     return await resident_threads.list_threads(session.id, limit=limit)
 
@@ -325,7 +336,6 @@ async def resident_threads_get(gw: Gateway, params: dict[str, Any]) -> dict[str,
     session = await _session_or_error(params)
     thread_id = _uuid(params, "threadId")
     limit = _int(params, "limit", 200, 1, 200)
-    from machina.resident import threads as resident_threads
 
     thread = await resident_threads.get_thread(session.id, thread_id, limit=limit)
     if thread is None:
@@ -339,7 +349,6 @@ async def resident_threads_read(gw: Gateway, params: dict[str, Any]) -> dict[str
     gw.require_db()
     session = await _session_or_error(params)
     thread_id = _uuid(params, "threadId")
-    from machina.resident import threads as resident_threads
 
     changed = await resident_threads.mark_read(session.id, thread_id)
     return {"threadId": str(thread_id), "read": bool(changed)}
@@ -365,7 +374,6 @@ async def resident_threads_delete(gw: Gateway, params: dict[str, Any]) -> dict[s
     _require_local_transport(gw, "resident.threads.delete")
     gw.require_db()
     session = await _session_or_error(params)
-    from machina.resident import threads as resident_threads
 
     if "threadIds" in params and params["threadIds"] is not None:
         thread_ids = _uuid_list(params, "threadIds")
@@ -392,7 +400,6 @@ async def resident_threads_move(gw: Gateway, params: dict[str, Any]) -> dict[str
             folder_id = uuid.UUID(str(raw_folder).strip())
         except (TypeError, ValueError):
             raise RpcError(INVALID_PARAMS, "folderId must be a UUID") from None
-    from machina.resident import threads as resident_threads
 
     if "threadIds" in params and params["threadIds"] is not None:
         thread_ids = _uuid_list(params, "threadIds")
@@ -414,8 +421,6 @@ async def resident_threads_stop(gw: Gateway, params: dict[str, Any]) -> dict[str
     session = await _session_or_error(params)
     thread_id = _uuid(params, "threadId")
     from machina.core.orchestrator import cancel_live_delegations
-    from machina.resident import store as resident_store
-    from machina.resident import threads as resident_threads
 
     if not await resident_threads.task_thread_owned(session.id, thread_id):
         raise RpcError(NOT_FOUND, "That chat is no longer available.")
@@ -446,8 +451,6 @@ async def resident_threads_steer(gw: Gateway, params: dict[str, Any]) -> dict[st
     thread_id = _uuid(params, "threadId")
     text = _str(params, "text", max_len=4000)
     from machina.core.steering import clean_text, queue_worker_steering
-    from machina.resident import store as resident_store
-    from machina.resident import threads as resident_threads
 
     if not await resident_threads.task_thread_owned(session.id, thread_id):
         raise RpcError(NOT_FOUND, "That chat is no longer available.")
@@ -481,7 +484,6 @@ async def resident_folders_create(gw: Gateway, params: dict[str, Any]) -> dict[s
     thread_ids: list[uuid.UUID] | None = None
     if "threadIds" in params and params["threadIds"] is not None:
         thread_ids = _uuid_list(params, "threadIds")
-    from machina.resident import threads as resident_threads
 
     folder = await resident_threads.create_folder(
         session.id, name, thread_id=thread_id, thread_ids=thread_ids
@@ -497,7 +499,6 @@ async def resident_folders_reorder(gw: Gateway, params: dict[str, Any]) -> dict[
     gw.require_db()
     session = await _session_or_error(params)
     folder_ids = _uuid_list(params, "folderIds", max_items=40)
-    from machina.resident import threads as resident_threads
 
     folders = await resident_threads.reorder_folders(session.id, folder_ids)
     return {"folders": folders}
@@ -510,7 +511,6 @@ async def resident_folders_rename(gw: Gateway, params: dict[str, Any]) -> dict[s
     session = await _session_or_error(params)
     folder_id = _uuid(params, "folderId")
     name = _str(params, "name", max_len=80)
-    from machina.resident import threads as resident_threads
 
     folder = await resident_threads.rename_folder(session.id, folder_id, name)
     if folder is None:
@@ -524,7 +524,6 @@ async def resident_folders_delete(gw: Gateway, params: dict[str, Any]) -> dict[s
     gw.require_db()
     session = await _session_or_error(params)
     folder_id = _uuid(params, "folderId")
-    from machina.resident import threads as resident_threads
 
     deleted = await resident_threads.delete_folder(session.id, folder_id)
     return {"folderId": str(folder_id), "deleted": bool(deleted)}
@@ -578,7 +577,6 @@ async def resident_prompt(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]
         finally:
             resident_runtime.turn_screen_text.reset(token)
     try:
-        from machina.resident import threads as resident_threads
         from machina.resident.worker_updates import report_only
 
         if not report_only.get() and isinstance(result, dict):
@@ -619,7 +617,6 @@ async def resident_reply(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
 
 
 async def resident_project_handoff(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
-    from machina.resident import project_handoffs
     from machina.resident.daemon import restore
 
     _require_local_transport(gw, "resident.project.handoff")
@@ -675,8 +672,6 @@ async def resident_initiative_resolve(gw: Gateway, params: dict[str, Any]) -> di
     """Acknowledge a shared initiative or dismiss one from the companion surface."""
     _require_local_transport(gw, "resident.initiative.resolve")
     gw.require_db()
-    from machina.db.connection import db
-    from machina.resident import initiative
 
     event_id = _str(params, "id", max_len=64)
     status = _str(params, "status", max_len=16).lower()
@@ -724,7 +719,6 @@ async def resident_project_delete(gw: Gateway, params: dict[str, Any]) -> dict[s
     if not isinstance(params, dict) or set(params) - {"token", "id"}:
         raise RpcError(INVALID_PARAMS, "resident.project.delete requires exactly id")
     identifier = str(_uuid(params, "id"))
-    from machina.resident import life
 
     if not await life.delete_project(identifier):
         raise RpcError(NOT_FOUND, "unknown personal project")
@@ -735,8 +729,6 @@ async def resident_profile_set(gw: Gateway, params: dict[str, Any]) -> dict[str,
     _require_local_transport(gw, "resident.profile.set")
     gw.require_db()
     if "personalProject" in params:
-        from machina.resident import life
-
         project = params["personalProject"]
         if not isinstance(project, dict) or set(params) - {"token", "personalProject"}:
             raise RpcError(INVALID_PARAMS, "personalProject requires a standalone project update")
@@ -787,8 +779,6 @@ async def resident_profile_set(gw: Gateway, params: dict[str, Any]) -> dict[str,
     except resident_store.ResidentError as error:
         raise RpcError(INVALID_PARAMS, str(error)) from None
     if mode:
-        from machina.core.session import session_manager
-
         _, session = await resident_runtime.ensure_session()
         resident_runtime._apply_mode(profile, session)
         # _apply_mode updates the in-process registry; workers read the durable
@@ -801,8 +791,6 @@ async def resident_profile_set(gw: Gateway, params: dict[str, Any]) -> dict[str,
             await resident_runtime.grant_full_authority(session)
     result = {"profile": profile}
     if personal is not None:
-        from machina.resident import life
-
         await life.configure(personal["enabled"], **limits)
     if paused is True:
         daemon = getattr(gw, "_maki_daemon", None)
@@ -815,8 +803,6 @@ async def resident_profile_set(gw: Gateway, params: dict[str, Any]) -> dict[str,
     if personal is not None:
         result["life"] = await life.status()
     if paused is not None:
-        from machina.observability.instrumentation import log_event
-
         log_event("resident.heartbeat.pause_changed", paused=paused)
     return result
 
@@ -878,9 +864,6 @@ async def resident_model_set(gw: Gateway, params: dict[str, Any]) -> dict[str, A
     from machina.core.config import config as _cfg
     from machina.core.provider.aliases import canonical_provider
     from machina.core.provider.specs import PROVIDERS
-    from machina.core.session import session_manager
-    from machina.core.turns import mutation_scope
-    from machina.gateway.errors import TURN_IN_PROGRESS
     from machina.security.env_file import sync_env_shadow
     from machina.security.providers import is_named_provider
 
@@ -947,7 +930,6 @@ async def resident_self_set(gw: Gateway, params: dict[str, Any]) -> dict[str, An
     """Operator correction for Maki's durable self-model (local terminal only)."""
     _require_local_transport(gw, "resident.self.set")
     gw.require_db()
-    from machina.resident import life, self_model
 
     fields = set(params) - {"token"}
     if not fields:
@@ -1043,7 +1025,6 @@ async def resident_memory_set(gw: Gateway, params: dict[str, Any]) -> dict[str, 
         raise RpcError(INVALID_PARAMS, "core memory entry is too large")
     # Fail closed before touching the database when the encrypted vault is
     # locked, corrupt, or has unsafe permissions.
-    from machina.resident import vault as resident_vault
 
     try:
         resident_vault.ensure_memory_vault_ready()
@@ -1074,7 +1055,6 @@ async def resident_memory_set(gw: Gateway, params: dict[str, Any]) -> dict[str, 
 async def resident_memory_add(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
     _require_local_transport(gw, "resident.memory.add")
     gw.require_db()
-    from machina.resident import vault as resident_vault
 
     try:
         resident_vault.ensure_memory_vault_ready()
@@ -1109,7 +1089,6 @@ async def resident_memory_forget(gw: Gateway, params: dict[str, Any]) -> dict[st
     _require_local_transport(gw, "resident.memory.forget")
     gw.require_db()
     key = _str(params, "key", max_len=120)
-    from machina.resident import vault as resident_vault
 
     try:
         resident_vault.ensure_memory_vault_ready()
@@ -1160,7 +1139,6 @@ async def resident_grant_create(gw: Gateway, params: dict[str, Any]) -> dict[str
         )
     except resident_store.ResidentError as error:
         raise RpcError(INVALID_PARAMS, str(error)) from None
-    from machina.resident import receipts
 
     if getattr(resident_store.db, "connected", False):
         await receipts.emit(
@@ -1199,7 +1177,6 @@ async def resident_grant_revoke(gw: Gateway, params: dict[str, Any]) -> dict[str
     gw.require_db()
     grant_id = _str(params, "grantId", max_len=64)
     revoked = await resident_store.revoke_grant(grant_id)
-    from machina.resident import receipts
 
     if getattr(resident_store.db, "connected", False):
         await receipts.emit(
@@ -1270,7 +1247,6 @@ def _wake_awaiting_turn(
     verdict: str,
     record: dict[str, Any],
 ) -> None:
-    from machina.gateway.features._common import notify_approval_resolved
 
     notify_approval_resolved(
         gw,
@@ -1286,7 +1262,6 @@ def _wake_awaiting_turn(
 async def resident_rsi_list(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
     _require_local_transport(gw, "resident.rsi.list")
     gw.require_db()
-    from machina.resident import rsi
 
     status = _str(params, "status", required=False, max_len=20) or None
     if status is not None and status not in ("proposed", "active", "retired"):
@@ -1297,7 +1272,6 @@ async def resident_rsi_list(gw: Gateway, params: dict[str, Any]) -> dict[str, An
 async def resident_rsi_propose(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
     _require_local_transport(gw, "resident.rsi.propose")
     gw.require_db()
-    from machina.resident import rsi
 
     rule = _str(params, "rule", max_len=2_000)
     evidence = params.get("evidence")
@@ -1318,7 +1292,6 @@ async def resident_rsi_propose(gw: Gateway, params: dict[str, Any]) -> dict[str,
 async def resident_rsi_review(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
     _require_local_transport(gw, "resident.rsi.review")
     gw.require_db()
-    from machina.resident import review
 
     created = await review.review(days=_int(params, "days", 30, 1, 365))
     return {"created": created}
@@ -1327,7 +1300,6 @@ async def resident_rsi_review(gw: Gateway, params: dict[str, Any]) -> dict[str, 
 async def resident_rsi_set(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
     _require_local_transport(gw, "resident.rsi.set")
     gw.require_db()
-    from machina.resident import rsi
 
     rule_id = _str(params, "ruleId", max_len=64)
     status = _str(params, "status", max_len=20)
@@ -1343,7 +1315,6 @@ async def resident_rsi_set(gw: Gateway, params: dict[str, Any]) -> dict[str, Any
 async def resident_batch_create(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
     _require_local_transport(gw, "resident.batch.create")
     gw.require_db()
-    from machina.resident import batches
 
     items = params.get("items")
     if not isinstance(items, list) or not items:
@@ -1363,7 +1334,6 @@ async def resident_batch_create(gw: Gateway, params: dict[str, Any]) -> dict[str
 async def resident_batch_list(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
     _require_local_transport(gw, "resident.batch.list")
     gw.require_db()
-    from machina.resident import batches
 
     return {"batches": await batches.list_batches(limit=_int(params, "limit", 50, 1, 100))}
 
@@ -1371,7 +1341,6 @@ async def resident_batch_list(gw: Gateway, params: dict[str, Any]) -> dict[str, 
 async def resident_batch_status(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
     _require_local_transport(gw, "resident.batch.status")
     gw.require_db()
-    from machina.resident import batches
 
     batch = await batches.batch_status(_str(params, "batchId", max_len=64))
     if batch is None:
@@ -1382,7 +1351,6 @@ async def resident_batch_status(gw: Gateway, params: dict[str, Any]) -> dict[str
 async def resident_batch_cancel(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
     _require_local_transport(gw, "resident.batch.cancel")
     gw.require_db()
-    from machina.resident import batches
 
     return {"cancelled": await batches.cancel_batch(_str(params, "batchId", max_len=64))}
 
@@ -1391,7 +1359,6 @@ async def resident_kill(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
     _require_local_transport(gw, "resident.kill")
     gw.require_db()
     from machina.core.orchestrator import cancel_live_delegations
-    from machina.core.session import session_manager
     from machina.core.session_mode import activate_durable_mode
 
     daemon = getattr(gw, "_maki_daemon", None)

@@ -447,11 +447,12 @@ class SecretRedactor:
         for key, value in data.items():
             redacted_value, names = self._redact_value(value)
             if isinstance(key, str):
-                # Secrets can appear in mapping keys too; preserve normal keys
-                # exactly, but redact any secret-shaped key.
-                key_result = self.redact(key)
-                redacted_key: object = key_result.text
-                names = [*key_result.redactions, *names]
+                # Redact secret-shaped mapping keys (regex patterns only) while
+                # preserving structural dict keys even if they coincide with a
+                # known_secret_values() substring.
+                redacted_key_str, key_names = self._apply_patterns(key)
+                redacted_key: object = redacted_key_str
+                names = [*key_names, *names]
             else:
                 redacted_key = key
             redacted_dict[redacted_key] = redacted_value

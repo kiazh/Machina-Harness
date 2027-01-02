@@ -12,6 +12,10 @@ from typing import Any
 
 from machina.core.config import config
 from machina.core.session import session_manager
+from machina.core.session_mode import set_session_mode
+from machina.db.connection import db
+from machina.observability.diagnostics import record_failure
+from machina.permissions import store as permission_store
 from machina.resident import store
 
 __all__ = [
@@ -292,7 +296,6 @@ async def prompt_receipt(
     turn_id: str | None = None,
     turn_owner: str | None = None,
 ) -> dict[str, str | bool] | None:
-    from machina.db.connection import db
 
     if turn_id is not None:
         row = await db.fetchrow(
@@ -358,7 +361,6 @@ def screen_text_evidence(session_id: uuid.UUID | str) -> str:
 
 
 async def is_coordinator(session_id: uuid.UUID | str | None) -> bool:
-    from machina.db.connection import db
 
     if session_id is None or not db.connected:
         return False
@@ -405,7 +407,6 @@ async def record_turn_reply(
 ) -> None:
     """Persist a terminal outcome that the shared loop did not already record."""
     from machina.core.context import context_manager
-    from machina.db.connection import db
 
     receipt = reply_receipt(session_id)
     if not owner or not db.connected or (receipt and receipt.persisted):
@@ -455,7 +456,6 @@ async def record_turn_reply(
     if receipt:
         receipt.persisted = True
         try:
-            from machina.observability.diagnostics import record_failure
             from machina.resident import threads as resident_threads
 
             await resident_threads.record_assistant_reply(
@@ -463,8 +463,6 @@ async def record_turn_reply(
             )
         except Exception as error:
             try:
-                from machina.observability.diagnostics import record_failure
-
                 record_failure("resident.threads.reply", error)
             except Exception:
                 pass
@@ -484,7 +482,6 @@ async def worker_runtime(
 ) -> ResidentWorkerRuntime | None:
     """Resolve the resident coordinator and its live Harness route for a worker."""
     from machina.core.agent_factory import resolve_provider_model
-    from machina.db.connection import db
 
     if parent_id is None or not db.connected:
         return None
@@ -515,7 +512,6 @@ async def worker_runtime(
 
 
 def _apply_mode(profile: dict[str, Any], session: Any) -> None:
-    from machina.core.session_mode import set_session_mode
 
     mode = str(profile.get("autonomy_mode") or "auto-safe")
     set_session_mode(str(session.id), _SESSION_MODES.get(mode, "ask"))
@@ -529,7 +525,6 @@ async def revoke_full_authority(session_id: uuid.UUID | str) -> bool:
     and the mapped durable session mode is applied, so a previously-minted full
     worker can no longer act with full authority.
     """
-    from machina.core.session_mode import set_session_mode
 
     mapped = "ask"
     profile = await store.get_profile()
@@ -541,8 +536,6 @@ async def revoke_full_authority(session_id: uuid.UUID | str) -> bool:
         }.get(str(profile.get("autonomy_mode") or "auto-safe"), "ask")
     revoked = await store.revoke_full_authority(session_id)
     try:
-        from machina.core.session import session_manager
-
         session = await session_manager.get_fresh(uuid.UUID(str(session_id)))
         if session is not None:
             set_session_mode(str(session.id), mapped)
@@ -569,7 +562,6 @@ async def coordinator_authority(
     the durable session still holds ``full``, the downgrade is applied (full
     grant revoked, mapped durable mode persisted) before authority is returned.
     """
-    from machina.permissions import store as permission_store
 
     if session_id is None or not await is_coordinator(session_id):
         return None
@@ -603,7 +595,6 @@ async def grant_full_authority(session: Any) -> bool:
     Ordinary work then runs without per-action prompts. Irreversible external
     sends are still forced through a final review by policy.
     """
-    from machina.permissions import store as permission_store
 
     grants = await permission_store.list_grants(str(session.id))
     if any(
@@ -643,7 +634,6 @@ async def reconcile_stale_delegations(*, max_age_minutes: int = 10) -> int:
     would then show a task that cannot make progress. The ledger row is marked
     interrupted; the child session and its transcript are kept for inspection.
     """
-    from machina.db.connection import db
 
     rows = await db.fetch(
         """
@@ -687,7 +677,6 @@ async def _reconcile_session_authority(
 
 async def ensure_session() -> tuple[dict[str, Any], Any]:
     """Return the resident profile and its live session, creating both."""
-    from machina.db.connection import db
 
     profile = await store.ensure_profile()
     while True:

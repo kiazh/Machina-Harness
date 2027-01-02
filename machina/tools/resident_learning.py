@@ -2,9 +2,8 @@
 
 from __future__ import annotations
 
-from machina.core.exceptions import ToolError
 from machina.resident import learning
-from machina.tools.base import registry
+from machina.tools.base import _core_symbol, registry
 
 
 @registry.register(
@@ -50,7 +49,7 @@ async def resident_learn(question: str, refresh: bool = False) -> str:
     try:
         result = await learning.learn(question, refresh=bool(refresh))
     except learning.LearningError as error:
-        raise ToolError(str(error)) from None
+        raise _core_symbol("machina.core.exceptions", "ToolError")(str(error)) from None
     return learning.format_result(result)
 
 

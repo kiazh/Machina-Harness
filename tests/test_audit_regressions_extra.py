@@ -118,7 +118,8 @@ def test_embedding_width_is_clamped_to_storage_schema() -> None:
 
     assert MAX_STORAGE_DIMENSIONS == 1536
     embedder = OpenAIEmbedder(api_key="test", model="text-embedding-3-large")
-    assert embedder.dimensions == 1536
+    assert embedder.dimensions == 3072
+    assert embedder.storage_dimensions == 1536
     assert embedder.model_name == "text-embedding-3-large"
     wide = _zero_pad_rows([[1.0] * 3072], 1536)
     assert len(wide[0]) == 1536

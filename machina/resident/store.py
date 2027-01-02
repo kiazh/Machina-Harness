@@ -21,6 +21,9 @@ import asyncpg
 
 from machina.core.config import config
 from machina.db.connection import db
+from machina.memory.redaction import redact_secrets
+from machina.observability.diagnostics import record_failure
+from machina.permissions import store as permission_store
 from machina.permissions import store as permissions
 
 DEFAULT_PROFILE_KEY = "default"
@@ -198,7 +201,6 @@ async def update_profile(
             else:
                 # Full posture: mint the live full grant for the coordinator so
                 # full authority cannot be left half-elevated (mode without grant).
-                from machina.permissions import store as permission_store
 
                 agent_id = (
                     await db.fetchval("SELECT agent_id FROM sessions WHERE id = $1", session_uuid)
@@ -549,8 +551,6 @@ async def resident_context_block(session_id: str | None = None, *, greeting: boo
         if learned_block := await resident_learning.context_block():
             context.append(learned_block)
     except Exception as error:
-        from machina.observability.diagnostics import record_failure
-
         record_failure("agent.resident.learning", error)
     context.append(
         "Use these recorded times when relevant. "
@@ -560,8 +560,6 @@ async def resident_context_block(session_id: str | None = None, *, greeting: boo
     try:
         presence_line = await presence.context(now=_now())
     except Exception as error:
-        from machina.observability.diagnostics import record_failure
-
         record_failure("agent.resident.presence", error)
         presence_line = ""
     if presence_line:
@@ -619,8 +617,6 @@ async def resident_context_block(session_id: str | None = None, *, greeting: boo
     try:
         self_state = await self_model.load()
     except Exception as error:
-        from machina.observability.diagnostics import record_failure
-
         record_failure("agent.resident.self_model", error)
         self_state = None
     if self_state is not None:
@@ -664,8 +660,6 @@ async def resident_context_block(session_id: str | None = None, *, greeting: boo
     try:
         workers = await worker_history(str(session_id))
     except Exception as error:
-        from machina.observability.diagnostics import record_failure
-
         record_failure("agent.resident.worker_status", error)
         workers = []
     if worker_status := render_worker_status(workers):
@@ -852,13 +846,10 @@ async def revoke_full_authority(
     authority: the durable permission rows are marked revoked and the broker's
     inherited-source liveness check fails for delegated workers.
     """
-    from machina.db.connection import db
 
     row = await db.fetchrow(_REVOKE_FULL_AUTHORITY_SQL, uuid.UUID(str(session_id)), profile_key)
     revoked = row is not None
     if revoked:
-        from machina.permissions import store as permission_store
-
         # Drop the per-turn / per-worker grant caches so the revocation is
         # observed on the next guard instead of serving a stale full grant.
         permission_store.invalidate_grant_cache(str(session_id))
@@ -1143,7 +1134,6 @@ async def pending_approvals_for_sessions(
 
 
 async def worker_history(session_id: str, *, visible_only: bool = False) -> list[dict[str, Any]]:
-    from machina.memory.redaction import redact_secrets
 
     rows = await db.fetch(
         """SELECT m.id::text AS id, m.child_session_id::text AS "sessionId",
@@ -1339,8 +1329,6 @@ async def resolve_approval(
 
             outbox = await channel_store.get_outbox_by_approval(request_id)
         except Exception as error:
-            from machina.observability.diagnostics import record_failure
-
             record_failure("resident.approval_outbox_lookup", error)
             # Fail closed: if the outbox link cannot be inspected we must not
             # let a grant path treat an outbound channel send as ordinary.
@@ -1627,7 +1615,6 @@ async def create_goal(
 
 
 async def list_goals(*, status: str | None = None, limit: int = 50) -> list[dict[str, Any]]:
-    from machina.memory.redaction import redact_secrets
 
     rows = await db.fetch(
         """

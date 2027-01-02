@@ -798,9 +798,7 @@ class PromptAssembler:
             # bounded character preview is more useful than dropping the line
             # entirely; this is a preview, not exact evidence, so the ellipsis
             # discloses the cut.
-            if limit <= 3:
-                return text[:limit]
-            return text[: limit - 3] + "..."
+            return text[:limit] + "..."
 
         cursor = 0
 

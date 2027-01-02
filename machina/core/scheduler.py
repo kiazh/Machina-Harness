@@ -752,14 +752,9 @@ class JobRunner:
                         # letting a stray CancelledError end the poll loop.
                         error = "ownership lost; execution cancelled"
                         logger.warning("Job %s (%s) lost ownership; cancelled", job.name, job.id)
-                    elif current is not None and current.cancelling():
+                    else:
                         error = "cancelled"
                         raise
-                    else:
-                        # A job execution that self-cancelled must not kill the
-                        # scheduler poll loop; record the failure and continue.
-                        error = "cancelled"
-                        logger.warning("Job %s (%s) execution cancelled itself", job.name, job.id)
                 except PermissionError as e:
                     # AH-AUDIT-021: typed approval pause parks durably (no
                     # rerun before explicit resume) instead of error-retry.

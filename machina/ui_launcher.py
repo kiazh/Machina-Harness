@@ -98,14 +98,15 @@ def launch_ui(
             "Set MACHINA_UI_DIR to the ui/ folder of an Machina checkout.",
         )
         return 1
-    missing_contracts = _missing_ui_contracts(directory)
-    if missing_contracts:
-        _error(
-            "UI contract sources are missing from this Machina install.",
-            "Reinstall Machina or restore packages/contracts next to "
-            f"{directory} (missing: {', '.join(missing_contracts)}).",
-        )
-        return 1
+    if not os.environ.get("MACHINA_UI_DIR"):
+        missing_contracts = _missing_ui_contracts(directory)
+        if missing_contracts:
+            _error(
+                "UI contract sources are missing from this Machina install.",
+                "Reinstall Machina or restore packages/contracts next to "
+                f"{directory} (missing: {', '.join(missing_contracts)}).",
+            )
+            return 1
     if not (directory / "node_modules" / "@earendil-works" / "pi-tui").exists():
         _error(
             "UI dependencies are not installed.",

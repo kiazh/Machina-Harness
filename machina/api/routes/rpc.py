@@ -14,9 +14,12 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 
+from machina.api import team_guard
 from machina.api.auth import AuthContext, require_api_key, require_rpc_auth
 from machina.api.routes.models import RpcRequest
 from machina.api.routes.shared import _redact_value, _rpc_http_status
+from machina.control_plane.team_store import team_mode_enabled
+from machina.gateway.context import reset_rpc_actor, set_rpc_actor
 from machina.gateway.errors import RpcError
 from machina.gateway.local_transport import allow_notch_local
 from machina.platform.contract import resolve_operation
@@ -235,8 +238,6 @@ async def _authorize_rpc_team_access(
     """
     if auth is None or auth.method != "oidc":
         return
-    from machina.api import team_guard
-    from machina.control_plane.team_store import team_mode_enabled
 
     session_raw = params.get("sessionId", params.get("session_id"))
     if isinstance(session_raw, str) and session_raw.strip():
@@ -273,8 +274,6 @@ async def _filter_rpc_team_result(auth: AuthContext | None, method: str, result:
     """Redact cross-session rows from list-shaped RPC results in team mode."""
     if auth is None or auth.method != "oidc" or not isinstance(result, dict):
         return result
-    from machina.api import team_guard
-    from machina.control_plane.team_store import team_mode_enabled
 
     if not team_mode_enabled():
         return result
@@ -477,7 +476,6 @@ async def rpc_dispatch(
                 auth_context is not None and auth_context.method == "oidc" and oidc_host_allowed()
             ),
         )
-    from machina.gateway.context import reset_rpc_actor, set_rpc_actor
 
     actor_token = set_rpc_actor(
         {
@@ -542,8 +540,6 @@ async def rpc_dispatch(
             and method in {"session.create", "session.fork"}
             and isinstance(result, dict)
         ):
-            from machina.api import team_guard
-
             created = result.get("session")
             created_id = created.get("id") if isinstance(created, dict) else None
             if isinstance(created_id, str) and created_id:

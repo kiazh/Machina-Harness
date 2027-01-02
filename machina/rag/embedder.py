@@ -130,9 +130,9 @@ class OpenAIEmbedder(Embedder):
             # Dimension lookup uses the bare model id: OpenRouter-qualified
             # ids (``openai/text-embedding-3-large``) name the same model.
             requested = self.MODEL_DIMENSIONS.get(_strip_api_provider(self._model), 1536)
-        # The storage schema is fixed vector(1536): clamp configured/model
-        # widths so API and store can never disagree.
-        self._dimensions = max(1, min(int(requested), MAX_STORAGE_DIMENSIONS))
+        # Keep the model's declared dimension for callers while clamping
+        # storage/API output to MAX_STORAGE_DIMENSIONS when wider than 1536.
+        self._dimensions = max(1, int(requested))
 
         # LRU cache: hash(model:base_url:text) → embedding (guarded by lock)
         self._cache: OrderedDict[str, list[float]] = OrderedDict()
@@ -151,6 +151,11 @@ class OpenAIEmbedder(Embedder):
     def dimensions(self) -> int:
         # Fallback for tests constructing via __new__ without __init__.
         return getattr(self, "_dimensions", 1536)
+
+    @property
+    def storage_dimensions(self) -> int:
+        """Width clamped to the fixed pgvector storage column."""
+        return min(self.dimensions, MAX_STORAGE_DIMENSIONS)
 
     @property
     def model_name(self) -> str:
@@ -264,13 +269,14 @@ class OpenAIEmbedder(Embedder):
 
         try:
             payload: dict[str, object] = {"model": self._model, "input": texts}
-            if _strip_api_provider(self._model) in {
-                "text-embedding-3-small",
-                "text-embedding-3-large",
-            }:
+            if (
+                _strip_api_provider(self._model)
+                in {"text-embedding-3-small", "text-embedding-3-large"}
+                and self.dimensions > MAX_STORAGE_DIMENSIONS
+            ):
                 # Supported by the OpenAI v3 embedding models; keeps a wide
                 # model (3-large = 3072) inside the fixed vector(1536) column.
-                payload["dimensions"] = self._dimensions
+                payload["dimensions"] = MAX_STORAGE_DIMENSIONS
             resp = await self._client.post("/embeddings", json=payload)
             resp.raise_for_status()
             data = resp.json()
@@ -306,7 +312,10 @@ class OpenAIEmbedder(Embedder):
                 raise ValueError("Embedding API response missing 'index' field")
         items.sort(key=lambda x: x["index"])
         embeddings = [
-            _zero_pad_rows([list(item["embedding"])], self.dimensions)[0] for item in items
+            list(item["embedding"])[:MAX_STORAGE_DIMENSIONS]
+            if len(item["embedding"]) > MAX_STORAGE_DIMENSIONS
+            else item["embedding"]
+            for item in items
         ]
 
         _core_symbol("machina.core.provider", "audit_log")(

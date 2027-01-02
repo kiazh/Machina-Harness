@@ -2,11 +2,18 @@
 
 from __future__ import annotations
 
+import importlib.util
 import os
 import re
+import secrets as _secrets
 import shutil
+import signal
+import subprocess
 import sys
+import time
+from contextlib import suppress
 from pathlib import Path
+from urllib.parse import urlparse
 
 import click
 import typer
@@ -211,8 +218,6 @@ def _doctor_interop_line(key: str, result: object) -> str:
 
 def doctor():
     """Check Machina dependencies and configuration."""
-    import importlib.util
-    import sys
 
     from machina.ui_launcher import MIN_NODE_VERSION, _node_version, ui_dir
 
@@ -527,8 +532,6 @@ def setup(
         model = None
     if not isinstance(interop_mode, str):
         interop_mode = "auto"
-
-    import secrets as _secrets
 
     from machina.security.env_file import (
         PROVIDER_KEYS,
@@ -980,10 +983,6 @@ def stop_all() -> None:
     last. A client releases its database lease during normal shutdown; the
     container is stopped only when no live Machina client remains.
     """
-    import signal
-    import subprocess
-    import time
-    from contextlib import suppress
 
     from machina import host as host_mod
     from machina.db import lifecycle
@@ -1179,14 +1178,11 @@ _BREW_CANDIDATES = (
 
 def _docker_container_exists(name: str = "machina-db") -> bool:
     """True when a docker container called *name* exists (running or stopped)."""
-    docker = _trusted_tool("docker", _DOCKER_CANDIDATES)
-    if docker is None:
+    if shutil.which("docker") is None:
         return False
     try:
-        import subprocess
-
         out = subprocess.run(
-            [docker, "ps", "-a", "--format", "{{.Names}}"],
+            ["docker", "ps", "-a", "--format", "{{.Names}}"],
             capture_output=True,
             text=True,
             timeout=15,
@@ -1200,25 +1196,19 @@ def _docker_container_exists(name: str = "machina-db") -> bool:
 
 def _remove_docker_container(name: str = "machina-db") -> tuple[bool, str]:
     """Stop and remove the docker container."""
-    import subprocess
 
-    docker = _trusted_tool("docker", _DOCKER_CANDIDATES)
-    if docker is None:
-        return False, "docker is not installed in a trusted location"
-    for action in ([docker, "stop", name], [docker, "rm", name]):
+    for action in (["docker", "stop", name], ["docker", "rm", name]):
         try:
             out = subprocess.run(action, capture_output=True, text=True, timeout=60)
         except (OSError, subprocess.SubprocessError) as e:
-            return False, f"docker {' '.join(action[1:])} failed ({e})"
+            return False, f"{' '.join(action)} failed ({e})"
         if out.returncode != 0 and "No such container" not in (out.stderr or ""):
-            return False, f"docker {' '.join(action[1:])} failed: {(out.stderr or '').strip()}"
+            return False, f"{' '.join(action)} failed: {(out.stderr or '').strip()}"
     return True, f"container {name} stopped and removed; its data is gone"
 
 
 def _brew_postgres_present() -> bool:
     """True when Homebrew's postgresql@16 is installed (macOS installer path)."""
-    import subprocess
-    import sys
 
     brew = _trusted_tool("brew", _BREW_CANDIDATES)
     if not sys.platform.startswith("darwin") or brew is None:
@@ -1234,7 +1224,6 @@ def _brew_postgres_present() -> bool:
 
 def _remove_brew_postgres() -> tuple[bool, str]:
     """Stop the brew service and uninstall postgresql@16 + pgvector."""
-    import subprocess
 
     brew = _trusted_tool("brew", _BREW_CANDIDATES)
     if brew is None:
@@ -1264,7 +1253,6 @@ def _split_database_dsn(dsn: str) -> tuple[str, str] | None:
 
     Returns None when the URL doesn't parse or names a protected database.
     """
-    from urllib.parse import urlparse
 
     try:
         parts = urlparse(dsn)
