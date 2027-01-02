@@ -1,7 +1,9 @@
 use crate::state::{now_ms, AppState, LastReply};
 use crate::windows::{collapse_panel, emit_snapshot, send_overlay_command, set_notice};
 use serde_json::json;
+#[cfg(target_os = "macos")]
 use std::path::PathBuf;
+#[cfg(target_os = "macos")]
 use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::thread;

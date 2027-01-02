@@ -385,6 +385,7 @@ async def test_runtime_reload_refreshes_environment_config_skills_connectors_and
     env_file.write_text("MACHINA_THEME=dracula\n", encoding="utf-8")
     monkeypatch.setenv("MACHINA_HOME", str(home))
     monkeypatch.setenv("MACHINA_ENV_FILE", str(env_file))
+    monkeypatch.delenv("MACHINA_THEME", raising=False)
     monkeypatch.setattr("machina.core.config._config", None)
     config_path = home / "config.yaml"
     config_path.parent.mkdir(parents=True, exist_ok=True)

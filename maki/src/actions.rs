@@ -1,7 +1,7 @@
 use crate::state::{snapshot_json, AppState};
 use crate::windows;
 use serde_json::{json, Value};
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 use std::process::Command;
 use std::sync::Arc;
 use std::thread;

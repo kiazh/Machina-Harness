@@ -31,6 +31,7 @@ fn splitmix64(mut value: u64) -> u64 {
 
 fn request_id() -> String {
     let mut bytes = [0u8; 16];
+    #[allow(unused_mut)]
     let mut filled = false;
     #[cfg(unix)]
     {

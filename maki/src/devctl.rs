@@ -14,6 +14,7 @@ fn window_info(app: &AppHandle, label: &str) -> Value {
     let scale = window.scale_factor().unwrap_or(1.0);
     let pos = window.outer_position().ok();
     let size = window.inner_size().ok();
+    #[allow(unused_mut)]
     let mut info = json!({
         "scale": scale,
         "position": pos.map(|p| json!({"x": p.x, "y": p.y, "logicalX": p.x as f64 / scale, "logicalY": p.y as f64 / scale})),

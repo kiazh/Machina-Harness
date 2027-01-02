@@ -69,12 +69,15 @@ def test_hidden_legacy_config_warns_once(monkeypatch, tmp_path: Path, caplog) ->
     assert sum("older config exists" in message for message in messages) == 1
 
 
-def test_unreadable_config_directory_falls_back_to_defaults(tmp_path: Path, caplog) -> None:
+def test_unreadable_config_directory_falls_back_to_defaults(
+    monkeypatch, tmp_path: Path, caplog
+) -> None:
     import os
     import sys
 
     if sys.platform == "win32" or (hasattr(os, "geteuid") and os.geteuid() == 0):
         return
+    monkeypatch.delenv("MACHINA_THEME", raising=False)
     locked = tmp_path / "locked"
     locked.mkdir(mode=0o700)
     cfg_path = locked / "config.yaml"

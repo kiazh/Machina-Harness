@@ -2,6 +2,7 @@ use crate::state::{now_ms, AppState};
 use crate::windows;
 use serde_json::{json, Value};
 use std::fs;
+#[cfg(target_os = "macos")]
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;

@@ -198,15 +198,35 @@ async def await_bounded_execution(
     cancel_join_timeout: float,
     tool_name: str,
 ) -> Any:
-    """Await a tool execution with bounded cancellation join on timeout."""
-    done, _pending = await asyncio.wait({execution}, timeout=timeout)
-    if execution not in done:
-        execution.cancel()
-        await asyncio.wait({execution}, timeout=cancel_join_timeout)
-        if not execution.done():
-            execution.add_done_callback(_consume_late_task)
-        raise TimeoutError(f"tool '{tool_name}' timed out after {timeout:g}s")
-    return execution.result()
+    """Await a tool execution via wait_for with a bounded cancellation join.
+
+    Routing through ``asyncio.wait_for(execution, timeout)`` preserves the
+    per-tool timeout contract observed by callers and time-compressed tests,
+    while the outer ``asyncio.wait`` deadline prevents a tool that swallows
+    ``CancelledError`` from defeating the timeout indefinitely.
+    """
+
+    async def _run_wait() -> Any:
+        return await asyncio.wait_for(execution, timeout=timeout)
+
+    wait_task = asyncio.create_task(_run_wait())
+    try:
+        done, _pending = await asyncio.wait({wait_task}, timeout=timeout + cancel_join_timeout)
+        if wait_task not in done:
+            execution.cancel()
+            wait_task.cancel()
+            if not execution.done():
+                execution.add_done_callback(_consume_late_task)
+            wait_task.add_done_callback(_consume_late_task)
+            raise TimeoutError(f"tool '{tool_name}' timed out after {timeout:g}s")
+        try:
+            return wait_task.result()
+        except TimeoutError as exc:
+            raise TimeoutError(f"tool '{tool_name}' timed out after {timeout:g}s") from exc
+    except asyncio.CancelledError:
+        wait_task.cancel()
+        wait_task.add_done_callback(_consume_late_task)
+        raise
 
 
 def finalize_tool_item(

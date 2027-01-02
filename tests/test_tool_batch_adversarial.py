@@ -142,3 +142,64 @@ async def test_results_are_recorded_in_provider_order(monkeypatch):
     await _collect(agent, response)
 
     assert recorded == ["read_file", "read_file", "read_file"]
+
+
+@pytest.mark.asyncio
+async def test_tool_timeout_routes_through_wait_for_and_bounds_cancellation_swallow(monkeypatch):
+    """Per-tool timeout must honor asyncio.wait_for patches and still bound stuck cancellations."""
+    import asyncio
+    import time
+
+    from machina.core import tool_batch_guards
+
+    seen: list[float] = []
+    real_wait_for = asyncio.wait_for
+
+    async def recording_wait_for(coro, timeout):
+        target = coro.get_coro() if asyncio.isfuture(coro) and hasattr(coro, "get_coro") else coro
+        code = getattr(target, "cr_code", None)
+        if code is not None and code.co_name == "execute":
+            seen.append(timeout)
+            if timeout is not None and timeout >= 1.0:
+                timeout = 0.05
+        return await real_wait_for(coro, timeout=timeout)
+
+    monkeypatch.setattr("machina.core.tool_batch.asyncio.wait_for", recording_wait_for)
+
+    async def slow_tool(name, **_args):
+        await asyncio.sleep(30)
+        return "unreachable"
+
+    monkeypatch.setattr(batch_module.registry, "execute", slow_tool)
+    monkeypatch.setattr(batch_module.ToolBatchExecutor, "_guard_tool", AsyncMock(return_value=True))
+    agent = _agent()
+    started = time.monotonic()
+    events, _ = await _collect(
+        agent,
+        _response(_call("terminal", '{"command":"sleep 600","timeout":300}', "t-300")),
+    )
+    elapsed = time.monotonic() - started
+    results = [e.tool_result for e in events if e.type == "tool_result"]
+    assert seen == [300.0]
+    assert results == ["Error: tool 'terminal' timed out after 300s"]
+    assert elapsed < 2.0
+
+    # Also verify a tool that swallows CancelledError cannot defeat the bounded join.
+    monkeypatch.setattr("machina.core.tool_batch.asyncio.wait_for", real_wait_for)
+    release = asyncio.Event()
+
+    async def stubborn():
+        try:
+            await asyncio.sleep(30)
+        except asyncio.CancelledError:
+            await release.wait()
+
+    task = asyncio.create_task(stubborn())
+    started = time.monotonic()
+    with pytest.raises(TimeoutError, match="tool 'stubborn' timed out after 0.05s"):
+        await tool_batch_guards.await_bounded_execution(
+            task, timeout=0.05, cancel_join_timeout=0.05, tool_name="stubborn"
+        )
+    assert time.monotonic() - started < 1.0
+    release.set()
+    await asyncio.gather(task, return_exceptions=True)
